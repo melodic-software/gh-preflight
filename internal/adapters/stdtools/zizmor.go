@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
@@ -106,6 +108,21 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 	}
 
 	configPath := resolveRepoZizmorConfig(repoCtx.RepoRoot)
+	if configPath != "" {
+		effectiveConfig, cleanup, prepErr := prepareZizmorConfig(configPath)
+		if prepErr != nil {
+			return []domain.Diagnostic{
+				{
+					CheckID:     zizmorCheckID,
+					Severity:    domain.SeverityError,
+					Message:     fmt.Sprintf("failed to prepare zizmor config: %v", prepErr),
+					Remediation: "Verify repository zizmor config and temporary directory permissions.",
+				},
+			}, nil
+		}
+		defer cleanup()
+		configPath = effectiveConfig
+	}
 	var diags []domain.Diagnostic
 	for start := 0; start < len(existing); start += commandBatchSize {
 		end := start + commandBatchSize
@@ -211,6 +228,124 @@ func resolveRepoZizmorConfig(repoRoot string) string {
 		}
 	}
 	return ""
+}
+
+// prepareZizmorConfig normalizes `#<selector>` shorthand entries inside `rules.<rule>.ignore`
+// (for example `workflow.yml#job.step` -> `workflow.yml`) into a temporary YAML config file
+// so `zizmor --config` does not reject selector syntax. If no entries require normalization
+// or the file cannot be parsed as YAML, it returns configPath unchanged with a no-op cleanup.
+func prepareZizmorConfig(configPath string) (string, func(), error) {
+	noop := func() {}
+	if strings.TrimSpace(configPath) == "" {
+		return configPath, noop, nil
+	}
+
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return configPath, noop, nil
+	}
+
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return configPath, noop, nil
+	}
+	if !normalizeZizmorIgnoreSelectors(&root) {
+		return configPath, noop, nil
+	}
+
+	encoded, err := yaml.Marshal(&root)
+	if err != nil {
+		return "", noop, fmt.Errorf("marshal normalized zizmor config: %w", err)
+	}
+
+	tmpFile, err := os.CreateTemp("", "gh-preflight-zizmor-*.yaml")
+	if err != nil {
+		return "", noop, fmt.Errorf("create temp zizmor config: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(encoded); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return "", noop, fmt.Errorf("write temp zizmor config: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", noop, fmt.Errorf("close temp zizmor config: %w", err)
+	}
+	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
+}
+
+func normalizeZizmorIgnoreSelectors(root *yaml.Node) bool {
+	if root == nil || len(root.Content) == 0 {
+		return false
+	}
+	doc := root.Content[0]
+	if doc.Kind != yaml.MappingNode {
+		return false
+	}
+	rulesNode := yamlMappingValue(doc, "rules")
+	if rulesNode == nil || rulesNode.Kind != yaml.MappingNode {
+		return false
+	}
+
+	changed := false
+	for i := 0; i+1 < len(rulesNode.Content); i += 2 {
+		ruleVal := rulesNode.Content[i+1]
+		if ruleVal.Kind != yaml.MappingNode {
+			continue
+		}
+		ignoreNode := yamlMappingValue(ruleVal, "ignore")
+		if ignoreNode == nil || ignoreNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		if rewriteZizmorIgnoreSequence(ignoreNode) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func rewriteZizmorIgnoreSequence(ignoreNode *yaml.Node) bool {
+	changed := false
+	seen := make(map[string]bool, len(ignoreNode.Content))
+	filtered := make([]*yaml.Node, 0, len(ignoreNode.Content))
+
+	for _, entry := range ignoreNode.Content {
+		if entry.Kind != yaml.ScalarNode {
+			filtered = append(filtered, entry)
+			continue
+		}
+		val := entry.Value
+		if before, _, hasHash := strings.Cut(val, "#"); hasHash {
+			if normalized := strings.TrimSpace(before); normalized != "" {
+				entry.Value = normalized
+				val = normalized
+				changed = true
+			}
+		}
+		if seen[val] {
+			continue
+		}
+		seen[val] = true
+		filtered = append(filtered, entry)
+	}
+
+	if changed {
+		ignoreNode.Content = filtered
+	}
+	return changed
+}
+
+func yamlMappingValue(m *yaml.Node, key string) *yaml.Node {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
 }
 
 func mapZizmorSeverity(raw string) domain.Severity {
