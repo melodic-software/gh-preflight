@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -117,5 +118,54 @@ func TestStdtoolsParsers(t *testing.T) {
 	lockDiags := stdtools.ParseActionsLockOutput(`{"valid":false,"findings":[{"workflow":".github/workflows/ci.yml","category":"unpinned-action","severity":"error","dependency":"actions/checkout@main","detail":"missing lock entry","remediation":"run gh actions-lock"}]}`, "", 1)
 	if len(lockDiags) != 1 || lockDiags[0].File != ".github/workflows/ci.yml" || lockDiags[0].Rule != "unpinned-action" || !strings.Contains(lockDiags[0].Message, "actions/checkout@main") {
 		t.Fatalf("ParseActionsLockOutput got %+v", lockDiags)
+	}
+}
+
+func TestNonzeroToolExitWithEmptyStdoutFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture uses POSIX sh")
+	}
+	tmp := t.TempDir()
+	wfDir := filepath.Join(tmp, ".github", "workflows")
+	if err := os.MkdirAll(wfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wfDir, "ci.yml"), []byte("name: ci\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "sgconfig.yml"), []byte("ruleDirs: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake tool that handles --version cleanly (for ast-grep probe) and fails on scan/run with empty stdout + stderr message.
+	fakeFailBin := filepath.Join(tmp, "fake-tool")
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'ast-grep 0.50.0'; exit 0; fi\necho 'fatal config error' >&2\nexit 2\n"
+	if err := os.WriteFile(fakeFailBin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake non-ast-grep binary (simulating Linux /usr/bin/sg).
+	fakeOtherSG := filepath.Join(tmp, "fake-shadow-sg")
+	if err := os.WriteFile(fakeOtherSG, []byte("#!/bin/sh\necho 'Usage: sg [-c command]' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	repoCtx := domain.RepoContext{RepoRoot: tmp}
+	ctx := context.Background()
+
+	if diags, err := (&stdtools.ActionlintProvider{Binary: fakeFailBin}).Run(ctx, []string{".github/workflows/ci.yml"}, repoCtx); err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
+		t.Fatalf("actionlint nonzero empty-stdout should fail closed, got diags=%+v err=%v", diags, err)
+	}
+	if diags, err := (&stdtools.ZizmorProvider{Binary: fakeFailBin}).Run(ctx, []string{".github/workflows/ci.yml"}, repoCtx); err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
+		t.Fatalf("zizmor nonzero empty-stdout should fail closed, got diags=%+v err=%v", diags, err)
+	}
+	if diags, err := (&stdtools.AstGrepProvider{Binaries: []string{fakeFailBin}}).Run(ctx, []string{"main.go"}, repoCtx); err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
+		t.Fatalf("ast-grep nonzero empty-stdout should fail closed, got diags=%+v err=%v", diags, err)
+	}
+	if probe := (&stdtools.AstGrepProvider{Binaries: []string{fakeOtherSG}}).Probe(ctx, repoCtx); probe.Available {
+		t.Fatalf("expected non-ast-grep sg binary to be rejected by Probe, got %+v", probe)
 	}
 }

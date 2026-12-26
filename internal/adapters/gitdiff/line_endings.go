@@ -19,7 +19,7 @@ const (
 )
 
 var (
-	eolRecordPattern = regexp.MustCompile(`^i/(\S+)\s+w/(\S+)\s+attr/([^\t]*)\t(.+)$`)
+	eolRecordPattern = regexp.MustCompile(`^i/(\S*)\s+w/(\S+)\s+attr/([^\t]*)\t(.+)$`)
 	allowsCRLFRegex  = regexp.MustCompile(`(?:^|\s)(?:eol=crlf|-text|binary)(?:\s|$)`)
 )
 
@@ -92,7 +92,7 @@ func (p *LineEndingsProvider) Run(ctx context.Context, matchedFiles []string, re
 			end = len(existing)
 		}
 		batch := existing[start:end]
-		args := append([]string{"-C", repoCtx.RepoRoot, "ls-files", "--eol", "-z", "--"}, batch...)
+		args := append([]string{"-C", repoCtx.RepoRoot, "ls-files", "--eol", "-z", "--cached", "--others", "--exclude-standard", "--"}, batch...)
 		cmd := exec.CommandContext(ctx, gitBinary, args...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -128,12 +128,16 @@ func ParseGitEOLOutput(stdout string) []domain.Diagnostic {
 			continue
 		}
 		if indexEOL == "crlf" || indexEOL == "mixed" || worktreeEOL == "crlf" || worktreeEOL == "mixed" {
+			displayIndex := indexEOL
+			if displayIndex == "" {
+				displayIndex = "none"
+			}
 			diags = append(diags, domain.Diagnostic{
 				CheckID:     lineEndingsCheckID,
 				Rule:        "crlf-or-mixed-eol",
 				Severity:    domain.SeverityError,
 				File:        filepath.ToSlash(file),
-				Message:     fmt.Sprintf("CRLF or mixed line endings detected (index=%s, worktree=%s).", indexEOL, worktreeEOL),
+				Message:     fmt.Sprintf("CRLF or mixed line endings detected (index=%s, worktree=%s).", displayIndex, worktreeEOL),
 				Remediation: fmt.Sprintf("Normalize line endings to LF (e.g. git add --renormalize -- %s).", file),
 			})
 		}

@@ -164,3 +164,35 @@ func TestLoaderEnvProviders(t *testing.T) {
 		t.Fatalf("expected 1 env provider, got %+v", cfg.ExternalProviders)
 	}
 }
+
+func TestLoaderResolvesEnclosingRepoRootFromSubdirectory(t *testing.T) {
+	repoDir := t.TempDir()
+	nestedDir := filepath.Join(repoDir, "pkg", "sub")
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoDir, ".github"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".github", "PULL_REQUEST_TEMPLATE.md"), []byte("## Summary\n\n## Verification\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(repoDir, "nonexistent.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	cfg, err := loader.Load(nestedDir)
+	if err != nil {
+		t.Fatalf("Load(nestedDir) error: %v", err)
+	}
+	if cfg.RepoRoot != repoDir {
+		t.Fatalf("RepoRoot = %q, want %q", cfg.RepoRoot, repoDir)
+	}
+	if !reflect.DeepEqual(cfg.Contract.Body.RequiredSections, []string{"Summary", "Verification"}) {
+		t.Fatalf("RequiredSections = %v, want [Summary Verification]", cfg.Contract.Body.RequiredSections)
+	}
+}

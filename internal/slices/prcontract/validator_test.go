@@ -380,3 +380,22 @@ func TestPRContractCLI(t *testing.T) {
 		t.Fatalf("expected negated closer diagnostic, got %s", stdout.String())
 	}
 }
+
+func TestAdvisoryLinkageModeIsNonBlocking(t *testing.T) {
+	contract := domain.DefaultPullRequestContract()
+	contract.Body.LinkageMode = domain.LinkModeAdvisory
+
+	diags, err := prcontract.ValidateBody("Just some notes with no issue link.", contract.Body)
+	if err != nil {
+		t.Fatalf("ValidateBody unexpected error: %v", err)
+	}
+	if len(diags) != 1 || diags[0].Rule != prcontract.RuleClosingKeywordMissing {
+		t.Fatalf("expected 1 closing-keyword-missing diagnostic, got %+v", diags)
+	}
+	if diags[0].Severity != domain.SeverityWarning {
+		t.Fatalf("expected SeverityWarning in advisory mode, got %q", diags[0].Severity)
+	}
+	if domain.HasBlockingDiagnostics(diags) {
+		t.Fatalf("expected advisory missing-linkage diagnostic to be non-blocking")
+	}
+}

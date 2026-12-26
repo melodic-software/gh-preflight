@@ -92,8 +92,29 @@ func (p *ActionlintProvider) Run(ctx context.Context, matchedFiles []string, rep
 				Remediation: actionlintRemediation,
 			}
 		}
+		if strings.TrimSpace(out.Stdout) == "" {
+			if out.ExitCode != 0 {
+				diags = append(diags, domain.Diagnostic{
+					CheckID:     actionlintCheckID,
+					Severity:    domain.SeverityError,
+					Message:     fmt.Sprintf("actionlint failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
+					Remediation: "Run `actionlint` directly to inspect workflow syntax errors.",
+				})
+				return diags, nil
+			}
+			continue
+		}
 		parsed, okParsed := ParseActionlintJSON(out.Stdout)
 		if okParsed {
+			if out.ExitCode != 0 && len(parsed) == 0 {
+				diags = append(diags, domain.Diagnostic{
+					CheckID:     actionlintCheckID,
+					Severity:    domain.SeverityError,
+					Message:     fmt.Sprintf("actionlint failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
+					Remediation: "Run `actionlint` directly to inspect workflow syntax errors.",
+				})
+				return diags, nil
+			}
 			diags = append(diags, parsed...)
 			continue
 		}
