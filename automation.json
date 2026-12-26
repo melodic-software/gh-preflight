@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json",
+  "schemaVersion": 1,
+  "secrets": {
+    "provider": "oidc-token-broker"
+  },
+  "workTracking": {
+    "provider": "github-issues"
+  },
+  "checks": {
+    "languages": ["go", "markdown", "yaml"],
+    "staticAnalysis": {
+      "mode": "enforcing"
+    }
+  },
+  "execution": {
+    "defaultHarness": "claude-code"
+  },
+  "capabilities": {
+    "ad-hoc-agent": {
+      "enabled": true,
+      "allowedEffects": ["read-only", "comment", "branch-push", "pull-request-write"]
+    }
+  },
+  "discovery": {
+    "crossRepoRead": true,
+    "strictCleanRoom": false
+  },
+  "telemetry": {
+    "otel": true,
+    "stepSummary": true,
+    "sink": "jsonl-artifact"
+  },
+  "policyCascade": {
+    "enabled": true
+  }
+}
