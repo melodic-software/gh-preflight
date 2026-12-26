@@ -76,7 +76,7 @@ func TestWorkItemClientOperations(t *testing.T) {
 		t.Fatalf("unexpected blocked_by payload: %s", calls[3].stdin)
 	}
 
-	fields, err := client.ListOrgIssueFields(ctx, "acme")
+	fields, err := client.ListOrgIssueFields(ctx, "", "acme")
 	if err != nil {
 		t.Fatalf("ListOrgIssueFields error: %v", err)
 	}
@@ -158,5 +158,95 @@ func TestDispatcherReadRepoFileAndDispatchWorkflow(t *testing.T) {
 	}
 	if !reflect.DeepEqual(captured, wantArgs) {
 		t.Fatalf("dispatch args = %v, want %v", captured, wantArgs)
+	}
+}
+
+func TestWorkItemClientAndDispatcherPreserveExplicitHostname(t *testing.T) {
+	var calls [][]string
+	runner := func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {
+		calls = append(calls, append([]string(nil), args...))
+		switch {
+		case len(args) >= 4 && args[0] == "api" && args[2] == "POST" && strings.HasSuffix(args[3], "/issues"):
+			return []byte(`{"id":9001,"number":42,"html_url":"https://ghe.example/team/project/issues/42"}`), nil, nil
+		case len(args) >= 2 && args[0] == "api" && strings.HasSuffix(args[1], "/issues/7"):
+			return []byte(`{"id":7001,"number":7,"html_url":"https://ghe.example/team/project/issues/7"}`), nil, nil
+		case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "orgs/team/issue-fields"):
+			return []byte(`[{"id":501,"name":"Priority","data_type":"single_select","options":[{"id":601,"name":"High"}]}]`), nil, nil
+		case len(args) >= 2 && args[0] == "api" && strings.Contains(args[1], "contents/automation.json"):
+			return []byte(`{"schemaVersion":1}`), nil, nil
+		default:
+			return []byte(`{}`), nil, nil
+		}
+	}
+
+	ctx := context.Background()
+	repo := "ghe.example/team/project"
+
+	disp := &githubcli.Dispatcher{Runner: runner}
+	if _, found, err := disp.ReadRepoFile(ctx, repo, "automation.json", "main"); err != nil || !found {
+		t.Fatalf("ReadRepoFile error=%v found=%t", err, found)
+	}
+
+	client := &githubcli.WorkItemClient{Runner: runner}
+	if _, err := client.CreateIssue(ctx, domain.CreateIssueRequest{Repo: repo, Title: "Test", Body: "Body"}); err != nil {
+		t.Fatalf("CreateIssue error: %v", err)
+	}
+	if _, err := client.GetIssue(ctx, repo, 7); err != nil {
+		t.Fatalf("GetIssue error: %v", err)
+	}
+	if err := client.LinkSubIssue(ctx, repo, 1, 9001); err != nil {
+		t.Fatalf("LinkSubIssue error: %v", err)
+	}
+	if err := client.LinkBlockedBy(ctx, repo, 42, 7001); err != nil {
+		t.Fatalf("LinkBlockedBy error: %v", err)
+	}
+	if _, err := client.ListOrgIssueFields(ctx, "ghe.example", "team"); err != nil {
+		t.Fatalf("ListOrgIssueFields error: %v", err)
+	}
+	if err := client.SetIssueFieldValues(ctx, repo, 42, []domain.IssueFieldValue{{FieldID: 501, FieldName: "Priority", Value: "High"}}); err != nil {
+		t.Fatalf("SetIssueFieldValues error: %v", err)
+	}
+	if err := client.AttachArtifact(ctx, repo, 42, domain.IssueArtifactSpec{Name: "plan", Path: "/tmp/plan.md"}); err != nil {
+		t.Fatalf("AttachArtifact error: %v", err)
+	}
+
+	// All 7 `gh api` calls must pass `--hostname ghe.example`.
+	for i := 0; i < 7; i++ {
+		joined := strings.Join(calls[i], " ")
+		if !strings.Contains(joined, "--hostname ghe.example") {
+			t.Fatalf("call[%d] missing --hostname ghe.example: %v", i, calls[i])
+		}
+	}
+	// `gh issue artifact create` must preserve `-R ghe.example/team/project`.
+	artCall := strings.Join(calls[7], " ")
+	if !strings.Contains(artCall, "-R ghe.example/team/project") {
+		t.Fatalf("AttachArtifact missing host-qualified -R: %v", calls[7])
+	}
+}
+
+func TestWorkItemClientCheckArtifactSupport(t *testing.T) {
+	ctx := context.Background()
+
+	supported := &githubcli.WorkItemClient{
+		Runner: func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {
+			want := []string{"issue", "artifact", "create", "--help"}
+			if !reflect.DeepEqual(args, want) {
+				t.Fatalf("CheckArtifactSupport args = %v, want %v", args, want)
+			}
+			return []byte("Create issue artifacts"), nil, nil
+		},
+	}
+	if err := supported.CheckArtifactSupport(ctx); err != nil {
+		t.Fatalf("expected CheckArtifactSupport nil, got %v", err)
+	}
+
+	unsupported := &githubcli.WorkItemClient{
+		Runner: func(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, error) {
+			return nil, []byte(`unknown command "artifact" for "gh issue"`), errors.New("exit status 1")
+		},
+	}
+	err := unsupported.CheckArtifactSupport(ctx)
+	if err == nil || !strings.Contains(err.Error(), "does not support") {
+		t.Fatalf("expected unsupported artifact error, got %v", err)
 	}
 }

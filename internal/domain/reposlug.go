@@ -62,12 +62,30 @@ func NormalizeRepoSlug(raw string) (host string, ownerRepo string, ok bool) {
 
 // SplitOwnerRepo extracts owner and repo from an owner/repo or URL string.
 func SplitOwnerRepo(raw string) (owner string, repo string, ok bool) {
-	_, slug, valid := NormalizeRepoSlug(raw)
+	_, owner, repo, ok = SplitHostOwnerRepo(raw)
+	return owner, repo, ok
+}
+
+// SplitHostOwnerRepo extracts optional hostname, owner, and repo from a repo slug or URL string.
+func SplitHostOwnerRepo(raw string) (host string, owner string, repo string, ok bool) {
+	h, slug, valid := NormalizeRepoSlug(raw)
 	if !valid {
-		return "", "", false
+		return "", "", "", false
 	}
 	parts := strings.SplitN(slug, "/", 2)
-	return parts[0], parts[1], true
+	return h, parts[0], parts[1], true
+}
+
+// FormatRepoRef returns the canonical [HOST/]OWNER/REPO string, preserving any explicit host.
+func FormatRepoRef(raw string) (string, bool) {
+	host, slug, valid := NormalizeRepoSlug(raw)
+	if !valid {
+		return "", false
+	}
+	if host != "" {
+		return host + "/" + slug, true
+	}
+	return slug, true
 }
 
 // RepoSlugsMatch reports whether two repository references identify the same repository.

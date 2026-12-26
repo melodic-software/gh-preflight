@@ -250,20 +250,53 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		extraInputs:      parsedExtraInputs,
 	})
 
-	policyCap := resolvePolicyCapability(strings.TrimSpace(capabilityFlag), binding, targetCfg.Automation)
-	policyStage := resolvePolicyStage(strings.TrimSpace(stageFlag), strings.TrimSpace(capabilityFlag), binding, targetCfg.Automation)
+	// Derive effective policy mode, hold, and capability from the FINAL mapped dispatch inputs
+	// so dispatchBindings.defaultInputs and --input overrides can never bypass effect/capability checks.
+	effectiveMode, effectiveHold, effectiveCapInput := resolveEffectivePolicyInputs(
+		binding, wfSchema, requestedInputs, modeFlag, holdFlag,
+	)
+
+	policyCap := resolvePolicyCapability(strings.TrimSpace(capabilityFlag), effectiveCapInput, binding, targetCfg.Automation)
+	policyStage := resolvePolicyStage(strings.TrimSpace(stageFlag), effectiveCapInput, binding, targetCfg.Automation)
 
 	diags := ValidateDispatch(ValidationInput{
 		Automation:       targetCfg.Automation,
 		PolicyCapability: policyCap,
 		PolicyStage:      policyStage,
-		Mode:             modeFlag,
-		Hold:             holdFlag,
+		Mode:             effectiveMode,
+		Hold:             effectiveHold,
 		WorkflowFound:    wfFound,
 		WorkflowPath:     workflowRelPath,
 		WorkflowSchema:   wfSchema,
 		RequestedInputs:  requestedInputs,
 	})
+
+	// If an explicit --input override targeted a different capability key that is separately
+	// configured or disabled in automation.json, validate that capability too.
+	if capKey := resolveInputKey(binding, wfSchema, "capability", "capability"); effectiveCapInput != "" {
+		if _, explicitOverride := parsedExtraInputs[capKey]; explicitOverride && effectiveCapInput != policyCap {
+			overridePolicyCap := resolveOverrideCapability(effectiveCapInput, localCfg.DispatchBindings, targetCfg.Automation)
+			if overridePolicyCap != "" && overridePolicyCap != policyCap {
+				extraDiags := ValidateDispatch(ValidationInput{
+					Automation:       targetCfg.Automation,
+					PolicyCapability: overridePolicyCap,
+					PolicyStage:      resolvePolicyStage("", effectiveCapInput, binding, targetCfg.Automation),
+					Mode:             effectiveMode,
+					Hold:             effectiveHold,
+					WorkflowFound:    wfFound,
+					WorkflowPath:     workflowRelPath,
+					WorkflowSchema:   wfSchema,
+					RequestedInputs:  requestedInputs,
+				})
+				diags = mergeUniqueDiagnostics(diags, extraDiags)
+			}
+		}
+	}
+
+	reportCap := strings.TrimSpace(capabilityFlag)
+	if reportCap == "" {
+		reportCap = effectiveCapInput
+	}
 
 	if domain.HasBlockingDiagnostics(diags) {
 		report := domain.DispatchReport{
@@ -273,9 +306,9 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Repo:          targetRepo,
 			Workflow:      workflowName,
 			Ref:           refFlag,
-			Capability:    strings.TrimSpace(capabilityFlag),
-			Mode:          modeFlag,
-			Hold:          holdFlag,
+			Capability:    reportCap,
+			Mode:          effectiveMode,
+			Hold:          effectiveHold,
 			Inputs:        requestedInputs,
 			Diagnostics:   diags,
 		}
@@ -295,9 +328,9 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Repo:          targetRepo,
 			Workflow:      workflowName,
 			Ref:           refFlag,
-			Capability:    strings.TrimSpace(capabilityFlag),
-			Mode:          modeFlag,
-			Hold:          holdFlag,
+			Capability:    reportCap,
+			Mode:          effectiveMode,
+			Hold:          effectiveHold,
 			Inputs:        requestedInputs,
 			Diagnostics:   []domain.Diagnostic{},
 		}
@@ -331,9 +364,9 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Repo:          targetRepo,
 		Workflow:      workflowName,
 		Ref:           strings.TrimSpace(refFlag),
-		Capability:    strings.TrimSpace(capabilityFlag),
-		Mode:          modeFlag,
-		Hold:          holdFlag,
+		Capability:    reportCap,
+		Mode:          effectiveMode,
+		Hold:          effectiveHold,
 		Inputs:        requestedInputs,
 		RunURL:        result.RunURL,
 		Diagnostics:   []domain.Diagnostic{},
@@ -373,17 +406,33 @@ func resolveDispatchTarget(
 		}
 	}
 
+	trimmedRef := strings.TrimSpace(lookup.ref)
+
 	if trimmedOverride == "" {
-		return lookup.localCfg, localSlug, false, nil
+		if trimmedRef == "" {
+			return lookup.localCfg, localSlug, false, nil
+		}
+		// --ref explicitly supplied without -R: read automation.json and workflow remotely at that ref.
+		if localSlug == "" {
+			return domain.PreflightConfig{}, "", false, fmt.Errorf("--ref %q requires a target repository: pass -R [HOST/]OWNER/REPO or run inside a git repository with an origin remote", trimmedRef)
+		}
+		if deps.RemoteDescriber == nil || deps.Dispatcher == nil {
+			return domain.PreflightConfig{}, "", false, fmt.Errorf("cannot read remote ref %q for %s: remote dispatcher is not configured", trimmedRef, localSlug)
+		}
+		remoteCfg, err := deps.RemoteDescriber.LoadRemote(ctx, localSlug, trimmedRef, deps.Dispatcher)
+		if err != nil {
+			return domain.PreflightConfig{}, "", false, fmt.Errorf("load remote automation config for %s@%s: %w", localSlug, trimmedRef, err)
+		}
+		return remoteCfg, localSlug, true, nil
 	}
 
-	_, normalized, ok := domain.NormalizeRepoSlug(trimmedOverride)
+	normalized, ok := domain.FormatRepoRef(trimmedOverride)
 	if !ok {
-		return domain.PreflightConfig{}, "", false, fmt.Errorf("invalid -R/--repo %q (expected owner/repo)", trimmedOverride)
+		return domain.PreflightConfig{}, "", false, fmt.Errorf("invalid -R/--repo %q (expected [HOST/]OWNER/REPO)", trimmedOverride)
 	}
 
 	// If local checkout explicitly matches -R and no explicit remote ref override is requested, use local files.
-	if localSlug != "" && domain.RepoSlugsMatch(localSlug, trimmedOverride) && strings.TrimSpace(lookup.ref) == "" {
+	if localSlug != "" && domain.RepoSlugsMatch(localSlug, trimmedOverride) && trimmedRef == "" {
 		return lookup.localCfg, normalized, false, nil
 	}
 
@@ -394,7 +443,7 @@ func resolveDispatchTarget(
 	if deps.RemoteDescriber == nil || deps.Dispatcher == nil {
 		return domain.PreflightConfig{}, "", false, fmt.Errorf("cannot read remote repository %s: remote dispatcher is not configured", normalized)
 	}
-	remoteCfg, err := deps.RemoteDescriber.LoadRemote(ctx, normalized, strings.TrimSpace(lookup.ref), deps.Dispatcher)
+	remoteCfg, err := deps.RemoteDescriber.LoadRemote(ctx, normalized, trimmedRef, deps.Dispatcher)
 	if err != nil {
 		return domain.PreflightConfig{}, "", false, fmt.Errorf("load remote automation config for %s: %w", normalized, err)
 	}
@@ -530,25 +579,103 @@ func buildInputs(a inputBuildArgs) map[string]string {
 	return out
 }
 
-func resolvePolicyCapability(capFlag string, binding domain.DispatchBinding, auto domain.AutomationConfig) string {
+func resolveInputKey(binding domain.DispatchBinding, schema domain.WorkflowSchema, logical string, candidates ...string) string {
+	if mapped, ok := binding.InputMap[logical]; ok && strings.TrimSpace(mapped) != "" {
+		return strings.TrimSpace(mapped)
+	}
+	for _, c := range candidates {
+		if _, exists := schema.Inputs[c]; exists {
+			return c
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return logical
+}
+
+func resolveEffectivePolicyInputs(
+	binding domain.DispatchBinding,
+	schema domain.WorkflowSchema,
+	finalInputs map[string]string,
+	modeFlag string,
+	holdFlag bool,
+) (effectiveMode string, effectiveHold bool, effectiveCapInput string) {
+	effectiveMode = modeFlag
+	modeKey := resolveInputKey(binding, schema, "mode", "mode")
+	if v, ok := finalInputs[modeKey]; ok && strings.TrimSpace(v) != "" {
+		effectiveMode = strings.TrimSpace(v)
+	}
+
+	effectiveHold = holdFlag
+	holdKey := resolveInputKey(binding, schema, "hold", "hold")
+	if v, ok := finalInputs[holdKey]; ok {
+		trimmed := strings.TrimSpace(v)
+		if strings.EqualFold(trimmed, "true") {
+			effectiveHold = true
+		} else if strings.EqualFold(trimmed, "false") || trimmed == "" {
+			effectiveHold = false
+		}
+	}
+
+	capKey := resolveInputKey(binding, schema, "capability", "capability")
+	if v, ok := finalInputs[capKey]; ok && strings.TrimSpace(v) != "" {
+		effectiveCapInput = strings.TrimSpace(v)
+	}
+	return effectiveMode, effectiveHold, effectiveCapInput
+}
+
+func resolvePolicyCapability(capFlag string, effectiveCapInput string, binding domain.DispatchBinding, auto domain.AutomationConfig) string {
 	if strings.TrimSpace(binding.Capability) != "" {
 		return strings.TrimSpace(binding.Capability)
 	}
-	if capFlag != "" {
-		if _, exists := auto.Capabilities[capFlag]; exists {
-			return capFlag
+	for _, candidate := range []string{capFlag, effectiveCapInput} {
+		if candidate == "" {
+			continue
+		}
+		if _, exists := auto.Capabilities[candidate]; exists {
+			return candidate
 		}
 		if strings.TrimSpace(binding.Provider) != "" {
 			if _, exists := auto.Capabilities[strings.TrimSpace(binding.Provider)]; exists {
 				return strings.TrimSpace(binding.Provider)
 			}
 		}
-		return capFlag
+		return candidate
 	}
 	if strings.TrimSpace(binding.Provider) != "" {
 		return strings.TrimSpace(binding.Provider)
 	}
 	return ""
+}
+
+func resolveOverrideCapability(capInput string, bindings map[string]domain.DispatchBinding, auto domain.AutomationConfig) string {
+	if b, ok := lookupBinding(bindings, capInput); ok && strings.TrimSpace(b.Capability) != "" {
+		return strings.TrimSpace(b.Capability)
+	}
+	if _, exists := auto.Capabilities[capInput]; exists {
+		return capInput
+	}
+	return ""
+}
+
+func mergeUniqueDiagnostics(base []domain.Diagnostic, extra []domain.Diagnostic) []domain.Diagnostic {
+	seen := make(map[string]bool, len(base))
+	out := make([]domain.Diagnostic, 0, len(base)+len(extra))
+	for _, d := range base {
+		k := string(d.Severity) + "|" + d.File + "|" + d.CheckID + "|" + d.Rule + "|" + d.Message
+		seen[k] = true
+		out = append(out, d)
+	}
+	for _, d := range extra {
+		k := string(d.Severity) + "|" + d.File + "|" + d.CheckID + "|" + d.Rule + "|" + d.Message
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, d)
+		}
+	}
+	domain.SortDiagnostics(out)
+	return out
 }
 
 func resolvePolicyStage(stageFlag string, capFlag string, binding domain.DispatchBinding, auto domain.AutomationConfig) string {

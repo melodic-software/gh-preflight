@@ -67,9 +67,9 @@ func (c *WorkItemClient) run(ctx context.Context, args []string, stdin []byte) (
 
 // CreateIssue creates an issue via POST /repos/{owner}/{repo}/issues with optional native type and labels.
 func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssueRequest) (domain.CreatedIssue, error) {
-	owner, repo, ok := domain.SplitOwnerRepo(req.Repo)
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(req.Repo)
 	if !ok {
-		return domain.CreatedIssue{}, fmt.Errorf("invalid repository %q (expected owner/repo)", req.Repo)
+		return domain.CreatedIssue{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", req.Repo)
 	}
 
 	payload := map[string]any{
@@ -88,7 +88,8 @@ func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssue
 	}
 
 	endpoint := fmt.Sprintf("repos/%s/%s/issues", url.PathEscape(owner), url.PathEscape(repo))
-	stdout, stderr, err := c.run(ctx, []string{"api", "-X", "POST", endpoint, "--input", "-"}, bodyBytes)
+	args := appendHostnameFlag([]string{"api", "-X", "POST", endpoint, "--input", "-"}, host)
+	stdout, stderr, err := c.run(ctx, args, bodyBytes)
 	if err != nil {
 		return domain.CreatedIssue{}, formatGHAPIError("create issue", endpoint, stderr, err)
 	}
@@ -98,12 +99,13 @@ func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssue
 
 // GetIssue fetches an issue by number via GET /repos/{owner}/{repo}/issues/{number}.
 func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number int) (domain.CreatedIssue, error) {
-	owner, repo, ok := domain.SplitOwnerRepo(repoSlug)
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return domain.CreatedIssue{}, fmt.Errorf("invalid repository %q (expected owner/repo)", repoSlug)
+		return domain.CreatedIssue{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
 	}
 	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number)
-	stdout, stderr, err := c.run(ctx, []string{"api", endpoint}, nil)
+	args := appendHostnameFlag([]string{"api", endpoint}, host)
+	stdout, stderr, err := c.run(ctx, args, nil)
 	if err != nil {
 		return domain.CreatedIssue{}, formatGHAPIError("get issue", endpoint, stderr, err)
 	}
@@ -112,9 +114,9 @@ func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number i
 
 // LinkSubIssue links a child issue (by database ID) under parentNumber via POST /repos/{o}/{r}/issues/{parent}/sub_issues.
 func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, parentNumber int, subIssueID int64) error {
-	owner, repo, ok := domain.SplitOwnerRepo(repoSlug)
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return fmt.Errorf("invalid repository %q (expected owner/repo)", repoSlug)
+		return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
 	}
 	payload, err := json.Marshal(map[string]any{
 		"sub_issue_id": subIssueID,
@@ -123,7 +125,8 @@ func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, pare
 		return fmt.Errorf("marshal sub_issue payload: %w", err)
 	}
 	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/sub_issues", url.PathEscape(owner), url.PathEscape(repo), parentNumber)
-	_, stderr, err := c.run(ctx, []string{"api", "-X", "POST", endpoint, "--input", "-"}, payload)
+	args := appendHostnameFlag([]string{"api", "-X", "POST", endpoint, "--input", "-"}, host)
+	_, stderr, err := c.run(ctx, args, payload)
 	if err != nil {
 		return formatGHAPIError("link sub-issue", endpoint, stderr, err)
 	}
@@ -132,9 +135,9 @@ func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, pare
 
 // LinkBlockedBy links a blocking dependency via POST /repos/{o}/{r}/issues/{n}/dependencies/blocked_by.
 func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, issueNumber int, blockerIssueID int64) error {
-	owner, repo, ok := domain.SplitOwnerRepo(repoSlug)
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return fmt.Errorf("invalid repository %q (expected owner/repo)", repoSlug)
+		return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
 	}
 	payload, err := json.Marshal(map[string]any{
 		"issue_id": blockerIssueID,
@@ -143,7 +146,8 @@ func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, iss
 		return fmt.Errorf("marshal blocked_by payload: %w", err)
 	}
 	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/dependencies/blocked_by", url.PathEscape(owner), url.PathEscape(repo), issueNumber)
-	_, stderr, err := c.run(ctx, []string{"api", "-X", "POST", endpoint, "--input", "-"}, payload)
+	args := appendHostnameFlag([]string{"api", "-X", "POST", endpoint, "--input", "-"}, host)
+	_, stderr, err := c.run(ctx, args, payload)
 	if err != nil {
 		return formatGHAPIError("link blocked-by dependency", endpoint, stderr, err)
 	}
@@ -151,13 +155,14 @@ func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, iss
 }
 
 // ListOrgIssueFields reads org-level issue field definitions via GET /orgs/{org}/issue-fields.
-func (c *WorkItemClient) ListOrgIssueFields(ctx context.Context, org string) ([]domain.OrgIssueField, error) {
+func (c *WorkItemClient) ListOrgIssueFields(ctx context.Context, host string, org string) ([]domain.OrgIssueField, error) {
 	trimmedOrg := strings.TrimSpace(org)
 	if trimmedOrg == "" {
 		return nil, errors.New("organization name must not be empty")
 	}
 	endpoint := fmt.Sprintf("orgs/%s/issue-fields", url.PathEscape(trimmedOrg))
-	stdout, stderr, err := c.run(ctx, []string{"api", endpoint, "-H", "X-GitHub-Api-Version: " + issueFieldsAPIVersion}, nil)
+	args := appendHostnameFlag([]string{"api", endpoint, "-H", "X-GitHub-Api-Version: " + issueFieldsAPIVersion}, host)
+	stdout, stderr, err := c.run(ctx, args, nil)
 	if err != nil {
 		return nil, formatGHAPIError("list org issue fields", endpoint, stderr, err)
 	}
@@ -199,9 +204,9 @@ func (c *WorkItemClient) SetIssueFieldValues(ctx context.Context, repoSlug strin
 	if len(values) == 0 {
 		return nil
 	}
-	owner, repo, ok := domain.SplitOwnerRepo(repoSlug)
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return fmt.Errorf("invalid repository %q (expected owner/repo)", repoSlug)
+		return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
 	}
 
 	entries := make([]map[string]any, 0, len(values))
@@ -222,13 +227,27 @@ func (c *WorkItemClient) SetIssueFieldValues(ctx context.Context, repoSlug strin
 	}
 
 	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/issue-field-values", url.PathEscape(owner), url.PathEscape(repo), issueNumber)
-	_, stderr, err := c.run(ctx, []string{
+	args := appendHostnameFlag([]string{
 		"api", "-X", "POST", endpoint,
 		"-H", "X-GitHub-Api-Version: " + issueFieldsAPIVersion,
 		"--input", "-",
-	}, payload)
+	}, host)
+	_, stderr, err := c.run(ctx, args, payload)
 	if err != nil {
 		return formatGHAPIError("set issue field values", endpoint, stderr, err)
+	}
+	return nil
+}
+
+// CheckArtifactSupport verifies locally that the installed `gh` CLI supports `gh issue artifact create`.
+func (c *WorkItemClient) CheckArtifactSupport(ctx context.Context) error {
+	_, stderr, err := c.run(ctx, []string{"issue", "artifact", "create", "--help"}, nil)
+	if err != nil {
+		detail := strings.TrimSpace(string(stderr))
+		if detail != "" {
+			return fmt.Errorf("installed gh CLI does not support `gh issue artifact create`: %w: %s", err, detail)
+		}
+		return fmt.Errorf("installed gh CLI does not support `gh issue artifact create`: %w", err)
 	}
 	return nil
 }
@@ -243,7 +262,9 @@ func (c *WorkItemClient) AttachArtifact(ctx context.Context, repoSlug string, is
 	if strings.TrimSpace(artifact.Name) != "" {
 		args = append(args, "--name", strings.TrimSpace(artifact.Name))
 	}
-	if strings.TrimSpace(repoSlug) != "" {
+	if canonical, ok := domain.FormatRepoRef(repoSlug); ok {
+		args = append(args, "-R", canonical)
+	} else if strings.TrimSpace(repoSlug) != "" {
 		args = append(args, "-R", strings.TrimSpace(repoSlug))
 	}
 	_, stderr, err := c.run(ctx, args, nil)
@@ -255,6 +276,13 @@ func (c *WorkItemClient) AttachArtifact(ctx context.Context, repoSlug string, is
 		return fmt.Errorf("gh issue artifact create (%s): %w", artifact.Name, err)
 	}
 	return nil
+}
+
+func appendHostnameFlag(args []string, host string) []string {
+	if trimmed := strings.TrimSpace(host); trimmed != "" {
+		return append(args, "--hostname", trimmed)
+	}
+	return args
 }
 
 func parseIssueResponse(stdout []byte) (domain.CreatedIssue, error) {

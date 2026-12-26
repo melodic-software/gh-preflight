@@ -77,12 +77,18 @@ jobs:
 `
 
 type fakeDispatcher struct {
-	remoteFiles map[string]string
-	dispatched  []domain.WorkflowDispatchRequest
-	runURL      string
+	remoteFiles  map[string]string
+	readCalls    []string
+	readRefs     []string
+	readRepos    []string
+	dispatched   []domain.WorkflowDispatchRequest
+	runURL       string
 }
 
-func (f *fakeDispatcher) ReadRepoFile(_ context.Context, _ string, filePath string, _ string) ([]byte, bool, error) {
+func (f *fakeDispatcher) ReadRepoFile(_ context.Context, repo string, filePath string, ref string) ([]byte, bool, error) {
+	f.readRepos = append(f.readRepos, repo)
+	f.readCalls = append(f.readCalls, filePath)
+	f.readRefs = append(f.readRefs, ref)
 	if raw, ok := f.remoteFiles[filePath]; ok {
 		return []byte(raw), true, nil
 	}
@@ -397,5 +403,172 @@ func TestDispatchRemoteTargetWithBindingsDryRunAndLive(t *testing.T) {
 	}
 	if !rep.OK || rep.RunURL != "https://github.com/acme/remote-service/actions/runs/998877" {
 		t.Fatalf("unexpected dispatch report: %+v", rep)
+	}
+}
+
+func TestDispatchCannotBypassEffectsViaInputOverridesOrDefaultInputs(t *testing.T) {
+	repoDir := t.TempDir()
+	userDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "worker.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	automation := `{
+  "schemaVersion": 1,
+  "capabilities": {
+    "task-worker": {
+      "enabled": true,
+      "allowedEffects": ["read-only"]
+    },
+    "disabled-worker": {
+      "enabled": false,
+      "allowedEffects": ["read-only", "branch-push", "pull-request-write", "label"]
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(automation), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	userCfgPath := filepath.Join(userDir, "config.json")
+	userCfg := `{
+  "dispatchBindings": {
+    "elevated-default": {
+      "workflow": "worker.yml",
+      "capability": "task-worker",
+      "defaultInputs": {
+        "mode": "draft-pr",
+        "hold": "true"
+      }
+    }
+  }
+}`
+	if err := os.WriteFile(userCfgPath, []byte(userCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		args     []string
+		wantRule string
+	}{
+		{
+			name:     "--input mode=draft-pr cannot bypass readonly effect check",
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "readonly", "--input", "mode=draft-pr", "--json"},
+			wantRule: dispatch.RuleEffectNotAllowed,
+		},
+		{
+			name:     "--input hold=true cannot bypass label effect check",
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "readonly", "--input", "hold=true", "--json"},
+			wantRule: dispatch.RuleEffectNotAllowed,
+		},
+		{
+			name:     "dispatchBindings.defaultInputs mode=draft-pr and hold=true enforced",
+			args:     []string{"--capability", "elevated-default", "--json"},
+			wantRule: dispatch.RuleEffectNotAllowed,
+		},
+		{
+			name:     "--input capability=disabled-worker without --capability enforced",
+			args:     []string{"--workflow", "worker.yml", "--input", "capability=disabled-worker", "--json"},
+			wantRule: dispatch.RuleCapabilityDisabled,
+		},
+		{
+			name:     "--input capability=disabled-worker overriding enabled --capability enforced",
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--input", "capability=disabled-worker", "--json"},
+			wantRule: dispatch.RuleCapabilityDisabled,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := &configloader.Loader{
+				UserConfigPath: userCfgPath,
+				EnvLookup:      func(string) string { return "" },
+			}
+			disp := &fakeDispatcher{}
+			var stdout, stderr bytes.Buffer
+			code := dispatch.RunCLI(context.Background(), tc.args, dispatch.CommandDeps{
+				Describer:       loader,
+				RemoteDescriber: loader,
+				SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
+				Dispatcher:      disp,
+				Renderer:        renderer.New(),
+				Stdin:           strings.NewReader(""),
+				Stdout:          &stdout,
+				Stderr:          &stderr,
+				WorkDir:         repoDir,
+			})
+			if code != domain.ExitFindings {
+				t.Fatalf("exit=%d, want ExitFindings; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+			}
+			if len(disp.dispatched) != 0 {
+				t.Fatalf("DispatchWorkflow MUST NOT be called when override violates policy")
+			}
+			if !strings.Contains(stdout.String(), tc.wantRule) {
+				t.Fatalf("expected rule %q in JSON output:\n%s", tc.wantRule, stdout.String())
+			}
+		})
+	}
+}
+
+func TestDispatchExplicitRefWithoutRepoReadsRemotelyAndPreservesHost(t *testing.T) {
+	localDir := t.TempDir()
+	userDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(localDir, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Local checkout has capability ENABLED, whereas remote ref release/v2 has it DISABLED.
+	localAuto := `{"schemaVersion":1,"capabilities":{"task-worker":{"enabled":true,"allowedEffects":["read-only"]}}}`
+	if err := os.WriteFile(filepath.Join(localDir, "automation.json"), []byte(localAuto), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, ".github", "workflows", "worker.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(userDir, "nonexistent.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	disp := &fakeDispatcher{
+		remoteFiles: map[string]string{
+			"automation.json":             `{"schemaVersion":1,"capabilities":{"task-worker":{"enabled":false,"allowedEffects":["read-only"]}}}`,
+			".github/workflows/worker.yml": sampleWorkflowYAML,
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := dispatch.RunCLI(context.Background(), []string{
+		"--workflow", "worker.yml", "--capability", "task-worker", "--ref", "release/v2", "--json",
+	}, dispatch.CommandDeps{
+		Describer:       loader,
+		RemoteDescriber: loader,
+		SlugResolver:    fakeSlugResolver{slug: "ghe.example/team/project"},
+		Dispatcher:      disp,
+		Renderer:        renderer.New(),
+		Stdin:           strings.NewReader(""),
+		Stdout:          &stdout,
+		Stderr:          &stderr,
+		WorkDir:         localDir,
+	})
+	if code != domain.ExitFindings {
+		t.Fatalf("expected ExitFindings from remote ref policy, got %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	if len(disp.readCalls) == 0 {
+		t.Fatalf("expected remote ReadRepoFile calls when --ref is explicitly set without -R")
+	}
+	for i, ref := range disp.readRefs {
+		if ref != "release/v2" {
+			t.Fatalf("readRefs[%d] = %q, want release/v2", i, ref)
+		}
+		if disp.readRepos[i] != "ghe.example/team/project" {
+			t.Fatalf("readRepos[%d] = %q, want ghe.example/team/project", i, disp.readRepos[i])
+		}
+	}
+	if !strings.Contains(stdout.String(), dispatch.RuleCapabilityDisabled) {
+		t.Fatalf("expected capability-disabled from remote ref:\n%s", stdout.String())
 	}
 }

@@ -317,7 +317,7 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	// 2. Validate artifact files exist locally before creating anything.
+	// 2. Validate artifact files exist locally and check gh artifact support before creating anything.
 	for _, art := range artifacts {
 		if _, statErr := os.Stat(art.Path); statErr != nil {
 			diags = append(diags, domain.Diagnostic{
@@ -327,6 +327,17 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 				File:        art.Path,
 				Message:     fmt.Sprintf("Artifact %q file %q does not exist.", art.Name, art.Path),
 				Remediation: "Verify the artifact file path before creating the issue.",
+			})
+		}
+	}
+	if len(artifacts) > 0 && deps.Store != nil {
+		if artErr := deps.Store.CheckArtifactSupport(ctx); artErr != nil {
+			diags = append(diags, domain.Diagnostic{
+				CheckID:     CheckID,
+				Rule:        RuleArtifactUnsupported,
+				Severity:    domain.SeverityError,
+				Message:     artErr.Error(),
+				Remediation: "Upgrade the GitHub CLI (`gh`) to a version supporting `gh issue artifact create`, or omit `--artifact`.",
 			})
 		}
 	}
@@ -536,12 +547,26 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 	var allDiags []domain.Diagnostic
 	allDiags = append(allDiags, dagDiags...)
 
-	// 2. Check if any item uses org fields; if so, load field definitions once up front.
+	// 2. Check if any item uses org fields or artifacts; preflight capabilities once up front.
 	anyFields := false
+	anyArtifacts := false
 	for _, item := range plan.Items {
 		if len(item.Fields) > 0 {
 			anyFields = true
-			break
+		}
+		if len(item.Artifacts) > 0 {
+			anyArtifacts = true
+		}
+	}
+	if anyArtifacts && deps.Store != nil {
+		if artErr := deps.Store.CheckArtifactSupport(ctx); artErr != nil {
+			allDiags = append(allDiags, domain.Diagnostic{
+				CheckID:     CheckID,
+				Rule:        RuleArtifactUnsupported,
+				Severity:    domain.SeverityError,
+				Message:     artErr.Error(),
+				Remediation: "Upgrade the GitHub CLI (`gh`) to a version supporting `gh issue artifact create`, or remove `artifacts` from the plan.",
+			})
 		}
 	}
 	var fieldDefs []domain.OrgIssueField
@@ -822,11 +847,11 @@ func resolveContractPaths(bodyOverride string, fieldsOverride string, repoDir st
 
 func resolveTargetRepoSlug(ctx context.Context, override string, dryRun bool, deps CommandDeps) (string, error) {
 	if trimmed := strings.TrimSpace(override); trimmed != "" {
-		_, slug, ok := domain.NormalizeRepoSlug(trimmed)
+		canonical, ok := domain.FormatRepoRef(trimmed)
 		if !ok {
-			return "", fmt.Errorf("invalid -R/--repo %q (expected owner/repo)", trimmed)
+			return "", fmt.Errorf("invalid -R/--repo %q (expected [HOST/]OWNER/REPO)", trimmed)
 		}
-		return slug, nil
+		return canonical, nil
 	}
 	if deps.SlugResolver != nil && deps.WorkDir != "" {
 		if slug, err := deps.SlugResolver.ResolveSlug(ctx, deps.WorkDir); err == nil && slug != "" {
@@ -836,7 +861,7 @@ func resolveTargetRepoSlug(ctx context.Context, override string, dryRun bool, de
 	if dryRun {
 		return "", nil
 	}
-	return "", errors.New("unable to determine target repository: pass -R owner/repo or run inside a git repository with an origin remote")
+	return "", errors.New("unable to determine target repository: pass -R [HOST/]OWNER/REPO or run inside a git repository with an origin remote")
 }
 
 func loadOrgFieldDefs(ctx context.Context, repoSlug string, fieldsContractPath string, dryRun bool, store domain.WorkItemStore) ([]domain.OrgIssueField, error) {
@@ -861,9 +886,9 @@ func loadOrgFieldDefs(ctx context.Context, repoSlug string, fieldsContractPath s
 
 	// Otherwise resolve field IDs from GitHub org issue-fields endpoint.
 	if store != nil && repoSlug != "" {
-		org, _, ok := domain.SplitOwnerRepo(repoSlug)
+		host, org, _, ok := domain.SplitHostOwnerRepo(repoSlug)
 		if ok {
-			liveDefs, err := store.ListOrgIssueFields(ctx, org)
+			liveDefs, err := store.ListOrgIssueFields(ctx, host, org)
 			if err != nil {
 				return nil, fmt.Errorf("list org issue fields for %q: %w", org, err)
 			}

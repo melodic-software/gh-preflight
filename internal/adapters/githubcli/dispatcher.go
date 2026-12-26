@@ -39,9 +39,9 @@ func (d *Dispatcher) run(ctx context.Context, args []string, stdin []byte) ([]by
 // ReadRepoFile reads a file from a remote GitHub repository via the Contents API.
 // Returns found=false, err=nil when GitHub responds with 404 Not Found.
 func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath string, ref string) ([]byte, bool, error) {
-	owner, repo, ok := domain.SplitOwnerRepo(repoSlug)
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return nil, false, fmt.Errorf("invalid repository %q (expected owner/repo)", repoSlug)
+		return nil, false, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
 	}
 	cleanPath := strings.TrimPrefix(strings.TrimSpace(filePath), "/")
 	if cleanPath == "" {
@@ -57,10 +57,11 @@ func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath
 		endpoint += "?ref=" + url.QueryEscape(trimmedRef)
 	}
 
-	stdout, stderr, err := d.run(ctx, []string{
+	args := appendHostnameFlag([]string{
 		"api", endpoint,
 		"-H", "Accept: application/vnd.github.raw+json",
-	}, nil)
+	}, host)
+	stdout, stderr, err := d.run(ctx, args, nil)
 	if err != nil {
 		if isNotFoundOutput(stderr, stdout) {
 			return nil, false, nil

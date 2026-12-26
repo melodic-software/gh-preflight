@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,15 +59,18 @@ func (f fakeSlugResolver) ResolveSlug(_ context.Context, _ string) (string, erro
 }
 
 type fakeWorkItemStore struct {
-	nextNumber     int
-	nextID         int64
-	created        []domain.CreateIssueRequest
-	subIssueLinks  [][2]int64 // [parentNumber, childID]
-	blockedByLinks [][2]int64 // [issueNumber, blockerID]
-	orgFields      []domain.OrgIssueField
-	fieldSets      map[int][]domain.IssueFieldValue
-	artifacts      map[int][]domain.IssueArtifactSpec
-	externalIssues map[int]domain.CreatedIssue
+	nextNumber         int
+	nextID             int64
+	created            []domain.CreateIssueRequest
+	subIssueLinks      [][2]int64 // [parentNumber, childID]
+	blockedByLinks     [][2]int64 // [issueNumber, blockerID]
+	orgFields          []domain.OrgIssueField
+	fieldSets          map[int][]domain.IssueFieldValue
+	artifacts          map[int][]domain.IssueArtifactSpec
+	externalIssues     map[int]domain.CreatedIssue
+	artifactSupportErr error
+	lastOrgHost        string
+	lastOrgName        string
 }
 
 func newFakeStore() *fakeWorkItemStore {
@@ -111,8 +115,14 @@ func (s *fakeWorkItemStore) LinkBlockedBy(_ context.Context, _ string, issueNumb
 	return nil
 }
 
-func (s *fakeWorkItemStore) ListOrgIssueFields(_ context.Context, _ string) ([]domain.OrgIssueField, error) {
+func (s *fakeWorkItemStore) ListOrgIssueFields(_ context.Context, host string, org string) ([]domain.OrgIssueField, error) {
+	s.lastOrgHost = host
+	s.lastOrgName = org
 	return s.orgFields, nil
+}
+
+func (s *fakeWorkItemStore) CheckArtifactSupport(_ context.Context) error {
+	return s.artifactSupportErr
 }
 
 func (s *fakeWorkItemStore) SetIssueFieldValues(_ context.Context, _ string, issueNumber int, values []domain.IssueFieldValue) error {
@@ -596,5 +606,110 @@ func TestIssueTreeRejectsCyclesAndContractViolationsAtomically(t *testing.T) {
 				t.Fatalf("expected rule %q in JSON output:\n%s", tc.wantRule, stdout.String())
 			}
 		})
+	}
+}
+
+func TestIssueCreatePreservesExplicitHostAndPreflightsArtifactSupport(t *testing.T) {
+	tmp := t.TempDir()
+	contractPath := writeContractFile(t, tmp, sampleIssueContractJSON)
+	artFile := filepath.Join(tmp, "spec.md")
+	if err := os.WriteFile(artFile, []byte("# Spec\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validBody := "## Context\n\nDetails.\n\n## Acceptance criteria\n\n- [ ] Works\n"
+
+	// 1. Explicit enterprise host is preserved end-to-end.
+	store := newFakeStore()
+	store.orgFields = []domain.OrgIssueField{
+		{ID: 501, Name: "Priority", Options: []domain.OrgIssueFieldOption{{ID: 601, Name: "High"}}},
+	}
+	var stdout, stderr bytes.Buffer
+	code := issue.RunCLI(context.Background(), []string{
+		"create", "-R", "ghe.example/team/project", "--contract", contractPath,
+		"--type", "task", "--title", "Add enterprise host support",
+		"--body", validBody, "--field", "Priority=High", "--json",
+	}, issue.CommandDeps{
+		Describer: staticDescriber{cfg: domain.PreflightConfig{}},
+		Store:     store,
+		Renderer:  renderer.New(),
+		Stdin:     strings.NewReader(""),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+		WorkDir:   tmp,
+	})
+	if code != domain.ExitOK {
+		t.Fatalf("enterprise host create exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	if len(store.created) != 1 || store.created[0].Repo != "ghe.example/team/project" {
+		t.Fatalf("expected preserved host in CreateIssueRequest.Repo, got %+v", store.created)
+	}
+	if store.lastOrgHost != "ghe.example" || store.lastOrgName != "team" {
+		t.Fatalf("expected ListOrgIssueFields(ghe.example, team), got (%q, %q)", store.lastOrgHost, store.lastOrgName)
+	}
+
+	// 2. Unsupported `gh issue artifact create` fails fast BEFORE creating any issue.
+	storeFail := newFakeStore()
+	storeFail.artifactSupportErr = errors.New("gh does not support issue artifact create")
+	stdout.Reset()
+	stderr.Reset()
+	code = issue.RunCLI(context.Background(), []string{
+		"create", "-R", "acme/widget", "--contract", contractPath,
+		"--type", "task", "--title", "Attach artifact safely",
+		"--body", validBody, "--artifact", "spec=" + artFile, "--json",
+	}, issue.CommandDeps{
+		Describer: staticDescriber{cfg: domain.PreflightConfig{}},
+		Store:     storeFail,
+		Renderer:  renderer.New(),
+		Stdin:     strings.NewReader(""),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+		WorkDir:   tmp,
+	})
+	if code != domain.ExitFindings {
+		t.Fatalf("expected ExitFindings on unsupported artifact CLI, got %d stderr=%s", code, stderr.String())
+	}
+	if len(storeFail.created) != 0 {
+		t.Fatalf("CreateIssue MUST NOT be called when artifact support check fails")
+	}
+	if !strings.Contains(stdout.String(), issue.RuleArtifactUnsupported) {
+		t.Fatalf("expected %q in output:\n%s", issue.RuleArtifactUnsupported, stdout.String())
+	}
+
+	// 3. Same fail-fast check in `issue tree` prevents partial remote issues.
+	planYAML := `items:
+  - id: root
+    type: task
+    title: Parent task
+    sections: { context: "x", acceptance: "y" }
+  - id: child
+    type: task
+    title: Child with artifact
+    parent: root
+    sections: { context: "x", acceptance: "y" }
+    artifacts:
+      spec: spec.md
+`
+	planPath := filepath.Join(tmp, "art-tree.yaml")
+	if err := os.WriteFile(planPath, []byte(planYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = issue.RunCLI(context.Background(), []string{
+		"tree", "-R", "acme/widget", "-f", planPath, "--contract", contractPath, "--json",
+	}, issue.CommandDeps{
+		Describer: staticDescriber{cfg: domain.PreflightConfig{}},
+		Store:     storeFail,
+		Renderer:  renderer.New(),
+		Stdin:     strings.NewReader(""),
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+		WorkDir:   tmp,
+	})
+	if code != domain.ExitFindings || len(storeFail.created) != 0 {
+		t.Fatalf("expected tree fail-fast with 0 issues created, code=%d created=%d", code, len(storeFail.created))
+	}
+	if !strings.Contains(stdout.String(), issue.RuleArtifactUnsupported) {
+		t.Fatalf("expected %q in tree JSON output:\n%s", issue.RuleArtifactUnsupported, stdout.String())
 	}
 }

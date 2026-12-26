@@ -87,7 +87,17 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			defer func() { _ = os.Remove(tmpPath) }()
 			parsed.RewriteBodyFile(tmpPath)
 		} else {
-			raw, readErr := os.ReadFile(parsed.BodyFile)
+			resolvedBodyPath := parsed.BodyFile
+			if !filepath.IsAbs(resolvedBodyPath) {
+				if deps.WorkDir != "" {
+					resolvedBodyPath = filepath.Join(deps.WorkDir, resolvedBodyPath)
+				}
+				if abs, absErr := filepath.Abs(resolvedBodyPath); absErr == nil {
+					resolvedBodyPath = abs
+				}
+				parsed.RewriteBodyFile(resolvedBodyPath)
+			}
+			raw, readErr := os.ReadFile(resolvedBodyPath)
 			if readErr != nil {
 				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: read --body-file %q: %v\n", parsed.BodyFile, readErr)
 				return domain.ExitConfigError

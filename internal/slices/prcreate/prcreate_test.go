@@ -62,14 +62,16 @@ func TestParseCreateFlags(t *testing.T) {
 }
 
 type fakeGateway struct {
-	called       bool
-	capturedArgs []string
-	bodyFileText string
-	exitCode     int
+	called          bool
+	capturedWorkDir string
+	capturedArgs    []string
+	bodyFileText    string
+	exitCode        int
 }
 
 func (f *fakeGateway) Create(_ context.Context, req domain.PullRequestCreateRequest) (int, error) {
 	f.called = true
+	f.capturedWorkDir = req.WorkDir
 	f.capturedArgs = append([]string(nil), req.Args...)
 	for i := 0; i < len(req.Args)-1; i++ {
 		if req.Args[i] == "-F" || req.Args[i] == "--body-file" {
@@ -441,5 +443,49 @@ func TestPRCreateRemoteErrorFailsClosed(t *testing.T) {
 	)
 	if code != domain.ExitConfigError || gw.called {
 		t.Fatalf("expected ExitConfigError on remote load error, code=%d called=%t", code, gw.called)
+	}
+}
+
+func TestPRCreateRewritesRelativeBodyFileBeforeSwitchingToRepoDir(t *testing.T) {
+	callerDir := t.TempDir()
+	targetRepoDir := t.TempDir()
+
+	bodyText := "Closes #55\n\nRelative body content.\n"
+	relFile := "pr-body.md"
+	absFile := filepath.Join(callerDir, relFile)
+	if err := os.WriteFile(absFile, []byte(bodyText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"--repo-dir", targetRepoDir, "--title", "feat: rewrite relative body file", "-F", relFile},
+		prcreate.CommandDeps{
+			Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: targetRepoDir, Contract: domain.DefaultPullRequestContract()}},
+			Detector:      staticDetector{},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:       gw,
+			Renderer:      renderer.New(),
+			Stdin:         strings.NewReader(""),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       callerDir,
+		},
+	)
+	if code != domain.ExitOK || !gw.called {
+		t.Fatalf("expected ExitOK and gateway call, code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+	}
+	if gw.capturedWorkDir != targetRepoDir {
+		t.Fatalf("gateway WorkDir = %q, want %q", gw.capturedWorkDir, targetRepoDir)
+	}
+	wantArgs := []string{"--title", "feat: rewrite relative body file", "-F", absFile}
+	if !reflect.DeepEqual(gw.capturedArgs, wantArgs) {
+		t.Fatalf("gateway args = %v, want %v", gw.capturedArgs, wantArgs)
+	}
+	if gw.bodyFileText != bodyText {
+		t.Fatalf("gateway read body = %q, want %q", gw.bodyFileText, bodyText)
 	}
 }

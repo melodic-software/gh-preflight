@@ -28,6 +28,7 @@ const (
 	RuleFieldUnknown            = "field-unknown"
 	RuleFieldInvalidOption      = "field-invalid-option"
 	RuleArtifactMissing         = "artifact-missing"
+	RuleArtifactUnsupported     = "artifact-unsupported"
 	RuleDuplicateItemID         = "duplicate-item-id"
 	RuleEmptyItemID             = "empty-item-id"
 	RuleUnknownIssueType        = "unknown-issue-type"
