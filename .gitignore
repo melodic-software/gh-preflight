@@ -1,0 +1,11 @@
+# Binaries and build outputs
+/gh-preflight
+/gh-preflight.exe
+/dist/
+*.exe
+*.test
+*.out
+
+# Coverage and local scratch
+coverage.txt
+.work/

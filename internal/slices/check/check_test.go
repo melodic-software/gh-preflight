@@ -1,0 +1,155 @@
+package check_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/melodic-software/gh-preflight/internal/adapters/renderer"
+	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/slices/check"
+)
+
+type stubProvider struct {
+	desc    domain.ProviderDescriptor
+	matched []string
+	probe   domain.CapabilityProbe
+	diags   []domain.Diagnostic
+	runErr  error
+}
+
+func (s stubProvider) Descriptor() domain.ProviderDescriptor { return s.desc }
+func (s stubProvider) MatchFiles(files []string) []string {
+	if s.matched != nil {
+		return s.matched
+	}
+	return files
+}
+func (s stubProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
+	return s.probe
+}
+func (s stubProvider) Run(_ context.Context, _ []string, _ domain.RepoContext) ([]domain.Diagnostic, error) {
+	return s.diags, s.runErr
+}
+
+type stubDescriber struct {
+	cfg domain.PreflightConfig
+}
+
+func (s stubDescriber) Load(_ string) (domain.PreflightConfig, error) {
+	return s.cfg, nil
+}
+
+type stubDetector struct {
+	changed []string
+	tracked []string
+}
+
+func (s stubDetector) ChangedFiles(_ context.Context, _ string, _ string) ([]string, string, error) {
+	return s.changed, "origin/main", nil
+}
+func (s stubDetector) AllTrackedFiles(_ context.Context, _ string) ([]string, error) {
+	return s.tracked, nil
+}
+
+func TestCheckParallelDispatchAndCapabilityDegradation(t *testing.T) {
+	cfg := domain.PreflightConfig{
+		RepoRoot: "/tmp/repo",
+		Contract: domain.DefaultPullRequestContract(),
+	}
+
+	providers := []domain.CheckProvider{
+		stubProvider{
+			desc: domain.ProviderDescriptor{
+				ID:       "fast-pass",
+				Profiles: []domain.Profile{domain.ProfileFast, domain.ProfileFull},
+			},
+			probe: domain.CapabilityProbe{Available: true},
+		},
+		stubProvider{
+			desc: domain.ProviderDescriptor{
+				ID:       "fast-missing-tool",
+				Profiles: []domain.Profile{domain.ProfileFast},
+			},
+			probe: domain.CapabilityProbe{
+				Available: false,
+				Reason:    domain.CapabilityReasonUnavailable + ": tool absent",
+			},
+		},
+		stubProvider{
+			desc: domain.ProviderDescriptor{
+				ID:       "fast-runtime-missing",
+				Profiles: []domain.Profile{domain.ProfileFast},
+			},
+			probe: domain.CapabilityProbe{Available: true},
+			runErr: &domain.CapabilityUnavailableError{
+				Reason: domain.CapabilityReasonUnavailable + ": runtime module absent",
+			},
+		},
+		stubProvider{
+			desc: domain.ProviderDescriptor{
+				ID:       "fast-no-match",
+				Profiles: []domain.Profile{domain.ProfileFast},
+			},
+			matched: []string{},
+			probe:   domain.CapabilityProbe{Available: true},
+		},
+		stubProvider{
+			desc: domain.ProviderDescriptor{
+				ID:       "full-only-check",
+				Profiles: []domain.Profile{domain.ProfileFull},
+			},
+			probe: domain.CapabilityProbe{Available: true},
+			diags: []domain.Diagnostic{
+				{CheckID: "full-only-check", Severity: domain.SeverityError, Message: "full fail"},
+			},
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := check.RunCLI(
+		context.Background(),
+		[]string{"--changed", "--profile", "fast", "--json"},
+		check.CommandDeps{
+			Describer:     stubDescriber{cfg: cfg},
+			Detector:      stubDetector{changed: []string{"main.go"}},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return providers },
+			Renderer:      renderer.New(),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       "/tmp/repo",
+		},
+	)
+
+	if code != domain.ExitOK {
+		t.Fatalf("expected ExitOK for fast profile, got %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	var summary domain.RunSummary
+	if err := json.Unmarshal(stdout.Bytes(), &summary); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout.String())
+	}
+	if !summary.OK || len(summary.Results) != 4 {
+		t.Fatalf("expected OK with 4 fast results (full-only excluded), got %+v", summary)
+	}
+
+	// Verify --only bypasses profile filter and runs full-only-check.
+	stdout.Reset()
+	code = check.RunCLI(
+		context.Background(),
+		[]string{"--changed", "--profile", "fast", "--only", "full-only-check", "--json"},
+		check.CommandDeps{
+			Describer:     stubDescriber{cfg: cfg},
+			Detector:      stubDetector{changed: []string{"main.go"}},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return providers },
+			Renderer:      renderer.New(),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       "/tmp/repo",
+		},
+	)
+	if code != domain.ExitFindings {
+		t.Fatalf("expected ExitFindings when --only full-only-check runs, got %d", code)
+	}
+}

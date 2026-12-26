@@ -1,0 +1,163 @@
+package gitdiff
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const gitBinary = "git"
+
+var defaultBaseCandidates = []string{
+	"origin/main",
+	"origin/master",
+	"main",
+	"master",
+	"HEAD",
+}
+
+// GitChangeDetector implements domain.ChangeDetector using git CLI commands.
+type GitChangeDetector struct{}
+
+// NewGitChangeDetector returns a new GitChangeDetector.
+func NewGitChangeDetector() *GitChangeDetector {
+	return &GitChangeDetector{}
+}
+
+// ChangedFiles returns sorted, deduplicated repo-relative forward-slash paths
+// covering <base>...HEAD, staged changes, unstaged changes, and untracked files.
+func (d *GitChangeDetector) ChangedFiles(ctx context.Context, repoRoot string, baseRef string) ([]string, string, error) {
+	resolvedBase := strings.TrimSpace(baseRef)
+	if resolvedBase == "" {
+		resolvedBase = detectBaseRef(ctx, repoRoot)
+	}
+
+	seen := make(map[string]struct{})
+	addPaths := func(paths []string) {
+		for _, p := range paths {
+			norm := normalizeRepoPath(p)
+			if norm != "" {
+				seen[norm] = struct{}{}
+			}
+		}
+	}
+
+	if resolvedBase != "" && refExists(ctx, repoRoot, "HEAD") && refExists(ctx, repoRoot, resolvedBase) {
+		branchFiles, err := gitNullList(ctx, repoRoot, "diff", "--name-only", "-z", resolvedBase+"...HEAD")
+		if err != nil {
+			return nil, resolvedBase, fmt.Errorf("git diff %s...HEAD: %w", resolvedBase, err)
+		}
+		addPaths(branchFiles)
+	}
+
+	staged, err := gitNullList(ctx, repoRoot, "diff", "--cached", "--name-only", "-z")
+	if err != nil {
+		return nil, resolvedBase, fmt.Errorf("git diff --cached: %w", err)
+	}
+	addPaths(staged)
+
+	unstaged, err := gitNullList(ctx, repoRoot, "diff", "--name-only", "-z")
+	if err != nil {
+		return nil, resolvedBase, fmt.Errorf("git diff: %w", err)
+	}
+	addPaths(unstaged)
+
+	untracked, err := gitNullList(ctx, repoRoot, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, resolvedBase, fmt.Errorf("git ls-files --others: %w", err)
+	}
+	addPaths(untracked)
+
+	return sortedKeys(seen), resolvedBase, nil
+}
+
+// AllTrackedFiles returns all git-tracked files in repoRoot.
+func (d *GitChangeDetector) AllTrackedFiles(ctx context.Context, repoRoot string) ([]string, error) {
+	files, err := gitNullList(ctx, repoRoot, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files: %w", err)
+	}
+	seen := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		if norm := normalizeRepoPath(f); norm != "" {
+			seen[norm] = struct{}{}
+		}
+	}
+	return sortedKeys(seen), nil
+}
+
+func detectBaseRef(ctx context.Context, repoRoot string) string {
+	out, err := runGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	if err == nil {
+		trimmed := strings.TrimSpace(out)
+		if trimmed != "" && refExists(ctx, repoRoot, trimmed) {
+			return trimmed
+		}
+	}
+	for _, candidate := range defaultBaseCandidates {
+		if refExists(ctx, repoRoot, candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func refExists(ctx context.Context, repoRoot string, ref string) bool {
+	_, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	return err == nil
+}
+
+func gitNullList(ctx context.Context, repoRoot string, args ...string) ([]string, error) {
+	out, err := runGit(ctx, repoRoot, args...)
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
+	}
+	parts := strings.Split(out, "\x00")
+	result := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			result = append(result, p)
+		}
+	}
+	return result, nil
+}
+
+func runGit(ctx context.Context, repoRoot string, args ...string) (string, error) {
+	fullArgs := append([]string{"-C", repoRoot}, args...)
+	cmd := exec.CommandContext(ctx, gitBinary, fullArgs...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail != "" {
+			return "", fmt.Errorf("%w: %s", err, detail)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+func normalizeRepoPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	return filepath.ToSlash(trimmed)
+}
+
+func sortedKeys(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

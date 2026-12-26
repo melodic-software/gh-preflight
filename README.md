@@ -1,2 +1,125 @@
 # gh-preflight
-Vendor-agnostic GitHub CLI extension for fast, capability-based repository and pull request preflight checks.
+
+Fast, vendor-agnostic [GitHub CLI](https://cli.github.com/) extension for repository and pull request preflight checks.
+
+## Install
+
+```bash
+gh extension install melodic-software/gh-preflight
+```
+
+To pin a specific release:
+
+```bash
+gh extension install melodic-software/gh-preflight --pin v0.1.0
+```
+
+## Commands
+
+### `gh preflight describe`
+
+Project the effective PR contract (from `.github/PULL_REQUEST_TEMPLATE.md`, `.preflight.json`, optional `automation.json`, and user config) and list all registered built-in and external check providers without spawning subprocesses:
+
+```bash
+gh preflight describe [--repo <dir>] [--trust-repo-providers] [--json]
+```
+
+### `gh preflight pr`
+
+Validate a PR title and body locally against the repository PR contract:
+
+```bash
+gh preflight pr (--title <title> | --title-file <path>) [--body <body> | --body-file <path> | --stdin] [--repo <dir>] [--json]
+```
+
+Checks include:
+- Conventional Commits title format (configurable allowed types, optional/required scope, breaking `!`, and `Revert "..."`).
+- Required level-2 (`##`) Markdown sections inferred from the repository PR template (or configured explicitly), with fenced code blocks, indented code blocks, inline backticks, and HTML comments masked in a single pass.
+- Issue linkage (`Closes`/`Fixes`/`Resolves` and inflections, non-closing `Refs:`/`Relates to:` markers, or `No linked issue`/`No related issue` escape) plus a clause-bounded negated-closer guard (catches `does not close #12` while allowing `not only closes #12`).
+
+### `gh preflight check`
+
+Run change-scoped or full repository checks in parallel:
+
+```bash
+gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--trust-repo-providers] [--json]
+```
+
+Built-in capability-probed checks (gracefully skipped as `capability-unavailable` when the underlying tool is absent on `PATH`):
+- `line-endings`: Verifies LF line endings via `git ls-files --eol` (respecting `.gitattributes`).
+- `actions-lock`: Verifies `.github/workflows/actions.lock` via `gh actions-lock --verify --no-onboard` (when a lockfile exists).
+- `actionlint`: Lints `.github/workflows/*.{yml,yaml}` with `actionlint`.
+- `zizmor`: Runs `zizmor --offline` security audits (`full` profile or `--only zizmor`).
+- `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
+- `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1`.
+
+### `gh preflight pr create`
+
+Drop-in wrapper around `gh pr create`:
+
+```bash
+gh preflight pr create [gh pr create flags...]
+```
+
+Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding) and `--help` passthrough.
+
+## Configuration & External Providers (`preflight.provider.v1`)
+
+### User Config (`~/.config/gh-preflight/config.json` or `$XDG_CONFIG_HOME/gh-preflight/config.json`)
+
+```json
+{
+  "trustedRepos": ["/path/to/trusted/repo"],
+  "providerManifests": ["/path/to/custom-providers/manifest.json"]
+}
+```
+
+Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
+
+### External Provider Manifest (`preflight.provider.v1`)
+
+```json
+{
+  "schemaVersion": "preflight.provider.v1",
+  "providers": [
+    {
+      "id": "custom-policy",
+      "summary": "Repository or organization custom checks",
+      "surfaces": ["workflows", "code"],
+      "profile": "fast",
+      "matchGlobs": [".github/workflows/*.{yml,yaml}"],
+      "command": ["node", "${PROVIDER_DIR}/provider.mjs"],
+      "checkArgs": ["check", "--repo", "${REPO_ROOT}", "--files-stdin"],
+      "timeoutSeconds": 10
+    }
+  ]
+}
+```
+
+**Wire protocol:**
+- Matched repo-relative file paths are passed on newline-delimited `stdin`.
+- `${PROVIDER_DIR}` and `${REPO_ROOT}` tokens are expanded in `command`, `describeArgs`, and `checkArgs`.
+- Providers write JSON to `stdout`:
+  ```json
+  {
+    "schemaVersion": "preflight.provider.v1",
+    "diagnostics": [
+      {
+        "checkId": "custom-policy",
+        "rule": "example-rule",
+        "severity": "error",
+        "file": ".github/workflows/ci.yml",
+        "line": 12,
+        "message": "Description of the finding",
+        "remediation": "How to fix it"
+      }
+    ]
+  }
+  ```
+- Exit `0`: clean or advisory diagnostics; exit `1`: blocking findings; exit `2` or invalid payload: fail-closed provider error.
+
+**Security boundary:** External providers declared in user config or `GH_PREFLIGHT_PROVIDERS` are trusted. External providers declared inside a repository's `.preflight.json` are **never executed** unless the repository is listed in `trustedRepos` or `--trust-repo-providers` is passed (failing closed with a diagnostic explaining why).
+
+## License
+
+[MIT](LICENSE)
