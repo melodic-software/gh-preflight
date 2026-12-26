@@ -1,0 +1,117 @@
+package describe
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
+)
+
+const usageText = `Usage: gh preflight describe [--repo <dir>] [--trust-repo-providers] [--json]
+
+Project the effective pull-request contract and registered check providers
+for a repository without spawning external commands.
+
+Flags:
+  --repo <dir>             Repository root directory (default: current directory)
+  --trust-repo-providers   Mark repository-local external providers as trusted
+  --json                   Emit machine-readable JSON output
+  -h, --help               Show this help message
+`
+
+// ProviderBuilder constructs all built-in and external CheckProviders for a loaded config.
+type ProviderBuilder func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider
+
+// CommandDeps bundles the ports required by the `describe` command.
+type CommandDeps struct {
+	Describer     domain.ContractDescriber
+	BuildProvider ProviderBuilder
+	Renderer      domain.DiagnosticRenderer
+	Stdout        io.Writer
+	Stderr        io.Writer
+	WorkDir       string
+}
+
+// RunCLI executes the `gh preflight describe` vertical slice.
+func RunCLI(args []string, deps CommandDeps) int {
+	fs := flag.NewFlagSet("describe", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	var (
+		repoDir            string
+		trustRepoProviders bool
+		asJSON             bool
+		showHelp           bool
+	)
+
+	fs.StringVar(&repoDir, "repo", "", "")
+	fs.BoolVar(&trustRepoProviders, "trust-repo-providers", false, "")
+	fs.BoolVar(&asJSON, "json", false, "")
+	fs.BoolVar(&showHelp, "help", false, "")
+	fs.BoolVar(&showHelp, "h", false, "")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = io.WriteString(deps.Stdout, usageText)
+			return domain.ExitOK
+		}
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: %v\n", err)
+		return domain.ExitConfigError
+	}
+	if showHelp {
+		_, _ = io.WriteString(deps.Stdout, usageText)
+		return domain.ExitOK
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
+		return domain.ExitConfigError
+	}
+
+	targetRepo := repoDir
+	if targetRepo == "" {
+		targetRepo = deps.WorkDir
+	}
+
+	cfg, err := deps.Describer.Load(targetRepo)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	repoCtx := domain.RepoContext{
+		RepoRoot:           cfg.RepoRoot,
+		Profile:            domain.ProfileFast,
+		TrustRepoProviders: trustRepoProviders,
+		TrustedRepos:       cfg.TrustedRepos,
+	}
+
+	var descriptors []domain.ProviderDescriptor
+	if deps.BuildProvider != nil {
+		providers := deps.BuildProvider(cfg, repoCtx)
+		descriptors = make([]domain.ProviderDescriptor, 0, len(providers))
+		for _, p := range providers {
+			descriptors = append(descriptors, p.Descriptor())
+		}
+		sort.SliceStable(descriptors, func(i, j int) bool {
+			return descriptors[i].ID < descriptors[j].ID
+		})
+	}
+
+	report := domain.DescribeReport{
+		SchemaVersion: domain.SchemaVersionOutput,
+		RepoRoot:      cfg.RepoRoot,
+		ConfigSources: cfg.ConfigSources,
+		Contract:      cfg.Contract,
+		Providers:     descriptors,
+	}
+
+	if err := deps.Renderer.RenderDescribe(deps.Stdout, report, asJSON); err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: failed to render output: %v\n", err)
+		return domain.ExitConfigError
+	}
+	return domain.ExitOK
+}

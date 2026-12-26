@@ -1,0 +1,164 @@
+package stdtools
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
+)
+
+const commandBatchSize = 200
+
+// MatchGlobs returns files matching at least one of the provided glob patterns.
+func MatchGlobs(files []string, patterns []string) []string {
+	compiled := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pat := range patterns {
+		if re, err := CompileGlob(pat); err == nil {
+			compiled = append(compiled, re)
+		}
+	}
+	var matched []string
+	for _, f := range files {
+		norm := filepath.ToSlash(f)
+		for _, re := range compiled {
+			if re.MatchString(norm) {
+				matched = append(matched, norm)
+				break
+			}
+		}
+	}
+	return matched
+}
+
+// CompileGlob compiles a slash-delimited glob with *, **, ?, and {a,b} braces into a regexp.
+func CompileGlob(pattern string) (*regexp.Regexp, error) {
+	norm := filepath.ToSlash(strings.TrimSpace(pattern))
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(norm); {
+		switch norm[i] {
+		case '*':
+			if i+1 < len(norm) && norm[i+1] == '*' {
+				if i+2 < len(norm) && norm[i+2] == '/' {
+					b.WriteString("(?:.*/)?")
+					i += 3
+					continue
+				}
+				b.WriteString(".*")
+				i += 2
+				continue
+			}
+			b.WriteString("[^/]*")
+			i++
+		case '?':
+			b.WriteString("[^/]")
+			i++
+		case '{':
+			closeIdx := strings.IndexByte(norm[i+1:], '}')
+			if closeIdx == -1 {
+				b.WriteString(`\{`)
+				i++
+				continue
+			}
+			inner := norm[i+1 : i+1+closeIdx]
+			parts := strings.Split(inner, ",")
+			b.WriteString("(?:")
+			for pi, part := range parts {
+				if pi > 0 {
+					b.WriteByte('|')
+				}
+				b.WriteString(regexp.QuoteMeta(part))
+			}
+			b.WriteString(")")
+			i += closeIdx + 2
+		default:
+			b.WriteString(regexp.QuoteMeta(string(norm[i])))
+			i++
+		}
+	}
+	b.WriteString("$")
+	return regexp.Compile(b.String())
+}
+
+type commandOutput struct {
+	Stdout   string
+	Stderr   string
+	ExitCode int
+}
+
+func runCommand(ctx context.Context, workDir string, env []string, bin string, args ...string) (commandOutput, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	if len(env) > 0 {
+		cmd.Env = env
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	out := commandOutput{
+		Stdout: stdout.String(),
+		Stderr: stderr.String(),
+	}
+	if err == nil {
+		return out, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		out.ExitCode = exitErr.ExitCode()
+		return out, nil
+	}
+	return out, err
+}
+
+func lookupBinary(candidates ...string) (string, bool) {
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		if resolved, err := exec.LookPath(candidate); err == nil {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
+func filterExistingFiles(repoRoot string, files []string) []string {
+	existing := make([]string, 0, len(files))
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(f))); err == nil {
+			existing = append(existing, f)
+		}
+	}
+	return existing
+}
+
+func firstLine(sources ...string) string {
+	for _, src := range sources {
+		trimmed := strings.TrimSpace(src)
+		if trimmed == "" {
+			continue
+		}
+		if idx := strings.IndexAny(trimmed, "\r\n"); idx != -1 {
+			return trimmed[:idx]
+		}
+		return trimmed
+	}
+	return "no output"
+}
+
+func capabilityUnavailable(tool string, remediation string) domain.CapabilityProbe {
+	return domain.CapabilityProbe{
+		Available:   false,
+		Reason:      domain.CapabilityReasonUnavailable + ": " + tool + " not found on PATH",
+		Remediation: remediation,
+	}
+}

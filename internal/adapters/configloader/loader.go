@@ -1,0 +1,523 @@
+package configloader
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
+)
+
+const (
+	repoPreflightFilename = ".preflight.json"
+	userConfigDirName     = "gh-preflight"
+	userConfigFilename    = "config.json"
+	envProvidersVar       = "GH_PREFLIGHT_PROVIDERS"
+	envXDGConfigHome      = "XDG_CONFIG_HOME"
+	sourceControlYAMLPath = "docs/conventions/source-control.yaml"
+)
+
+var (
+	automationCandidates = []string{
+		"automation.json",
+		".github/automation.json",
+	}
+	templateCandidates = []string{
+		".github/PULL_REQUEST_TEMPLATE.md",
+		".github/pull_request_template.md",
+		"PULL_REQUEST_TEMPLATE.md",
+		"pull_request_template.md",
+		"docs/PULL_REQUEST_TEMPLATE.md",
+		"docs/pull_request_template.md",
+	}
+	standardTypePatternRegex = regexp.MustCompile(`^\^\(?\(([a-z]+(?:\|[a-z]+)*)\)\(\\\(\.\+\\\)\)\?!\?: \.\+(?:\|Merge \.\+\|Revert "\.\+\))?\$?$`)
+	yamlScalarLineRegex      = regexp.MustCompile(`^([a-z_]+)[ \t]*:[ \t]*(.+)$`)
+	ignoredTitlePatterns     = map[string]struct{}{
+		"Same as `subject_pattern`.": {},
+		"Conventional Commits":       {},
+	}
+)
+
+// Loader implements domain.ContractDescriber by layering repository files,
+// templates, optional automation.json, user config, and env provider manifests.
+type Loader struct {
+	UserConfigPath string
+	EnvLookup      func(string) string
+}
+
+// NewLoader creates a Loader using standard OS environment and XDG user config paths.
+func NewLoader() *Loader {
+	return &Loader{
+		EnvLookup: os.Getenv,
+	}
+}
+
+type prContractOverride struct {
+	TitleMode         string   `json:"titleMode,omitempty"`
+	Types             []string `json:"types,omitempty"`
+	RequireScope      *bool    `json:"requireScope,omitempty"`
+	CustomPattern     string   `json:"customPattern,omitempty"`
+	RequiredSections  []string `json:"requiredSections,omitempty"`
+	OptionalSections  []string `json:"optionalSections,omitempty"`
+	BriefingMaxLines  *int     `json:"briefingMaxLines,omitempty"`
+	ClosingKeywords   []string `json:"closingKeywords,omitempty"`
+	NonClosingMarkers []string `json:"nonClosingMarkers,omitempty"`
+	NoIssueMarkers    []string `json:"noIssueMarkers,omitempty"`
+	IssueRefPattern   string   `json:"issueRefPattern,omitempty"`
+	LinkageMode       string   `json:"linkageMode,omitempty"`
+	Draft             string   `json:"draft,omitempty"`
+	HoldLabel         string   `json:"holdLabel,omitempty"`
+	EnforceHoldLabel  *bool    `json:"enforceHoldLabel,omitempty"`
+	DoNotMergeLabel   string   `json:"doNotMergeLabel,omitempty"`
+	AllowForks        *bool    `json:"allowForks,omitempty"`
+	ExemptAuthors     []string `json:"exemptAuthors,omitempty"`
+}
+
+type repoPreflightFile struct {
+	SchemaVersion  string                        `json:"schemaVersion,omitempty"`
+	PRContract     *prContractOverride           `json:"prContract,omitempty"`
+	Providers      []domain.ExternalProviderSpec `json:"providers,omitempty"`
+	DisabledChecks []string                      `json:"disabledChecks,omitempty"`
+}
+
+type automationFile struct {
+	Checks struct {
+		PRContract *prContractOverride `json:"prContract,omitempty"`
+	} `json:"checks"`
+	Conventions struct {
+		SourceControl struct {
+			PRTitlePattern string `json:"prTitlePattern,omitempty"`
+			SubjectPattern string `json:"subjectPattern,omitempty"`
+		} `json:"sourceControl"`
+	} `json:"conventions"`
+}
+
+type userConfigFile struct {
+	SchemaVersion     string                        `json:"schemaVersion,omitempty"`
+	TrustedRepos      []string                      `json:"trustedRepos,omitempty"`
+	Providers         []domain.ExternalProviderSpec `json:"providers,omitempty"`
+	ProviderManifests []string                      `json:"providerManifests,omitempty"`
+}
+
+type providerManifestFile struct {
+	SchemaVersion string                        `json:"schemaVersion"`
+	Providers     []domain.ExternalProviderSpec `json:"providers"`
+}
+
+// Load resolves the effective PreflightConfig for repoRoot.
+func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
+	resolvedRoot := ""
+	if strings.TrimSpace(repoRoot) != "" {
+		abs, err := filepath.Abs(repoRoot)
+		if err != nil {
+			return domain.PreflightConfig{}, fmt.Errorf("resolve repo root %q: %w", repoRoot, err)
+		}
+		resolvedRoot = abs
+	}
+
+	cfg := domain.PreflightConfig{
+		RepoRoot: resolvedRoot,
+		Contract: domain.DefaultPullRequestContract(),
+	}
+
+	if resolvedRoot != "" {
+		if err := l.layerRepositoryConfig(resolvedRoot, &cfg); err != nil {
+			return domain.PreflightConfig{}, err
+		}
+	}
+
+	if err := l.layerUserConfig(&cfg); err != nil {
+		return domain.PreflightConfig{}, err
+	}
+
+	if err := l.layerEnvProviders(&cfg); err != nil {
+		return domain.PreflightConfig{}, err
+	}
+
+	return cfg, nil
+}
+
+func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightConfig) error {
+	// 1. Optional docs/conventions/source-control.yaml title pattern.
+	if yamlPattern := readSourceControlYAMLPattern(repoRoot); yamlPattern != "" {
+		applyTitlePattern(&cfg.Contract.Title, yamlPattern, sourceControlYAMLPath)
+		cfg.ConfigSources = append(cfg.ConfigSources, sourceControlYAMLPath)
+	}
+
+	// 2. Optional automation.json or .github/automation.json.
+	for _, candidate := range automationCandidates {
+		fullPath := filepath.Join(repoRoot, candidate)
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read %s: %w", candidate, err)
+		}
+		var auto automationFile
+		if err := json.Unmarshal(raw, &auto); err != nil {
+			return fmt.Errorf("parse %s: %w", candidate, err)
+		}
+		cfg.ConfigSources = append(cfg.ConfigSources, candidate)
+		if pattern := pickTitlePattern(auto.Conventions.SourceControl.PRTitlePattern, auto.Conventions.SourceControl.SubjectPattern); pattern != "" {
+			applyTitlePattern(&cfg.Contract.Title, pattern, candidate+":conventions.sourceControl")
+		}
+		if auto.Checks.PRContract != nil {
+			applyPRContractOverride(&cfg.Contract, auto.Checks.PRContract, candidate+":checks.prContract")
+		}
+		break
+	}
+
+	// 3. Standard GitHub PR template locations.
+	for _, candidate := range templateCandidates {
+		fullPath := filepath.Join(repoRoot, candidate)
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read %s: %w", candidate, err)
+		}
+		sections := domain.ExtractTemplateSections(string(raw))
+		if len(sections) > 0 {
+			cfg.Contract.Body.RequiredSections = sections
+			cfg.Contract.Body.TemplateSource = candidate
+			cfg.ConfigSources = append(cfg.ConfigSources, candidate)
+		}
+		break
+	}
+
+	// 4. Optional repository .preflight.json (highest repo-level precedence).
+	preflightPath := filepath.Join(repoRoot, repoPreflightFilename)
+	raw, err := os.ReadFile(preflightPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("read %s: %w", repoPreflightFilename, err)
+		}
+		return nil
+	}
+
+	var repoFile repoPreflightFile
+	if err := json.Unmarshal(raw, &repoFile); err != nil {
+		return fmt.Errorf("parse %s: %w", repoPreflightFilename, err)
+	}
+	if repoFile.SchemaVersion != "" && repoFile.SchemaVersion != domain.SchemaVersionExternalProvider {
+		return fmt.Errorf("%s has unsupported schemaVersion %q (expected %q)", repoPreflightFilename, repoFile.SchemaVersion, domain.SchemaVersionExternalProvider)
+	}
+	cfg.ConfigSources = append(cfg.ConfigSources, repoPreflightFilename)
+
+	if repoFile.PRContract != nil {
+		applyPRContractOverride(&cfg.Contract, repoFile.PRContract, repoPreflightFilename)
+	}
+	if len(repoFile.DisabledChecks) > 0 {
+		cfg.DefaultDisabled = append(cfg.DefaultDisabled, repoFile.DisabledChecks...)
+	}
+	for _, spec := range repoFile.Providers {
+		spec.Source = domain.ExternalSourceRepo
+		spec.ProviderDir = repoRoot
+		spec.ManifestPath = preflightPath
+		cfg.ExternalProviders = append(cfg.ExternalProviders, spec)
+	}
+	return nil
+}
+
+func (l *Loader) layerUserConfig(cfg *domain.PreflightConfig) error {
+	configPath := l.resolveUserConfigPath()
+	if configPath == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read user config %s: %w", configPath, err)
+	}
+
+	var userCfg userConfigFile
+	if err := json.Unmarshal(raw, &userCfg); err != nil {
+		return fmt.Errorf("parse user config %s: %w", configPath, err)
+	}
+	cfg.ConfigSources = append(cfg.ConfigSources, configPath)
+
+	for _, trusted := range userCfg.TrustedRepos {
+		expanded := expandHomePath(trusted)
+		if abs, err := filepath.Abs(expanded); err == nil {
+			cfg.TrustedRepos = append(cfg.TrustedRepos, abs)
+		}
+	}
+
+	configDir := filepath.Dir(configPath)
+	for _, spec := range userCfg.Providers {
+		spec.Source = domain.ExternalSourceUser
+		if spec.ProviderDir == "" {
+			spec.ProviderDir = configDir
+		} else {
+			spec.ProviderDir = expandHomePath(spec.ProviderDir)
+		}
+		spec.ManifestPath = configPath
+		cfg.ExternalProviders = append(cfg.ExternalProviders, spec)
+	}
+
+	for _, manifestPath := range userCfg.ProviderManifests {
+		expanded := expandHomePath(manifestPath)
+		if !filepath.IsAbs(expanded) {
+			expanded = filepath.Join(configDir, expanded)
+		}
+		specs, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
+		if err != nil {
+			return err
+		}
+		cfg.ExternalProviders = append(cfg.ExternalProviders, specs...)
+		cfg.ConfigSources = append(cfg.ConfigSources, expanded)
+	}
+
+	return nil
+}
+
+func (l *Loader) layerEnvProviders(cfg *domain.PreflightConfig) error {
+	raw := l.lookupEnv(envProvidersVar)
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	for _, entry := range filepath.SplitList(raw) {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		expanded := expandHomePath(trimmed)
+		abs, err := filepath.Abs(expanded)
+		if err != nil {
+			return fmt.Errorf("resolve %s entry %q: %w", envProvidersVar, trimmed, err)
+		}
+		specs, err := loadProviderManifest(abs, domain.ExternalSourceEnv)
+		if err != nil {
+			return err
+		}
+		cfg.ExternalProviders = append(cfg.ExternalProviders, specs...)
+		cfg.ConfigSources = append(cfg.ConfigSources, abs)
+	}
+	return nil
+}
+
+func (l *Loader) resolveUserConfigPath() string {
+	if l.UserConfigPath != "" {
+		return expandHomePath(l.UserConfigPath)
+	}
+	if xdg := strings.TrimSpace(l.lookupEnv(envXDGConfigHome)); xdg != "" {
+		return filepath.Join(xdg, userConfigDirName, userConfigFilename)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", userConfigDirName, userConfigFilename)
+}
+
+func (l *Loader) lookupEnv(key string) string {
+	if l.EnvLookup != nil {
+		return l.EnvLookup(key)
+	}
+	return os.Getenv(key)
+}
+
+func loadProviderManifest(manifestPath string, source domain.ExternalProviderSource) ([]domain.ExternalProviderSpec, error) {
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("read provider manifest %s: %w", manifestPath, err)
+	}
+	var manifest providerManifestFile
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, fmt.Errorf("parse provider manifest %s: %w", manifestPath, err)
+	}
+	if manifest.SchemaVersion != domain.SchemaVersionExternalProvider {
+		return nil, fmt.Errorf("provider manifest %s has unsupported schemaVersion %q (expected %q)", manifestPath, manifest.SchemaVersion, domain.SchemaVersionExternalProvider)
+	}
+	dir := filepath.Dir(manifestPath)
+	specs := make([]domain.ExternalProviderSpec, 0, len(manifest.Providers))
+	for _, spec := range manifest.Providers {
+		spec.Source = source
+		if spec.ProviderDir == "" {
+			spec.ProviderDir = dir
+		} else {
+			spec.ProviderDir = expandHomePath(spec.ProviderDir)
+		}
+		spec.ManifestPath = manifestPath
+		specs = append(specs, spec)
+	}
+	return specs, nil
+}
+
+func applyPRContractOverride(contract *domain.PullRequestContract, ov *prContractOverride, source string) {
+	if ov.TitleMode == string(domain.TitleModeOff) {
+		contract.Title.Mode = domain.TitleModeOff
+	} else if ov.TitleMode == string(domain.TitleModeEnforce) {
+		contract.Title.Mode = domain.TitleModeEnforce
+	}
+	if ov.RequireScope != nil {
+		contract.Title.RequireScope = *ov.RequireScope
+	}
+	if types := cleanStringSlice(ov.Types); len(types) > 0 {
+		contract.Title.AllowedTypes = types
+		contract.Title.CustomPattern = ""
+		contract.Title.AcceptsRevert = true
+		contract.Title.Source = source + ".types"
+	}
+	if strings.TrimSpace(ov.CustomPattern) != "" {
+		applyTitlePattern(&contract.Title, strings.TrimSpace(ov.CustomPattern), source+".customPattern")
+	}
+
+	if ov.RequiredSections != nil {
+		contract.Body.RequiredSections = cleanStringSlice(ov.RequiredSections)
+		contract.Body.TemplateSource = source
+	}
+	if ov.OptionalSections != nil {
+		contract.Body.OptionalSections = cleanStringSlice(ov.OptionalSections)
+	}
+	if ov.BriefingMaxLines != nil && *ov.BriefingMaxLines > 0 {
+		contract.Body.BriefingMaxLines = *ov.BriefingMaxLines
+	}
+	if kw := cleanStringSlice(ov.ClosingKeywords); len(kw) > 0 {
+		contract.Body.ClosingKeywords = kw
+	}
+	if nc := cleanStringSlice(ov.NonClosingMarkers); len(nc) > 0 {
+		contract.Body.NonClosingMarkers = nc
+	}
+	if ni := cleanStringSlice(ov.NoIssueMarkers); len(ni) > 0 {
+		contract.Body.NoIssueMarkers = ni
+	}
+	if strings.TrimSpace(ov.IssueRefPattern) != "" {
+		contract.Body.IssueRefPattern = strings.TrimSpace(ov.IssueRefPattern)
+	}
+	switch domain.LinkMode(ov.LinkageMode) {
+	case domain.LinkModeEnforce, domain.LinkModeAdvisory, domain.LinkModeOff:
+		contract.Body.LinkageMode = domain.LinkMode(ov.LinkageMode)
+	}
+
+	if ov.Draft == string(domain.DraftPolicyRefuse) {
+		contract.Lifecycle.Draft = domain.DraftPolicyRefuse
+	} else if ov.Draft == string(domain.DraftPolicyAllow) {
+		contract.Lifecycle.Draft = domain.DraftPolicyAllow
+	}
+	if strings.TrimSpace(ov.HoldLabel) != "" {
+		contract.Lifecycle.HoldLabel = strings.TrimSpace(ov.HoldLabel)
+	}
+	if ov.EnforceHoldLabel != nil {
+		contract.Lifecycle.EnforceHoldLabel = *ov.EnforceHoldLabel
+	}
+	if strings.TrimSpace(ov.DoNotMergeLabel) != "" {
+		contract.Lifecycle.DoNotMergeLabel = strings.TrimSpace(ov.DoNotMergeLabel)
+	}
+	if ov.AllowForks != nil {
+		contract.Lifecycle.AllowForks = *ov.AllowForks
+	}
+	if authors := cleanStringSlice(ov.ExemptAuthors); len(authors) > 0 {
+		contract.Lifecycle.ExemptAuthors = authors
+	}
+}
+
+func applyTitlePattern(title *domain.TitleContract, pattern string, source string) {
+	if m := standardTypePatternRegex.FindStringSubmatch(pattern); m != nil {
+		title.AllowedTypes = strings.Split(m[1], "|")
+		title.CustomPattern = ""
+		title.AcceptsRevert = true
+		title.Source = source
+		return
+	}
+	title.CustomPattern = pattern
+	title.AcceptsRevert = false
+	title.Source = source
+}
+
+func readSourceControlYAMLPattern(repoRoot string) string {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, sourceControlYAMLPath))
+	if err != nil {
+		return ""
+	}
+	fields := make(map[string]string)
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		m := yamlScalarLineRegex.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		key := m[1]
+		if key != "pr_title_pattern" && key != "subject_pattern" {
+			continue
+		}
+		val := unquoteYAMLScalar(m[2])
+		if val == "" {
+			continue
+		}
+		if _, ignored := ignoredTitlePatterns[val]; ignored {
+			continue
+		}
+		fields[key] = val
+	}
+	if v := fields["pr_title_pattern"]; v != "" {
+		return v
+	}
+	return fields["subject_pattern"]
+}
+
+func pickTitlePattern(prTitlePattern string, subjectPattern string) string {
+	for _, candidate := range []string{prTitlePattern, subjectPattern} {
+		trimmed := strings.TrimSpace(candidate)
+		if trimmed == "" {
+			continue
+		}
+		if _, ignored := ignoredTitlePatterns[trimmed]; ignored {
+			continue
+		}
+		return trimmed
+	}
+	return ""
+}
+
+func unquoteYAMLScalar(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= 2 && strings.HasPrefix(trimmed, "'") && strings.HasSuffix(trimmed, "'") {
+		return strings.ReplaceAll(trimmed[1:len(trimmed)-1], "''", "'")
+	}
+	if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+		var unquoted string
+		if err := json.Unmarshal([]byte(trimmed), &unquoted); err == nil {
+			return unquoted
+		}
+		return trimmed[1 : len(trimmed)-1]
+	}
+	if idx := strings.Index(trimmed, " #"); idx != -1 {
+		return strings.TrimSpace(trimmed[:idx])
+	}
+	if idx := strings.Index(trimmed, "\t#"); idx != -1 {
+		return strings.TrimSpace(trimmed[:idx])
+	}
+	return trimmed
+}
+
+func cleanStringSlice(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func expandHomePath(raw string) string {
+	if raw == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return raw
+	}
+	if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, raw[2:])
+		}
+	}
+	return raw
+}
