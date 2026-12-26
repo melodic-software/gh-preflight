@@ -9,15 +9,16 @@ import (
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-const usageText = `Usage: gh preflight describe [--repo <dir>] [--trust-repo-providers] [--json]
+const usageText = `Usage: gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--json]
 
 Project the effective pull-request contract and registered check providers
 for a repository without spawning external commands.
 
 Flags:
-  --repo <dir>             Repository root directory (default: current directory)
+  -C, --repo <dir>         Repository root directory (default: current directory)
   --trust-repo-providers   Mark repository-local external providers as trusted
   --json                   Emit machine-readable JSON output
   -h, --help               Show this help message
@@ -43,12 +44,14 @@ func RunCLI(args []string, deps CommandDeps) int {
 
 	var (
 		repoDir            string
+		chDir              string
 		trustRepoProviders bool
 		asJSON             bool
 		showHelp           bool
 	)
 
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.StringVar(&chDir, "C", "", "")
 	fs.BoolVar(&trustRepoProviders, "trust-repo-providers", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -71,9 +74,10 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	targetRepo := repoDir
-	if targetRepo == "" {
-		targetRepo = deps.WorkDir
+	targetRepo, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo")
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: %v\n", err)
+		return domain.ExitConfigError
 	}
 
 	cfg, err := deps.Describer.Load(targetRepo)
@@ -106,6 +110,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		RepoRoot:            cfg.RepoRoot,
 		ConfigSources:       cfg.ConfigSources,
 		Contract:            cfg.Contract,
+		PRContractPolicy:    cfg.PRContractPolicy,
 		IssueBodyContract:   cfg.IssueBodyContract,
 		IssueFieldsContract: cfg.IssueFieldsContract,
 		DispatchBindings:    cfg.DispatchBindings,

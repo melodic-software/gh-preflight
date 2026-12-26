@@ -11,16 +11,17 @@ import (
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-const usageText = `Usage: gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--dry-run] [--json]
+const usageText = `Usage: gh preflight dispatch [-C <dir>] [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--dry-run] [--json]
 
 Validate repository capability policies (automation.json) and target workflow_dispatch input schemas
 before triggering a workflow run.
 
 Flags:
   -R, --repo <owner/repo>        Target repository (reads automation.json and workflow remotely when not local)
-      --repo-dir <dir>           Local repository checkout directory (default: current directory)
+  -C, --repo-dir <dir>           Local repository checkout directory (default: current directory)
       --workflow <file>          Target workflow filename (overrides dispatchBindings)
       --capability <cap>         Capability or dispatchBindings alias to run
       --stage <name>             Optional automation.json stage name to verify is enabled
@@ -74,6 +75,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	var (
 		repoOverride     string
 		repoDir          string
+		chDir            string
 		workflowFlag     string
 		capabilityFlag   string
 		stageFlag        string
@@ -96,6 +98,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs.StringVar(&repoOverride, "R", "", "")
 	fs.StringVar(&repoOverride, "repo", "", "")
 	fs.StringVar(&repoDir, "repo-dir", "", "")
+	fs.StringVar(&chDir, "C", "", "")
 	fs.StringVar(&workflowFlag, "workflow", "", "")
 	fs.StringVar(&capabilityFlag, "capability", "", "")
 	fs.StringVar(&stageFlag, "stage", "", "")
@@ -142,22 +145,29 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 
 	instructionsSet := hasFlag(args, "--instructions")
 	instructionsFileSet := hasFlag(args, "--instructions-file")
+	localDir, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo-dir")
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
 	if instructionsSet && instructionsFileSet {
 		_, _ = io.WriteString(deps.Stderr, "gh-preflight dispatch: pass at most one of --instructions or --instructions-file\n")
 		return domain.ExitConfigError
 	}
 	if instructionsFileSet {
 		if instructionsFile == "-" {
-			raw, err := io.ReadAll(deps.Stdin)
-			if err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read stdin instructions: %v\n", err)
+			raw, readErr := io.ReadAll(deps.Stdin)
+			if readErr != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read stdin instructions: %v\n", readErr)
 				return domain.ExitConfigError
 			}
 			instructions = strings.TrimSpace(string(raw))
 		} else {
-			raw, err := os.ReadFile(instructionsFile)
-			if err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read --instructions-file %q: %v\n", instructionsFile, err)
+			resolvedInstructionsFile := workdir.ResolvePath(localDir, instructionsFile)
+			raw, readErr := os.ReadFile(resolvedInstructionsFile)
+			if readErr != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read --instructions-file %q: %v\n", instructionsFile, readErr)
 				return domain.ExitConfigError
 			}
 			instructions = strings.TrimSpace(string(raw))
@@ -171,10 +181,6 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	}
 
 	// Load local config first to obtain user-configured dispatchBindings (and local automation.json if local target).
-	localDir := deps.WorkDir
-	if strings.TrimSpace(repoDir) != "" {
-		localDir = repoDir
-	}
 	localCfg, err := deps.Describer.Load(localDir)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
@@ -195,9 +201,13 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	workflowName, workflowRelPath := NormalizeWorkflowPath(workflowRaw)
 
 	// Determine whether we are reading locally or remotely.
+	explicitRepoDir := repoDir
+	if strings.TrimSpace(chDir) != "" {
+		explicitRepoDir = localDir
+	}
 	targetCfg, targetRepo, isRemote, err := resolveDispatchTarget(ctx, targetLookup{
 		repoOverride: repoOverride,
-		repoDir:      repoDir,
+		repoDir:      explicitRepoDir,
 		ref:          refFlag,
 		localCfg:     localCfg,
 	}, deps)

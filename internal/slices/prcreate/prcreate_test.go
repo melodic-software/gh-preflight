@@ -489,3 +489,102 @@ func TestPRCreateRewritesRelativeBodyFileBeforeSwitchingToRepoDir(t *testing.T) 
 		t.Fatalf("gateway read body = %q, want %q", gw.bodyFileText, bodyText)
 	}
 }
+
+func TestPRCreateChDirFlagIsNotForwarded(t *testing.T) {
+	base := t.TempDir()
+	wt := filepath.Join(base, "wt-feature")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"-C", "wt-feature", "--title", "feat: add chdir support", "--body", "No linked issue\n"},
+		prcreate.CommandDeps{
+			Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: wt, Contract: domain.DefaultPullRequestContract()}},
+			Detector:      staticDetector{},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:       gw,
+			Renderer:      renderer.New(),
+			Stdin:         strings.NewReader(""),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       base,
+		},
+	)
+	if code != domain.ExitOK || !gw.called {
+		t.Fatalf("expected ExitOK and gateway call, code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+	}
+	if gw.capturedWorkDir != wt {
+		t.Fatalf("gateway WorkDir = %q, want %q", gw.capturedWorkDir, wt)
+	}
+	wantArgs := []string{"--title", "feat: add chdir support", "--body", "No linked issue\n"}
+	if !reflect.DeepEqual(gw.capturedArgs, wantArgs) {
+		t.Fatalf("gateway args = %v, want %v (-C must never be forwarded)", gw.capturedArgs, wantArgs)
+	}
+}
+
+func TestPRCreateScaffoldPrintsBodyAndSupportsEditorMode(t *testing.T) {
+	repoDir := t.TempDir()
+	contract := domain.DefaultPullRequestContract()
+	contract.Body.RequiredSections = []string{"Summary", "Fix", "Verification", "Related"}
+	contract.Body.SectionGuidance = map[string]string{"Fix": "Explain the concrete change."}
+
+	t.Run("non-interactive prints scaffold without invoking gateway", func(t *testing.T) {
+		gw := &fakeGateway{exitCode: 0}
+		var stdout, stderr bytes.Buffer
+		code := prcreate.RunCLI(
+			context.Background(),
+			[]string{"--scaffold"},
+			prcreate.CommandDeps{
+				Describer: staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: contract}},
+				Gateway:   gw,
+				Renderer:  renderer.New(),
+				Stdin:     strings.NewReader(""),
+				Stdout:    &stdout,
+				Stderr:    &stderr,
+				WorkDir:   repoDir,
+			},
+		)
+		if code != domain.ExitOK || gw.called {
+			t.Fatalf("expected ExitOK without gateway call; code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "## Fix\n\n<!-- Explain the concrete change. -->") {
+			t.Fatalf("unexpected scaffold output:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("editor mode forwards scaffolded temp body file", func(t *testing.T) {
+		gw := &fakeGateway{exitCode: 0}
+		var stdout, stderr bytes.Buffer
+		code := prcreate.RunCLI(
+			context.Background(),
+			[]string{"--scaffold", "--editor", "--title", "feat: open editor with scaffold"},
+			prcreate.CommandDeps{
+				Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: contract}},
+				Detector:      staticDetector{},
+				BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+				Gateway:       gw,
+				Renderer:      renderer.New(),
+				Stdin:         strings.NewReader(""),
+				Stdout:        &stdout,
+				Stderr:        &stderr,
+				WorkDir:       repoDir,
+			},
+		)
+		if code != domain.ExitOK || !gw.called {
+			t.Fatalf("expected ExitOK and gateway call; code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+		}
+		if !strings.Contains(gw.bodyFileText, "## Related") {
+			t.Fatalf("expected temp scaffold body file passed to gateway, got: %q", gw.bodyFileText)
+		}
+		for _, a := range gw.capturedArgs {
+			if a == "--scaffold" {
+				t.Fatalf("--scaffold must not be forwarded to gh pr create: %v", gw.capturedArgs)
+			}
+		}
+	})
+}

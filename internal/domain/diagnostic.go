@@ -56,6 +56,9 @@ func ParseProfile(raw string) (Profile, bool) {
 // CapabilityReasonUnavailable is the canonical skip prefix when a tool is absent.
 const CapabilityReasonUnavailable = "capability-unavailable"
 
+// RuleLatencyBudgetExceeded is emitted as an advisory warning when total check wall time exceeds budget.
+const RuleLatencyBudgetExceeded = "latency-budget-exceeded"
+
 // CapabilityUnavailableError signals during Run that a runtime dependency is absent.
 type CapabilityUnavailableError struct {
 	Reason      string
@@ -110,15 +113,18 @@ type CheckResult struct {
 
 // RunSummary aggregates all check results and diagnostics for a preflight check run.
 type RunSummary struct {
-	SchemaVersion string        `json:"schemaVersion"`
-	OK            bool          `json:"ok"`
-	RepoRoot      string        `json:"repoRoot"`
-	Profile       Profile       `json:"profile"`
-	ChangedOnly   bool          `json:"changedOnly"`
-	BaseRef       string        `json:"baseRef,omitempty"`
-	FileCount     int           `json:"fileCount"`
-	Results       []CheckResult `json:"results"`
-	Diagnostics   []Diagnostic  `json:"diagnostics"`
+	SchemaVersion  string        `json:"schemaVersion"`
+	OK             bool          `json:"ok"`
+	RepoRoot       string        `json:"repoRoot"`
+	Profile        Profile       `json:"profile"`
+	ChangedOnly    bool          `json:"changedOnly"`
+	BaseRef        string        `json:"baseRef,omitempty"`
+	FileCount      int           `json:"fileCount"`
+	DurationMs     int64         `json:"durationMs"`
+	BudgetMs       int64         `json:"budgetMs,omitempty"`
+	BudgetExceeded bool          `json:"budgetExceeded,omitempty"`
+	Results        []CheckResult `json:"results"`
+	Diagnostics    []Diagnostic  `json:"diagnostics"`
 }
 
 // SortDiagnostics sorts diagnostics deterministically by severity, file, line, checkId, rule, message.

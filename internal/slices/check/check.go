@@ -6,27 +6,36 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
 const (
-	maxParallelChecks = 8
-	usageText         = `Usage: gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--trust-repo-providers] [--json]
+	minParallelChecks = 8
+	maxParallelChecks = 16
+	maxSlowestToList  = 3
+	envBudgetMs       = "GH_PREFLIGHT_BUDGET_MS"
+	budgetCheckID     = "preflight-budget"
+	usageText         = `Usage: gh preflight check [-C <dir>] [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--budget-ms <ms>] [--trust-repo-providers] [--json]
 
 Run change-scoped or full repository preflight checks in parallel.
 
 Flags:
+  -C, --repo <dir>         Repository root directory (default: current directory)
   --changed                Scope checks to changed, staged, unstaged, and untracked files
   --base <ref>             Base git ref for --changed diff (default: auto-detected origin/HEAD or main)
-  --repo <dir>             Repository root directory (default: current directory)
   --profile fast|full      Check profile tier (default: fast)
   --only <id1,id2>         Comma-separated allowlist of check IDs to run
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip
+  --budget-ms <ms>         Advisory latency budget in milliseconds (or GH_PREFLIGHT_BUDGET_MS)
   --trust-repo-providers   Allow execution of external providers declared in repository .preflight.json
   --json                   Emit machine-readable JSON output
   -h, --help               Show this help message
@@ -44,6 +53,7 @@ type Options struct {
 	Profile            domain.Profile
 	Only               []string
 	Skip               []string
+	BudgetMs           int64
 	TrustRepoProviders bool
 	Env                []string
 }
@@ -68,9 +78,11 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		changedOnly        bool
 		baseRef            string
 		repoDir            string
+		chDir              string
 		profileRaw         string
 		onlyRaw            string
 		skipRaw            string
+		budgetMs           int64
 		trustRepoProviders bool
 		asJSON             bool
 		showHelp           bool
@@ -79,9 +91,11 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs.BoolVar(&changedOnly, "changed", false, "")
 	fs.StringVar(&baseRef, "base", "", "")
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.StringVar(&chDir, "C", "", "")
 	fs.StringVar(&profileRaw, "profile", string(domain.ProfileFast), "")
 	fs.StringVar(&onlyRaw, "only", "", "")
 	fs.StringVar(&skipRaw, "skip", "", "")
+	fs.Int64Var(&budgetMs, "budget-ms", 0, "")
 	fs.BoolVar(&trustRepoProviders, "trust-repo-providers", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -110,9 +124,18 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	targetRepo := repoDir
-	if targetRepo == "" {
-		targetRepo = deps.WorkDir
+	if budgetMs < 0 {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: invalid --budget-ms %d (must be >= 0)\n", budgetMs)
+		return domain.ExitConfigError
+	}
+	if budgetMs == 0 {
+		budgetMs = resolveEnvBudgetMs()
+	}
+
+	targetRepo, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo")
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", err)
+		return domain.ExitConfigError
 	}
 
 	summary, err := Execute(ctx, Options{
@@ -122,6 +145,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Profile:            profile,
 		Only:               splitCSV(onlyRaw),
 		Skip:               splitCSV(skipRaw),
+		BudgetMs:           budgetMs,
 		TrustRepoProviders: trustRepoProviders,
 	}, deps)
 	if err != nil {
@@ -196,8 +220,9 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		selected = append(selected, provider)
 	}
 
+	runStarted := time.Now()
 	results := make([]domain.CheckResult, len(selected))
-	sem := make(chan struct{}, maxParallelChecks)
+	sem := make(chan struct{}, resolveParallelism())
 	var wg sync.WaitGroup
 
 	for i, provider := range selected {
@@ -210,6 +235,7 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		}(i, provider)
 	}
 	wg.Wait()
+	totalDurationMs := time.Since(runStarted).Milliseconds()
 
 	sort.SliceStable(results, func(i, j int) bool {
 		return results[i].CheckID < results[j].CheckID
@@ -223,19 +249,81 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		domain.SortDiagnostics(results[i].Diagnostics)
 		allDiags = append(allDiags, results[i].Diagnostics...)
 	}
+
+	budgetExceeded := opts.BudgetMs > 0 && totalDurationMs > opts.BudgetMs
+	if budgetExceeded {
+		allDiags = append(allDiags, buildBudgetDiagnostic(totalDurationMs, opts.BudgetMs, results))
+	}
 	domain.SortDiagnostics(allDiags)
 
 	return domain.RunSummary{
-		SchemaVersion: domain.SchemaVersionOutput,
-		OK:            !domain.HasBlockingDiagnostics(allDiags),
-		RepoRoot:      cfg.RepoRoot,
-		Profile:       profile,
-		ChangedOnly:   opts.ChangedOnly,
-		BaseRef:       resolvedBase,
-		FileCount:     len(files),
-		Results:       results,
-		Diagnostics:   allDiags,
+		SchemaVersion:  domain.SchemaVersionOutput,
+		OK:             !domain.HasBlockingDiagnostics(allDiags),
+		RepoRoot:       cfg.RepoRoot,
+		Profile:        profile,
+		ChangedOnly:    opts.ChangedOnly,
+		BaseRef:        resolvedBase,
+		FileCount:      len(files),
+		DurationMs:     totalDurationMs,
+		BudgetMs:       opts.BudgetMs,
+		BudgetExceeded: budgetExceeded,
+		Results:        results,
+		Diagnostics:    allDiags,
 	}, nil
+}
+
+func resolveParallelism() int {
+	cpus := runtime.NumCPU()
+	if cpus < minParallelChecks {
+		return minParallelChecks
+	}
+	if cpus > maxParallelChecks {
+		return maxParallelChecks
+	}
+	return cpus
+}
+
+func resolveEnvBudgetMs() int64 {
+	raw := strings.TrimSpace(os.Getenv(envBudgetMs))
+	if raw == "" {
+		return 0
+	}
+	parsed, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || parsed <= 0 {
+		return 0
+	}
+	return parsed
+}
+
+func buildBudgetDiagnostic(totalMs int64, budgetMs int64, results []domain.CheckResult) domain.Diagnostic {
+	ranked := make([]domain.CheckResult, 0, len(results))
+	for _, r := range results {
+		if r.Status != domain.StatusSkipped && r.DurationMs > 0 {
+			ranked = append(ranked, r)
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].DurationMs > ranked[j].DurationMs
+	})
+	limit := len(ranked)
+	if limit > maxSlowestToList {
+		limit = maxSlowestToList
+	}
+	slowest := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		slowest = append(slowest, fmt.Sprintf("%s (%dms)", ranked[i].CheckID, ranked[i].DurationMs))
+	}
+	detail := ""
+	if len(slowest) > 0 {
+		detail = fmt.Sprintf(" Slowest: %s.", strings.Join(slowest, ", "))
+	}
+	return domain.Diagnostic{
+		CheckID:     budgetCheckID,
+		Rule:        domain.RuleLatencyBudgetExceeded,
+		Severity:    domain.SeverityWarning,
+		Message:     fmt.Sprintf("Preflight checks took %dms, exceeding the %dms latency budget.%s", totalMs, budgetMs, detail),
+		Remediation: "Move slow checks to the 'full' profile or narrow their matchGlobs to keep local hooks within budget.",
+	}
 }
 
 func executeProvider(ctx context.Context, provider domain.CheckProvider, files []string, repoCtx domain.RepoContext) domain.CheckResult {

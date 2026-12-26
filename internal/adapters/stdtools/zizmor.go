@@ -39,12 +39,12 @@ func NewZizmorProvider() *ZizmorProvider {
 	return &ZizmorProvider{Binary: "zizmor"}
 }
 
-// Descriptor describes the zizmor check (full profile by default, or opt-in via --only).
+// Descriptor describes the zizmor check (fast and full profiles; zero cost when no workflows changed).
 func (p *ZizmorProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        zizmorCheckID,
 		Summary:   "Runs zizmor --offline security audits on GitHub Actions files",
-		Profiles:  []domain.Profile{domain.ProfileFull},
+		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Surfaces:  []string{"describe", "check"},
 		FileGlobs: append([]string(nil), zizmorGlobs...),
 		External:  false,
