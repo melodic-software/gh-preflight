@@ -1,0 +1,87 @@
+package domain_test
+
+import (
+	"testing"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
+)
+
+func TestNormalizeRepoSlug(t *testing.T) {
+	tests := []struct {
+		name      string
+		raw       string
+		wantHost  string
+		wantSlug  string
+		wantValid bool
+	}{
+		{name: "simple owner/repo", raw: "acme/widget", wantHost: "", wantSlug: "acme/widget", wantValid: true},
+		{name: "host qualified", raw: "github.com/acme/widget", wantHost: "github.com", wantSlug: "acme/widget", wantValid: true},
+		{name: "https with .git", raw: "https://github.com/acme/widget.git", wantHost: "github.com", wantSlug: "acme/widget", wantValid: true},
+		{name: "https without .git", raw: "https://github.com/acme/widget/", wantHost: "github.com", wantSlug: "acme/widget", wantValid: true},
+		{name: "scp ssh", raw: "git@github.com:acme/widget.git", wantHost: "github.com", wantSlug: "acme/widget", wantValid: true},
+		{name: "ssh url with port", raw: "ssh://git@ghe.example.com:22/acme/widget.git", wantHost: "ghe.example.com", wantSlug: "acme/widget", wantValid: true},
+		{name: "empty", raw: "", wantValid: false},
+		{name: "single segment", raw: "widget", wantValid: false},
+		{name: "too many segments", raw: "a/b/c/d", wantValid: false},
+		{name: "whitespace in repo", raw: "acme/bad repo", wantValid: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			host, slug, ok := domain.NormalizeRepoSlug(tc.raw)
+			if ok != tc.wantValid || host != tc.wantHost || slug != tc.wantSlug {
+				t.Fatalf("NormalizeRepoSlug(%q) = (%q, %q, %t), want (%q, %q, %t)",
+					tc.raw, host, slug, ok, tc.wantHost, tc.wantSlug, tc.wantValid)
+			}
+		})
+	}
+}
+
+func TestRepoSlugsMatch(t *testing.T) {
+	if !domain.RepoSlugsMatch("acme/widget", "https://github.com/ACME/Widget.git") {
+		t.Fatalf("expected case-insensitive match with URL")
+	}
+	if !domain.RepoSlugsMatch("git@github.com:acme/widget.git", "github.com/acme/widget") {
+		t.Fatalf("expected SSH remote to match host-qualified slug")
+	}
+	if domain.RepoSlugsMatch("acme/widget", "acme/other") {
+		t.Fatalf("expected different repos not to match")
+	}
+	if domain.RepoSlugsMatch("ghe.example.com/acme/widget", "github.com/acme/widget") {
+		t.Fatalf("expected different hosts not to match")
+	}
+}
+
+func TestAutomationPolicyHelpers(t *testing.T) {
+	tr := true
+	fl := false
+
+	capEnabled := domain.CapabilityPolicy{
+		Enabled:        &tr,
+		AllowedEffects: []string{"read-only", "branch-push"},
+	}
+	if !capEnabled.IsEnabled() {
+		t.Fatalf("expected capability enabled")
+	}
+	if !capEnabled.HasEffect("BRANCH-PUSH") || capEnabled.HasEffect("label") {
+		t.Fatalf("unexpected HasEffect results")
+	}
+
+	capOmitted := domain.CapabilityPolicy{AllowedEffects: []string{"read-only"}}
+	if capOmitted.IsEnabled() {
+		t.Fatalf("expected capability with nil enabled to fail closed")
+	}
+
+	stageOff := domain.StagePolicy{Mode: "off"}
+	if !stageOff.IsDisabled() || stageOff.IsEnabled() {
+		t.Fatalf("expected mode=off stage to be disabled")
+	}
+	stageFalse := domain.StagePolicy{Enabled: &fl, Mode: "enforcing"}
+	if !stageFalse.IsDisabled() || stageFalse.IsEnabled() {
+		t.Fatalf("expected enabled=false stage to be disabled")
+	}
+	stageOn := domain.StagePolicy{Enabled: &tr, Mode: "advisory"}
+	if stageOn.IsDisabled() || !stageOn.IsEnabled() {
+		t.Fatalf("expected enabled=true stage to be enabled")
+	}
+}

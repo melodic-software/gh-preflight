@@ -8,7 +8,7 @@ Repository guidance for `gh-preflight`, a public MIT, vendor-agnostic Go GitHub 
 - **Hexagonal / vertical slices**:
   - `cmd/gh-preflight/`: thin composition root only.
   - `internal/domain/`: pure ports and immutable value types (zero OS/vendor dependencies).
-  - `internal/slices/{describe,prcontract,prcreate,check}/`: self-contained CLI feature slices.
+  - `internal/slices/{describe,prcontract,prcreate,check,issue,dispatch}/`: self-contained CLI feature slices.
   - `internal/adapters/{configloader,gitdiff,githubcli,stdtools,externalprovider,renderer}/`: concrete adapters implementing domain ports.
 - **External provider trust boundary**: repo-local `.preflight.json` providers must fail closed and never execute unless explicitly trusted via user config `trustedRepos` or `--trust-repo-providers`.
 

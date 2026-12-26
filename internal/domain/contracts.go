@@ -27,15 +27,57 @@ type ContractDescriber interface {
 	Load(repoRoot string) (PreflightConfig, error)
 }
 
+// RemoteContractDescriber loads the effective PreflightConfig for a remote owner/repo.
+type RemoteContractDescriber interface {
+	LoadRemote(ctx context.Context, repo string, ref string, reader RemoteFileReader) (PreflightConfig, error)
+}
+
 // ChangeDetector discovers changed or tracked repository-relative file paths.
 type ChangeDetector interface {
 	ChangedFiles(ctx context.Context, repoRoot string, baseRef string) (files []string, resolvedBase string, err error)
 	AllTrackedFiles(ctx context.Context, repoRoot string) ([]string, error)
 }
 
+// PullRequestCreateRequest carries the invocation parameters for `gh pr create`.
+type PullRequestCreateRequest struct {
+	WorkDir string
+	Args    []string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+}
+
 // PullRequestGateway executes pull request creation against the hosting CLI.
 type PullRequestGateway interface {
-	Create(ctx context.Context, workDir string, args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) (int, error)
+	Create(ctx context.Context, req PullRequestCreateRequest) (int, error)
+}
+
+// RepoSlugResolver resolves the canonical owner/repo slug for a local git checkout.
+type RepoSlugResolver interface {
+	ResolveSlug(ctx context.Context, repoRoot string) (string, error)
+}
+
+// RemoteFileReader fetches repository file contents from a remote GitHub repository.
+type RemoteFileReader interface {
+	ReadRepoFile(ctx context.Context, repo string, filePath string, ref string) (content []byte, found bool, err error)
+}
+
+// WorkItemStore abstracts issue creation, linking, org issue fields, and artifact attachment.
+type WorkItemStore interface {
+	CreateIssue(ctx context.Context, req CreateIssueRequest) (CreatedIssue, error)
+	GetIssue(ctx context.Context, repo string, number int) (CreatedIssue, error)
+	LinkSubIssue(ctx context.Context, repo string, parentNumber int, subIssueID int64) error
+	LinkBlockedBy(ctx context.Context, repo string, issueNumber int, blockerIssueID int64) error
+	ListOrgIssueFields(ctx context.Context, host string, org string) ([]OrgIssueField, error)
+	SetIssueFieldValues(ctx context.Context, repo string, issueNumber int, values []IssueFieldValue) error
+	CheckArtifactSupport(ctx context.Context) error
+	AttachArtifact(ctx context.Context, repo string, issueNumber int, artifact IssueArtifactSpec) error
+}
+
+// CapabilityDispatcher reads remote repository files and dispatches workflow runs.
+type CapabilityDispatcher interface {
+	RemoteFileReader
+	DispatchWorkflow(ctx context.Context, req WorkflowDispatchRequest) (WorkflowDispatchResult, error)
 }
 
 // DiagnosticRenderer formats preflight outputs for human or machine consumers.

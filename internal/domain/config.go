@@ -131,21 +131,29 @@ func (s ExternalProviderSpec) EffectiveTimeoutSeconds() int {
 
 // PreflightConfig is the complete loaded configuration for a repository and user environment.
 type PreflightConfig struct {
-	RepoRoot          string                 `json:"repoRoot"`
-	ConfigSources     []string               `json:"configSources,omitempty"`
-	Contract          PullRequestContract    `json:"contract"`
-	ExternalProviders []ExternalProviderSpec `json:"externalProviders,omitempty"`
-	TrustedRepos      []string               `json:"trustedRepos,omitempty"`
-	DefaultDisabled   []string               `json:"defaultDisabled,omitempty"`
+	RepoRoot            string                     `json:"repoRoot"`
+	ConfigSources       []string                   `json:"configSources,omitempty"`
+	Contract            PullRequestContract        `json:"contract"`
+	Automation          AutomationConfig           `json:"automation,omitempty"`
+	ExternalProviders   []ExternalProviderSpec     `json:"externalProviders,omitempty"`
+	TrustedRepos        []string                   `json:"trustedRepos,omitempty"`
+	DefaultDisabled     []string                   `json:"defaultDisabled,omitempty"`
+	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
+	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
 }
 
 // DescribeReport is the output model for `gh preflight describe`.
 type DescribeReport struct {
-	SchemaVersion string               `json:"schemaVersion"`
-	RepoRoot      string               `json:"repoRoot"`
-	ConfigSources []string             `json:"configSources,omitempty"`
-	Contract      PullRequestContract  `json:"contract"`
-	Providers     []ProviderDescriptor `json:"providers"`
+	SchemaVersion       string                     `json:"schemaVersion"`
+	RepoRoot            string                     `json:"repoRoot"`
+	ConfigSources       []string                   `json:"configSources,omitempty"`
+	Contract            PullRequestContract        `json:"contract"`
+	Automation          *AutomationConfig          `json:"automation,omitempty"`
+	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
+	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
+	Providers           []ProviderDescriptor       `json:"providers"`
 }
 
 // PullRequestCheckReport is the output model for `gh preflight pr`.

@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os/exec"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 const ghBinary = "gh"
@@ -21,14 +22,7 @@ func NewGateway() *Gateway {
 }
 
 // Create invokes `gh pr create` with the given arguments and returns its exit code.
-func (g *Gateway) Create(
-	ctx context.Context,
-	workDir string,
-	args []string,
-	stdin io.Reader,
-	stdout io.Writer,
-	stderr io.Writer,
-) (int, error) {
+func (g *Gateway) Create(ctx context.Context, req domain.PullRequestCreateRequest) (int, error) {
 	bin := g.Binary
 	if bin == "" {
 		bin = ghBinary
@@ -38,14 +32,14 @@ func (g *Gateway) Create(
 		return 0, fmt.Errorf("gh executable not found on PATH: %w", err)
 	}
 
-	fullArgs := append([]string{"pr", "create"}, args...)
+	fullArgs := append([]string{"pr", "create"}, req.Args...)
 	cmd := exec.CommandContext(ctx, resolved, fullArgs...)
-	if workDir != "" {
-		cmd.Dir = workDir
+	if req.WorkDir != "" {
+		cmd.Dir = req.WorkDir
 	}
-	cmd.Stdin = stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	cmd.Stdin = req.Stdin
+	cmd.Stdout = req.Stdout
+	cmd.Stderr = req.Stderr
 
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError

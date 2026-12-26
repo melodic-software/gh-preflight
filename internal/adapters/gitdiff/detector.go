@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 const gitBinary = "git"
@@ -88,6 +90,22 @@ func (d *GitChangeDetector) AllTrackedFiles(ctx context.Context, repoRoot string
 		}
 	}
 	return sortedKeys(seen), nil
+}
+
+// ResolveSlug returns the canonical owner/repo slug for repoRoot's origin remote.
+func (d *GitChangeDetector) ResolveSlug(ctx context.Context, repoRoot string) (string, error) {
+	out, err := runGit(ctx, repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return "", fmt.Errorf("git remote get-url origin: %w", err)
+	}
+	host, slug, ok := domain.NormalizeRepoSlug(out)
+	if !ok {
+		return "", fmt.Errorf("unable to parse origin remote URL %q", strings.TrimSpace(out))
+	}
+	if host != "" && !strings.EqualFold(host, "github.com") {
+		return host + "/" + slug, nil
+	}
+	return slug, nil
 }
 
 func detectBaseRef(ctx context.Context, repoRoot string) string {

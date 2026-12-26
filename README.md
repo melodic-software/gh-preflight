@@ -18,7 +18,7 @@ gh extension install melodic-software/gh-preflight --pin v0.1.0
 
 ### `gh preflight describe`
 
-Project the effective PR contract (from `.github/PULL_REQUEST_TEMPLATE.md`, `.preflight.json`, optional `automation.json`, and user config) and list all registered built-in and external check providers without spawning subprocesses:
+Project the effective PR contract, `automation.json` capability/stage/admission/tracking readiness, issue contracts, dispatch bindings, and registered built-in/external check providers without spawning subprocesses:
 
 ```bash
 gh preflight describe [--repo <dir>] [--trust-repo-providers] [--json]
@@ -61,7 +61,31 @@ Drop-in wrapper around `gh pr create`:
 gh preflight pr create [gh pr create flags...]
 ```
 
-Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding) and `--help` passthrough.
+Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. When `-R`/`--repo` targets a different repository than the current checkout, local git diff checks are skipped and the target repository's contract is loaded remotely instead of applying the current directory's contract. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding), `--repo-dir <dir>`, and `--help` passthrough.
+
+### `gh preflight issue`
+
+Validate and create contract-compliant GitHub issues and declarative dependency trees:
+
+```bash
+gh preflight issue validate [--contract <path>] --type <type> [--title <title>] [--body <text> | --body-file <path|->] [--json]
+gh preflight issue create [-R owner/repo] [--contract <path>] --type <type> --title <title> [--body <text> | --body-file <path|->] [--field Name=Value ...] [--parent <number>] [--blocked-by <n1,n2>] [--artifact <name=path> ...] [--dry-run] [--json]
+gh preflight issue tree [-R owner/repo] -f <plan.yaml|plan.json> [--contract <path>] [--dry-run] [--json]
+```
+
+- Validates plain verb-first titles, required/optional headings, empty answers, and dropdown options against the configured `issueBodyContract` JSON before creating anything.
+- `issue create` and `issue tree` create issues with native GitHub Issue Types, link parent sub-issues and `blocked_by` edges, assign organization issue fields, and attach native GitHub Issue Artifacts.
+- `issue tree` verifies acyclic `parent` and `blocked_by` DAGs (topological order) and validates every item atomically before creating any issue.
+
+### `gh preflight dispatch`
+
+Validate repository capability/stage policies (`automation.json`) and target `workflow_dispatch` input schemas before invoking `gh workflow run`:
+
+```bash
+gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--dry-run] [--json]
+```
+
+Fails fast locally if the capability or stage is disabled, required `allowedEffects` (`branch-push`, `pull-request-write`, or `label` for `--hold`) are missing, or requested inputs are unsupported by the target workflow.
 
 ## Configuration & External Providers (`preflight.provider.v1`)
 
@@ -70,7 +94,18 @@ Runs `check --changed --profile=fast` and PR contract validation before invoking
 ```json
 {
   "trustedRepos": ["/path/to/trusted/repo"],
-  "providerManifests": ["/path/to/custom-providers/manifest.json"]
+  "providerManifests": ["/path/to/custom-providers/manifest.json"],
+  "issueBodyContract": "/path/to/issue-body-contract.json",
+  "issueFieldsContract": "/path/to/issue-fields-contract.json",
+  "dispatchBindings": {
+    "code-audit": {
+      "provider": "actions",
+      "workflow": "run-task.yml",
+      "capability": "code-worker",
+      "defaultInputs": { "capability": "code-audit" },
+      "inputMap": { "instructions": "task_instructions" }
+    }
+  }
 }
 ```
 

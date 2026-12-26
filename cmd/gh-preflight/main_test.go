@@ -11,49 +11,74 @@ import (
 
 func TestRootRouterCommands(t *testing.T) {
 	tmp := t.TempDir()
+	runCmd := func(args []string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		code := run(context.Background(), args, cliEnv{
+			workDir: tmp,
+			stdin:   strings.NewReader(""),
+			stdout:  &out,
+			stderr:  &errBuf,
+		})
+		return code, out.String(), errBuf.String()
+	}
 
 	t.Run("help and version", func(t *testing.T) {
-		var out, errBuf bytes.Buffer
-		if code := run(context.Background(), []string{"--help"}, tmp, strings.NewReader(""), &out, &errBuf); code != domain.ExitOK {
+		code, out, _ := runCmd([]string{"--help"})
+		if code != domain.ExitOK {
 			t.Fatalf("help exit = %d", code)
 		}
-		if !strings.Contains(out.String(), "gh preflight") {
-			t.Fatalf("unexpected help output: %s", out.String())
+		if !strings.Contains(out, "gh preflight") {
+			t.Fatalf("unexpected help output: %s", out)
 		}
 
-		out.Reset()
-		if code := run(context.Background(), []string{"--version"}, tmp, strings.NewReader(""), &out, &errBuf); code != domain.ExitOK {
+		code, out, _ = runCmd([]string{"--version"})
+		if code != domain.ExitOK {
 			t.Fatalf("version exit = %d", code)
 		}
-		if !strings.Contains(out.String(), "gh-preflight ") {
-			t.Fatalf("unexpected version output: %s", out.String())
+		if !strings.Contains(out, "gh-preflight ") {
+			t.Fatalf("unexpected version output: %s", out)
 		}
 	})
 
 	t.Run("describe on clean repo", func(t *testing.T) {
-		var out, errBuf bytes.Buffer
-		code := run(context.Background(), []string{"describe", "--repo", tmp, "--json"}, tmp, strings.NewReader(""), &out, &errBuf)
+		code, out, errOut := runCmd([]string{"describe", "--repo", tmp, "--json"})
 		if code != domain.ExitOK {
-			t.Fatalf("describe exit = %d stderr=%s", code, errBuf.String())
+			t.Fatalf("describe exit = %d stderr=%s", code, errOut)
 		}
-		if !strings.Contains(out.String(), `"schemaVersion": "gh-preflight.v1"`) {
-			t.Fatalf("unexpected describe output: %s", out.String())
+		if !strings.Contains(out, `"schemaVersion": "gh-preflight.v1"`) {
+			t.Fatalf("unexpected describe output: %s", out)
 		}
 	})
 
 	t.Run("pr validation via root router", func(t *testing.T) {
-		var out, errBuf bytes.Buffer
-		code := run(context.Background(), []string{"pr", "--repo", tmp, "--title", "feat: demo", "--body", "Closes #1"}, tmp, strings.NewReader(""), &out, &errBuf)
+		code, out, errOut := runCmd([]string{"pr", "--repo", tmp, "--title", "feat: demo", "--body", "Closes #1"})
 		if code != domain.ExitOK {
-			t.Fatalf("pr exit = %d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+			t.Fatalf("pr exit = %d stdout=%s stderr=%s", code, out, errOut)
 		}
 	})
 
 	t.Run("unknown command exits 2", func(t *testing.T) {
-		var out, errBuf bytes.Buffer
-		code := run(context.Background(), []string{"unknown-cmd"}, tmp, strings.NewReader(""), &out, &errBuf)
+		code, _, _ := runCmd([]string{"unknown-cmd"})
 		if code != domain.ExitConfigError {
 			t.Fatalf("unknown exit = %d, want %d", code, domain.ExitConfigError)
+		}
+	})
+
+	t.Run("issue and dispatch help via root router", func(t *testing.T) {
+		code, out, errOut := runCmd([]string{"issue", "--help"})
+		if code != domain.ExitOK {
+			t.Fatalf("issue --help exit = %d stderr=%s", code, errOut)
+		}
+		if !strings.Contains(out, "gh preflight issue") {
+			t.Fatalf("unexpected issue help: %s", out)
+		}
+
+		code, out, errOut = runCmd([]string{"dispatch", "--help"})
+		if code != domain.ExitOK {
+			t.Fatalf("dispatch --help exit = %d stderr=%s", code, errOut)
+		}
+		if !strings.Contains(out, "gh preflight dispatch") {
+			t.Fatalf("unexpected dispatch help: %s", out)
 		}
 	})
 }

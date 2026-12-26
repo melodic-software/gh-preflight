@@ -1,0 +1,745 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
+)
+
+const usageText = `Usage: gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--dry-run] [--json]
+
+Validate repository capability policies (automation.json) and target workflow_dispatch input schemas
+before triggering a workflow run.
+
+Flags:
+  -R, --repo <owner/repo>        Target repository (reads automation.json and workflow remotely when not local)
+      --repo-dir <dir>           Local repository checkout directory (default: current directory)
+      --workflow <file>          Target workflow filename (overrides dispatchBindings)
+      --capability <cap>         Capability or dispatchBindings alias to run
+      --stage <name>             Optional automation.json stage name to verify is enabled
+      --mode <mode>              Execution mode: readonly, draft-pr, or pr (default: readonly)
+      --hold                     Request hold label (requires 'label' in allowedEffects and workflow support)
+      --instructions <text>      Task instructions text
+      --instructions-file <path> Read task instructions from file ('-' for stdin)
+      --issue-artifact <ref>     GitHub Issue Artifact reference
+      --context-repo <slug>      Read-only context repository (repeatable)
+      --prefetch-url <url>       Prefetch documentation URL (repeatable)
+      --exclude-paths <globs>    Path globs to exclude
+      --base-branch <branch>     Target base branch input
+      --ref <branch>             Git ref containing the workflow file (passed to gh workflow run -r)
+      --input <key=value>        Additional explicit workflow_dispatch input (repeatable)
+      --dry-run                  Validate and print dispatch payload without triggering workflow
+      --json                     Emit machine-readable JSON output
+  -h, --help                     Show this help message
+`
+
+// Renderer formats dispatch slice outputs.
+type Renderer interface {
+	RenderDispatch(w io.Writer, report domain.DispatchReport, asJSON bool) error
+}
+
+// CommandDeps bundles the ports required by the `dispatch` vertical slice.
+type CommandDeps struct {
+	Describer       domain.ContractDescriber
+	RemoteDescriber domain.RemoteContractDescriber
+	SlugResolver    domain.RepoSlugResolver
+	Dispatcher      domain.CapabilityDispatcher
+	Renderer        Renderer
+	Stdin           io.Reader
+	Stdout          io.Writer
+	Stderr          io.Writer
+	WorkDir         string
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+// RunCLI executes the `gh preflight dispatch` vertical slice.
+func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
+	fs := flag.NewFlagSet("dispatch", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	var (
+		repoOverride     string
+		repoDir          string
+		workflowFlag     string
+		capabilityFlag   string
+		stageFlag        string
+		modeFlag         string
+		holdFlag         bool
+		instructions     string
+		instructionsFile string
+		issueArtifact    string
+		excludePaths     string
+		baseBranch       string
+		refFlag          string
+		dryRun           bool
+		asJSON           bool
+		showHelp         bool
+		contextRepos     stringSliceFlag
+		prefetchURLs     stringSliceFlag
+		extraInputs      stringSliceFlag
+	)
+
+	fs.StringVar(&repoOverride, "R", "", "")
+	fs.StringVar(&repoOverride, "repo", "", "")
+	fs.StringVar(&repoDir, "repo-dir", "", "")
+	fs.StringVar(&workflowFlag, "workflow", "", "")
+	fs.StringVar(&capabilityFlag, "capability", "", "")
+	fs.StringVar(&stageFlag, "stage", "", "")
+	fs.StringVar(&modeFlag, "mode", ModeReadonly, "")
+	fs.BoolVar(&holdFlag, "hold", false, "")
+	fs.StringVar(&instructions, "instructions", "", "")
+	fs.StringVar(&instructionsFile, "instructions-file", "", "")
+	fs.StringVar(&issueArtifact, "issue-artifact", "", "")
+	fs.Var(&contextRepos, "context-repo", "")
+	fs.Var(&prefetchURLs, "prefetch-url", "")
+	fs.StringVar(&excludePaths, "exclude-paths", "", "")
+	fs.StringVar(&baseBranch, "base-branch", "", "")
+	fs.StringVar(&refFlag, "ref", "", "")
+	fs.Var(&extraInputs, "input", "")
+	fs.BoolVar(&dryRun, "dry-run", false, "")
+	fs.BoolVar(&asJSON, "json", false, "")
+	fs.BoolVar(&showHelp, "help", false, "")
+	fs.BoolVar(&showHelp, "h", false, "")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = io.WriteString(deps.Stdout, usageText)
+			return domain.ExitOK
+		}
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+	if showHelp {
+		_, _ = io.WriteString(deps.Stdout, usageText)
+		return domain.ExitOK
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
+		return domain.ExitConfigError
+	}
+
+	modeFlag = strings.TrimSpace(modeFlag)
+	switch modeFlag {
+	case ModeReadonly, ModeDraftPR, ModePR:
+	default:
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: invalid --mode %q (expected readonly, draft-pr, or pr)\n", modeFlag)
+		return domain.ExitConfigError
+	}
+
+	instructionsSet := hasFlag(args, "--instructions")
+	instructionsFileSet := hasFlag(args, "--instructions-file")
+	if instructionsSet && instructionsFileSet {
+		_, _ = io.WriteString(deps.Stderr, "gh-preflight dispatch: pass at most one of --instructions or --instructions-file\n")
+		return domain.ExitConfigError
+	}
+	if instructionsFileSet {
+		if instructionsFile == "-" {
+			raw, err := io.ReadAll(deps.Stdin)
+			if err != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read stdin instructions: %v\n", err)
+				return domain.ExitConfigError
+			}
+			instructions = strings.TrimSpace(string(raw))
+		} else {
+			raw, err := os.ReadFile(instructionsFile)
+			if err != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read --instructions-file %q: %v\n", instructionsFile, err)
+				return domain.ExitConfigError
+			}
+			instructions = strings.TrimSpace(string(raw))
+		}
+	}
+
+	parsedExtraInputs, err := parseExtraInputs(extraInputs)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	// Load local config first to obtain user-configured dispatchBindings (and local automation.json if local target).
+	localDir := deps.WorkDir
+	if strings.TrimSpace(repoDir) != "" {
+		localDir = repoDir
+	}
+	localCfg, err := deps.Describer.Load(localDir)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	// Resolve dispatch binding from user config if capability matches.
+	binding, hasBinding := lookupBinding(localCfg.DispatchBindings, capabilityFlag)
+
+	workflowRaw := strings.TrimSpace(workflowFlag)
+	if workflowRaw == "" && hasBinding {
+		workflowRaw = strings.TrimSpace(binding.Workflow)
+	}
+	if workflowRaw == "" {
+		_, _ = io.WriteString(deps.Stderr, "gh-preflight dispatch: no workflow resolved; pass --workflow <file> or configure \"dispatchBindings\" in ~/.config/gh-preflight/config.json\n")
+		return domain.ExitConfigError
+	}
+	workflowName, workflowRelPath := NormalizeWorkflowPath(workflowRaw)
+
+	// Determine whether we are reading locally or remotely.
+	targetCfg, targetRepo, isRemote, err := resolveDispatchTarget(ctx, targetLookup{
+		repoOverride: repoOverride,
+		repoDir:      repoDir,
+		ref:          refFlag,
+		localCfg:     localCfg,
+	}, deps)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	// Read workflow YAML locally or remotely.
+	wfBytes, wfFound, err := readWorkflowBytes(ctx, workflowSource{
+		targetRepo:      targetRepo,
+		repoRoot:        targetCfg.RepoRoot,
+		workflowRelPath: workflowRelPath,
+		ref:             refFlag,
+		isRemote:        isRemote,
+	}, deps.Dispatcher)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: read workflow %q: %v\n", workflowRelPath, err)
+		return domain.ExitConfigError
+	}
+
+	var wfSchema domain.WorkflowSchema
+	if wfFound {
+		wfSchema, err = ParseWorkflowSchema(wfBytes, workflowRelPath)
+		if err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+			return domain.ExitConfigError
+		}
+	}
+
+	// Build final workflow_dispatch input map from binding defaults + mapped CLI flags + explicit --input.
+	requestedInputs := buildInputs(inputBuildArgs{
+		binding:          binding,
+		schema:           wfSchema,
+		capability:       strings.TrimSpace(capabilityFlag),
+		capabilitySet:    hasFlag(args, "--capability"),
+		mode:             modeFlag,
+		modeSet:          hasFlag(args, "--mode"),
+		hold:             holdFlag,
+		instructions:     instructions,
+		instructionsSet:  instructionsSet || instructionsFileSet,
+		issueArtifact:    strings.TrimSpace(issueArtifact),
+		issueArtifactSet: hasFlag(args, "--issue-artifact"),
+		contextRepos:     contextRepos,
+		prefetchURLs:     prefetchURLs,
+		excludePaths:     strings.TrimSpace(excludePaths),
+		excludePathsSet:  hasFlag(args, "--exclude-paths"),
+		baseBranch:       strings.TrimSpace(baseBranch),
+		baseBranchSet:    hasFlag(args, "--base-branch"),
+		extraInputs:      parsedExtraInputs,
+	})
+
+	// Derive effective policy mode, hold, and capability from the FINAL mapped dispatch inputs
+	// so dispatchBindings.defaultInputs and --input overrides can never bypass effect/capability checks.
+	effectiveMode, effectiveHold, effectiveCapInput := resolveEffectivePolicyInputs(
+		binding, wfSchema, requestedInputs, modeFlag, holdFlag,
+	)
+
+	policyCap := resolvePolicyCapability(strings.TrimSpace(capabilityFlag), effectiveCapInput, binding, targetCfg.Automation)
+	policyStage := resolvePolicyStage(strings.TrimSpace(stageFlag), effectiveCapInput, binding, targetCfg.Automation)
+
+	diags := ValidateDispatch(ValidationInput{
+		Automation:       targetCfg.Automation,
+		PolicyCapability: policyCap,
+		PolicyStage:      policyStage,
+		Mode:             effectiveMode,
+		Hold:             effectiveHold,
+		WorkflowFound:    wfFound,
+		WorkflowPath:     workflowRelPath,
+		WorkflowSchema:   wfSchema,
+		RequestedInputs:  requestedInputs,
+	})
+
+	// If an explicit --input override targeted a different capability key that is separately
+	// configured or disabled in automation.json, validate that capability too.
+	if capKey := resolveInputKey(binding, wfSchema, "capability", "capability"); effectiveCapInput != "" {
+		if _, explicitOverride := parsedExtraInputs[capKey]; explicitOverride && effectiveCapInput != policyCap {
+			overridePolicyCap := resolveOverrideCapability(effectiveCapInput, localCfg.DispatchBindings, targetCfg.Automation)
+			if overridePolicyCap != "" && overridePolicyCap != policyCap {
+				extraDiags := ValidateDispatch(ValidationInput{
+					Automation:       targetCfg.Automation,
+					PolicyCapability: overridePolicyCap,
+					PolicyStage:      resolvePolicyStage("", effectiveCapInput, binding, targetCfg.Automation),
+					Mode:             effectiveMode,
+					Hold:             effectiveHold,
+					WorkflowFound:    wfFound,
+					WorkflowPath:     workflowRelPath,
+					WorkflowSchema:   wfSchema,
+					RequestedInputs:  requestedInputs,
+				})
+				diags = mergeUniqueDiagnostics(diags, extraDiags)
+			}
+		}
+	}
+
+	reportCap := strings.TrimSpace(capabilityFlag)
+	if reportCap == "" {
+		reportCap = effectiveCapInput
+	}
+
+	if domain.HasBlockingDiagnostics(diags) {
+		report := domain.DispatchReport{
+			SchemaVersion: domain.SchemaVersionOutput,
+			OK:            false,
+			DryRun:        dryRun,
+			Repo:          targetRepo,
+			Workflow:      workflowName,
+			Ref:           refFlag,
+			Capability:    reportCap,
+			Mode:          effectiveMode,
+			Hold:          effectiveHold,
+			Inputs:        requestedInputs,
+			Diagnostics:   diags,
+		}
+		out := deps.Stderr
+		if asJSON {
+			out = deps.Stdout
+		}
+		_ = deps.Renderer.RenderDispatch(out, report, asJSON)
+		return domain.ExitFindings
+	}
+
+	if dryRun {
+		report := domain.DispatchReport{
+			SchemaVersion: domain.SchemaVersionOutput,
+			OK:            true,
+			DryRun:        true,
+			Repo:          targetRepo,
+			Workflow:      workflowName,
+			Ref:           refFlag,
+			Capability:    reportCap,
+			Mode:          effectiveMode,
+			Hold:          effectiveHold,
+			Inputs:        requestedInputs,
+			Diagnostics:   []domain.Diagnostic{},
+		}
+		if err := deps.Renderer.RenderDispatch(deps.Stdout, report, asJSON); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: render output: %v\n", err)
+			return domain.ExitConfigError
+		}
+		return domain.ExitOK
+	}
+
+	if deps.Dispatcher == nil {
+		_, _ = io.WriteString(deps.Stderr, "gh-preflight dispatch: capability dispatcher is not configured\n")
+		return domain.ExitConfigError
+	}
+
+	result, err := deps.Dispatcher.DispatchWorkflow(ctx, domain.WorkflowDispatchRequest{
+		Repo:     targetRepo,
+		Workflow: workflowName,
+		Ref:      strings.TrimSpace(refFlag),
+		Inputs:   requestedInputs,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	report := domain.DispatchReport{
+		SchemaVersion: domain.SchemaVersionOutput,
+		OK:            true,
+		DryRun:        false,
+		Repo:          targetRepo,
+		Workflow:      workflowName,
+		Ref:           strings.TrimSpace(refFlag),
+		Capability:    reportCap,
+		Mode:          effectiveMode,
+		Hold:          effectiveHold,
+		Inputs:        requestedInputs,
+		RunURL:        result.RunURL,
+		Diagnostics:   []domain.Diagnostic{},
+	}
+	if err := deps.Renderer.RenderDispatch(deps.Stdout, report, asJSON); err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: render output: %v\n", err)
+		return domain.ExitConfigError
+	}
+	return domain.ExitOK
+}
+
+type targetLookup struct {
+	repoOverride string
+	repoDir      string
+	ref          string
+	localCfg     domain.PreflightConfig
+}
+
+type workflowSource struct {
+	targetRepo      string
+	repoRoot        string
+	workflowRelPath string
+	ref             string
+	isRemote        bool
+}
+
+func resolveDispatchTarget(
+	ctx context.Context,
+	lookup targetLookup,
+	deps CommandDeps,
+) (cfg domain.PreflightConfig, targetRepo string, isRemote bool, err error) {
+	trimmedOverride := strings.TrimSpace(lookup.repoOverride)
+	localSlug := ""
+	if deps.SlugResolver != nil && lookup.localCfg.RepoRoot != "" {
+		if slug, slugErr := deps.SlugResolver.ResolveSlug(ctx, lookup.localCfg.RepoRoot); slugErr == nil {
+			localSlug = slug
+		}
+	}
+
+	trimmedRef := strings.TrimSpace(lookup.ref)
+
+	if trimmedOverride == "" {
+		if trimmedRef == "" {
+			return lookup.localCfg, localSlug, false, nil
+		}
+		// --ref explicitly supplied without -R: read automation.json and workflow remotely at that ref.
+		if localSlug == "" {
+			return domain.PreflightConfig{}, "", false, fmt.Errorf("--ref %q requires a target repository: pass -R [HOST/]OWNER/REPO or run inside a git repository with an origin remote", trimmedRef)
+		}
+		if deps.RemoteDescriber == nil || deps.Dispatcher == nil {
+			return domain.PreflightConfig{}, "", false, fmt.Errorf("cannot read remote ref %q for %s: remote dispatcher is not configured", trimmedRef, localSlug)
+		}
+		remoteCfg, err := deps.RemoteDescriber.LoadRemote(ctx, localSlug, trimmedRef, deps.Dispatcher)
+		if err != nil {
+			return domain.PreflightConfig{}, "", false, fmt.Errorf("load remote automation config for %s@%s: %w", localSlug, trimmedRef, err)
+		}
+		return remoteCfg, localSlug, true, nil
+	}
+
+	normalized, ok := domain.FormatRepoRef(trimmedOverride)
+	if !ok {
+		return domain.PreflightConfig{}, "", false, fmt.Errorf("invalid -R/--repo %q (expected [HOST/]OWNER/REPO)", trimmedOverride)
+	}
+
+	// If local checkout explicitly matches -R and no explicit remote ref override is requested, use local files.
+	if localSlug != "" && domain.RepoSlugsMatch(localSlug, trimmedOverride) && trimmedRef == "" {
+		return lookup.localCfg, normalized, false, nil
+	}
+
+	if strings.TrimSpace(lookup.repoDir) != "" && localSlug != "" && !domain.RepoSlugsMatch(localSlug, trimmedOverride) {
+		return domain.PreflightConfig{}, "", false, fmt.Errorf("--repo-dir %q resolves to %q, which does not match -R/--repo %q", lookup.repoDir, localSlug, trimmedOverride)
+	}
+
+	if deps.RemoteDescriber == nil || deps.Dispatcher == nil {
+		return domain.PreflightConfig{}, "", false, fmt.Errorf("cannot read remote repository %s: remote dispatcher is not configured", normalized)
+	}
+	remoteCfg, err := deps.RemoteDescriber.LoadRemote(ctx, normalized, trimmedRef, deps.Dispatcher)
+	if err != nil {
+		return domain.PreflightConfig{}, "", false, fmt.Errorf("load remote automation config for %s: %w", normalized, err)
+	}
+	return remoteCfg, normalized, true, nil
+}
+
+func readWorkflowBytes(
+	ctx context.Context,
+	src workflowSource,
+	dispatcher domain.CapabilityDispatcher,
+) ([]byte, bool, error) {
+	if src.isRemote {
+		if dispatcher == nil {
+			return nil, false, errors.New("remote dispatcher is not configured")
+		}
+		return dispatcher.ReadRepoFile(ctx, src.targetRepo, src.workflowRelPath, strings.TrimSpace(src.ref))
+	}
+	fullPath := filepath.Join(src.repoRoot, filepath.FromSlash(src.workflowRelPath))
+	raw, err := os.ReadFile(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return raw, true, nil
+}
+
+type inputBuildArgs struct {
+	binding          domain.DispatchBinding
+	schema           domain.WorkflowSchema
+	capability       string
+	capabilitySet    bool
+	mode             string
+	modeSet          bool
+	hold             bool
+	instructions     string
+	instructionsSet  bool
+	issueArtifact    string
+	issueArtifactSet bool
+	contextRepos     []string
+	prefetchURLs     []string
+	excludePaths     string
+	excludePathsSet  bool
+	baseBranch       string
+	baseBranchSet    bool
+	extraInputs      map[string]string
+}
+
+func buildInputs(a inputBuildArgs) map[string]string {
+	out := make(map[string]string)
+
+	// 1. Apply binding defaults first.
+	for k, v := range a.binding.DefaultInputs {
+		out[k] = v
+	}
+
+	resolveKey := func(logical string, candidates ...string) string {
+		if mapped, ok := a.binding.InputMap[logical]; ok && strings.TrimSpace(mapped) != "" {
+			return strings.TrimSpace(mapped)
+		}
+		for _, c := range candidates {
+			if _, exists := a.schema.Inputs[c]; exists {
+				return c
+			}
+		}
+		if len(candidates) > 0 {
+			return candidates[0]
+		}
+		return logical
+	}
+
+	if a.capabilitySet && a.capability != "" {
+		// Only inject capability input if not already set by binding.DefaultInputs, and
+		// if explicitly mapped or declared in the workflow schema.
+		key := resolveKey("capability", "capability")
+		if _, alreadyDefault := a.binding.DefaultInputs[key]; !alreadyDefault {
+			if _, inMap := a.binding.InputMap["capability"]; inMap || hasSchemaInput(a.schema, key) {
+				out[key] = a.capability
+			}
+		}
+	}
+
+	if a.modeSet {
+		key := resolveKey("mode", "mode")
+		out[key] = a.mode
+	} else if hasSchemaInput(a.schema, resolveKey("mode", "mode")) {
+		key := resolveKey("mode", "mode")
+		if _, exists := out[key]; !exists {
+			out[key] = a.mode
+		}
+	}
+
+	if a.hold {
+		key := resolveKey("hold", "hold")
+		out[key] = "true"
+	}
+
+	if a.instructionsSet {
+		key := resolveKey("instructions", "task_instructions", "instructions")
+		out[key] = a.instructions
+	}
+
+	if a.issueArtifactSet {
+		key := resolveKey("issue_artifact", "issue_artifact_ref", "issue_artifact")
+		out[key] = a.issueArtifact
+	}
+
+	if len(a.contextRepos) > 0 {
+		key := resolveKey("context_repos", "context_repos")
+		out[key] = strings.Join(cleanEntries(a.contextRepos), ",")
+	}
+
+	if len(a.prefetchURLs) > 0 {
+		key := resolveKey("prefetch_urls", "prefetch_urls")
+		out[key] = strings.Join(cleanEntries(a.prefetchURLs), ",")
+	}
+
+	if a.excludePathsSet {
+		key := resolveKey("exclude_paths", "exclude_paths")
+		out[key] = a.excludePaths
+	}
+
+	if a.baseBranchSet {
+		key := resolveKey("base_branch", "base_branch")
+		out[key] = a.baseBranch
+	}
+
+	for k, v := range a.extraInputs {
+		out[k] = v
+	}
+
+	return out
+}
+
+func resolveInputKey(binding domain.DispatchBinding, schema domain.WorkflowSchema, logical string, candidates ...string) string {
+	if mapped, ok := binding.InputMap[logical]; ok && strings.TrimSpace(mapped) != "" {
+		return strings.TrimSpace(mapped)
+	}
+	for _, c := range candidates {
+		if _, exists := schema.Inputs[c]; exists {
+			return c
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return logical
+}
+
+func resolveEffectivePolicyInputs(
+	binding domain.DispatchBinding,
+	schema domain.WorkflowSchema,
+	finalInputs map[string]string,
+	modeFlag string,
+	holdFlag bool,
+) (effectiveMode string, effectiveHold bool, effectiveCapInput string) {
+	effectiveMode = modeFlag
+	modeKey := resolveInputKey(binding, schema, "mode", "mode")
+	if v, ok := finalInputs[modeKey]; ok && strings.TrimSpace(v) != "" {
+		effectiveMode = strings.TrimSpace(v)
+	}
+
+	effectiveHold = holdFlag
+	holdKey := resolveInputKey(binding, schema, "hold", "hold")
+	if v, ok := finalInputs[holdKey]; ok {
+		trimmed := strings.TrimSpace(v)
+		if strings.EqualFold(trimmed, "true") {
+			effectiveHold = true
+		} else if strings.EqualFold(trimmed, "false") || trimmed == "" {
+			effectiveHold = false
+		}
+	}
+
+	capKey := resolveInputKey(binding, schema, "capability", "capability")
+	if v, ok := finalInputs[capKey]; ok && strings.TrimSpace(v) != "" {
+		effectiveCapInput = strings.TrimSpace(v)
+	}
+	return effectiveMode, effectiveHold, effectiveCapInput
+}
+
+func resolvePolicyCapability(capFlag string, effectiveCapInput string, binding domain.DispatchBinding, auto domain.AutomationConfig) string {
+	if strings.TrimSpace(binding.Capability) != "" {
+		return strings.TrimSpace(binding.Capability)
+	}
+	for _, candidate := range []string{capFlag, effectiveCapInput} {
+		if candidate == "" {
+			continue
+		}
+		if _, exists := auto.Capabilities[candidate]; exists {
+			return candidate
+		}
+		if strings.TrimSpace(binding.Provider) != "" {
+			if _, exists := auto.Capabilities[strings.TrimSpace(binding.Provider)]; exists {
+				return strings.TrimSpace(binding.Provider)
+			}
+		}
+		return candidate
+	}
+	if strings.TrimSpace(binding.Provider) != "" {
+		return strings.TrimSpace(binding.Provider)
+	}
+	return ""
+}
+
+func resolveOverrideCapability(capInput string, bindings map[string]domain.DispatchBinding, auto domain.AutomationConfig) string {
+	if b, ok := lookupBinding(bindings, capInput); ok && strings.TrimSpace(b.Capability) != "" {
+		return strings.TrimSpace(b.Capability)
+	}
+	if _, exists := auto.Capabilities[capInput]; exists {
+		return capInput
+	}
+	return ""
+}
+
+func mergeUniqueDiagnostics(base []domain.Diagnostic, extra []domain.Diagnostic) []domain.Diagnostic {
+	seen := make(map[string]bool, len(base))
+	out := make([]domain.Diagnostic, 0, len(base)+len(extra))
+	for _, d := range base {
+		k := string(d.Severity) + "|" + d.File + "|" + d.CheckID + "|" + d.Rule + "|" + d.Message
+		seen[k] = true
+		out = append(out, d)
+	}
+	for _, d := range extra {
+		k := string(d.Severity) + "|" + d.File + "|" + d.CheckID + "|" + d.Rule + "|" + d.Message
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, d)
+		}
+	}
+	domain.SortDiagnostics(out)
+	return out
+}
+
+func resolvePolicyStage(stageFlag string, capFlag string, binding domain.DispatchBinding, auto domain.AutomationConfig) string {
+	if stageFlag != "" {
+		return stageFlag
+	}
+	if strings.TrimSpace(binding.Stage) != "" {
+		return strings.TrimSpace(binding.Stage)
+	}
+	if capFlag != "" {
+		if _, exists := auto.Stages[capFlag]; exists {
+			return capFlag
+		}
+	}
+	return ""
+}
+
+func lookupBinding(bindings map[string]domain.DispatchBinding, key string) (domain.DispatchBinding, bool) {
+	if len(bindings) == 0 || strings.TrimSpace(key) == "" {
+		return domain.DispatchBinding{}, false
+	}
+	b, ok := bindings[strings.TrimSpace(key)]
+	return b, ok
+}
+
+func hasSchemaInput(schema domain.WorkflowSchema, name string) bool {
+	_, ok := schema.Inputs[name]
+	return ok
+}
+
+func parseExtraInputs(entries []string) (map[string]string, error) {
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		if !ok || k == "" {
+			return nil, fmt.Errorf("invalid --input %q (expected key=value)", entry)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func cleanEntries(items []string) []string {
+	var out []string
+	for _, item := range items {
+		for _, part := range strings.Split(item, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+	}
+	return out
+}
+
+func hasFlag(args []string, name string) bool {
+	prefix := name + "="
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == name || strings.HasPrefix(arg, prefix) {
+			return true
+		}
+	}
+	return false
+}

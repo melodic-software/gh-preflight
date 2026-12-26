@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// Renderer implements domain.DiagnosticRenderer for human-readable and JSON output.
+// Renderer implements domain.DiagnosticRenderer and slice-specific renderers
+// for human-readable and JSON output.
 type Renderer struct{}
 
 // New returns a new Renderer.
@@ -65,6 +68,33 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 	fmt.Fprintf(&b, "Lifecycle: draft=%s, hold-label=%s (enforce=%t), do-not-merge=%s\n",
 		c.Lifecycle.Draft, c.Lifecycle.HoldLabel, c.Lifecycle.EnforceHoldLabel, c.Lifecycle.DoNotMergeLabel)
 
+	if report.Automation != nil && report.Automation.Present {
+		writeAutomationSummary(&b, report.Automation)
+	}
+
+	if report.IssueBodyContract != "" || report.IssueFieldsContract != "" {
+		b.WriteString("Issue contracts:\n")
+		if report.IssueBodyContract != "" {
+			fmt.Fprintf(&b, "  body: %s\n", report.IssueBodyContract)
+		}
+		if report.IssueFieldsContract != "" {
+			fmt.Fprintf(&b, "  fields: %s\n", report.IssueFieldsContract)
+		}
+	}
+
+	if len(report.DispatchBindings) > 0 {
+		b.WriteString("Dispatch bindings:\n")
+		keys := sortedMapKeys(report.DispatchBindings)
+		for _, k := range keys {
+			binding := report.DispatchBindings[k]
+			fmt.Fprintf(&b, "  - %s -> %s", k, binding.Workflow)
+			if binding.Provider != "" {
+				fmt.Fprintf(&b, " (provider: %s)", binding.Provider)
+			}
+			b.WriteByte('\n')
+		}
+	}
+
 	if len(report.Providers) > 0 {
 		b.WriteString("Providers:\n")
 		for _, p := range report.Providers {
@@ -86,6 +116,70 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
+	fmt.Fprintf(b, "Automation (source: %s):\n", auto.Source)
+	if auto.WorkTracking != nil {
+		parts := []string{}
+		if auto.WorkTracking.Provider != "" {
+			parts = append(parts, "provider="+auto.WorkTracking.Provider)
+		}
+		if auto.WorkTracking.StatusField != "" {
+			parts = append(parts, "statusField="+auto.WorkTracking.StatusField)
+		}
+		if auto.WorkTracking.Project != "" {
+			parts = append(parts, "project="+auto.WorkTracking.Project)
+		}
+		if len(parts) > 0 {
+			fmt.Fprintf(b, "  workTracking: %s\n", strings.Join(parts, ", "))
+		}
+	}
+	if auto.WorkAdmission != nil {
+		parts := []string{fmt.Sprintf("enabled=%t", auto.WorkAdmission.Enabled)}
+		if auto.WorkAdmission.LowWater != nil {
+			parts = append(parts, fmt.Sprintf("lowWater=%d", *auto.WorkAdmission.LowWater))
+		}
+		if auto.WorkAdmission.HighWater != nil {
+			parts = append(parts, fmt.Sprintf("highWater=%d", *auto.WorkAdmission.HighWater))
+		}
+		if len(auto.WorkAdmission.BypassTags) > 0 {
+			parts = append(parts, "bypassTags="+strings.Join(auto.WorkAdmission.BypassTags, ","))
+		}
+		fmt.Fprintf(b, "  workAdmission: %s\n", strings.Join(parts, ", "))
+	}
+	if len(auto.Stages) > 0 {
+		b.WriteString("  stages:\n")
+		for _, name := range sortedMapKeys(auto.Stages) {
+			st := auto.Stages[name]
+			state := "disabled"
+			if st.IsEnabled() {
+				state = "enabled"
+			} else if st.Enabled == nil && st.Mode == "" {
+				state = "default"
+			}
+			if st.Mode != "" {
+				fmt.Fprintf(b, "    - %s: %s (mode=%s)\n", name, state, st.Mode)
+			} else {
+				fmt.Fprintf(b, "    - %s: %s\n", name, state)
+			}
+		}
+	}
+	if len(auto.Capabilities) > 0 {
+		b.WriteString("  capabilities:\n")
+		for _, name := range sortedMapKeys(auto.Capabilities) {
+			capPolicy := auto.Capabilities[name]
+			state := "disabled"
+			if capPolicy.IsEnabled() {
+				state = "enabled"
+			}
+			effects := "(none)"
+			if len(capPolicy.AllowedEffects) > 0 {
+				effects = strings.Join(capPolicy.AllowedEffects, ", ")
+			}
+			fmt.Fprintf(b, "    - %s: %s (effects: %s)\n", name, state, effects)
+		}
+	}
 }
 
 // RenderPRCheck formats the output of `gh preflight pr`.
@@ -144,6 +238,129 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 	return err
 }
 
+// RenderIssueValidate formats the output of `gh preflight issue validate`.
+func (r *Renderer) RenderIssueValidate(w io.Writer, report domain.IssueValidateReport, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, report)
+	}
+	if len(report.Diagnostics) == 0 {
+		_, err := fmt.Fprintf(w, "gh-preflight issue validate: ok (%s, 0 findings)\n", report.Type)
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "gh-preflight issue validate: %d finding(s) (%s)\n", len(report.Diagnostics), report.Type)
+	writeDiagnostics(&b, report.Diagnostics)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// RenderIssueCreate formats the output of `gh preflight issue create`.
+func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateReport, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, report)
+	}
+	var b strings.Builder
+	if !report.OK {
+		fmt.Fprintf(&b, "gh-preflight issue create: %d finding(s)\n", len(report.Diagnostics))
+		writeDiagnostics(&b, report.Diagnostics)
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	if report.DryRun {
+		fmt.Fprintf(&b, "gh-preflight issue create: dry-run ok (%s, type=%s", report.Repo, report.Type)
+		if report.NativeType != "" {
+			fmt.Fprintf(&b, ", nativeType=%s", report.NativeType)
+		}
+		b.WriteString(")\n")
+		fmt.Fprintf(&b, "  title: %s\n", report.Title)
+		if report.Parent > 0 {
+			fmt.Fprintf(&b, "  parent: #%d\n", report.Parent)
+		}
+		if len(report.BlockedBy) > 0 {
+			fmt.Fprintf(&b, "  blocked-by: %s\n", formatIssueNumbers(report.BlockedBy))
+		}
+		for _, f := range report.Fields {
+			fmt.Fprintf(&b, "  field: %s=%s\n", f.FieldName, f.Value)
+		}
+		for _, a := range report.Artifacts {
+			fmt.Fprintf(&b, "  artifact: %s=%s\n", a.Name, a.Path)
+		}
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	fmt.Fprintf(&b, "Created #%d: %s\n", report.Number, report.URL)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// RenderIssueTree formats the output of `gh preflight issue tree`.
+func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, report)
+	}
+	var b strings.Builder
+	if !report.OK {
+		fmt.Fprintf(&b, "gh-preflight issue tree: %d finding(s)\n", len(report.Diagnostics))
+		writeDiagnostics(&b, report.Diagnostics)
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	if report.DryRun {
+		fmt.Fprintf(&b, "gh-preflight issue tree: dry-run ok (%d item(s) in topological order)\n", len(report.Order))
+		for i, id := range report.Order {
+			fmt.Fprintf(&b, "  %d. %s\n", i+1, id)
+		}
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	fmt.Fprintf(&b, "gh-preflight issue tree: created %d item(s)\n", len(report.Order))
+	for _, id := range report.Order {
+		node := report.Items[id]
+		fmt.Fprintf(&b, "  - %s -> #%d (%s)\n", id, node.Number, node.URL)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// RenderDispatch formats the output of `gh preflight dispatch`.
+func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, report)
+	}
+	var b strings.Builder
+	if !report.OK {
+		fmt.Fprintf(&b, "gh-preflight dispatch: %d finding(s)\n", len(report.Diagnostics))
+		writeDiagnostics(&b, report.Diagnostics)
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	action := "dispatched"
+	if report.DryRun {
+		action = "dry-run ok"
+	}
+	fmt.Fprintf(&b, "gh-preflight dispatch: %s (workflow=%s", action, report.Workflow)
+	if report.Repo != "" {
+		fmt.Fprintf(&b, ", repo=%s", report.Repo)
+	}
+	if report.Ref != "" {
+		fmt.Fprintf(&b, ", ref=%s", report.Ref)
+	}
+	if report.Mode != "" {
+		fmt.Fprintf(&b, ", mode=%s", report.Mode)
+	}
+	b.WriteString(")\n")
+	if len(report.Inputs) > 0 {
+		for _, k := range sortedMapKeys(report.Inputs) {
+			fmt.Fprintf(&b, "  input %s=%s\n", k, report.Inputs[k])
+		}
+	}
+	if report.RunURL != "" {
+		fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 func writeDiagnostics(b *strings.Builder, diags []domain.Diagnostic) {
 	for _, d := range diags {
 		location := ""
@@ -171,6 +388,23 @@ func formatHeadings(sections []string) string {
 		parts[i] = "## " + s
 	}
 	return strings.Join(parts, ", ")
+}
+
+func formatIssueNumbers(nums []int) string {
+	parts := make([]string, len(nums))
+	for i, n := range nums {
+		parts[i] = "#" + strconv.Itoa(n)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func writeJSON(w io.Writer, value any) error {

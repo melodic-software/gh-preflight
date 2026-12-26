@@ -19,6 +19,8 @@ type ParsedCreateFlags struct {
 	BodyFilePrefix     string
 	Base               string
 	RepoOverride       string
+	RepoDir            string
+	RepoDirSet         bool
 	Draft              bool
 	Fill               bool
 	Web                bool
@@ -101,6 +103,21 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 			continue
 		}
 
+		if arg == "--repo-dir" {
+			if i+1 >= len(args) {
+				return ParsedCreateFlags{}, fmt.Errorf("flag --repo-dir requires a value")
+			}
+			i++
+			parsed.RepoDir = args[i]
+			parsed.RepoDirSet = true
+			continue
+		}
+		if val, ok := strings.CutPrefix(arg, "--repo-dir="); ok {
+			parsed.RepoDir = val
+			parsed.RepoDirSet = true
+			continue
+		}
+
 		if strings.HasPrefix(arg, "--") {
 			name, val, hasEq := strings.Cut(arg, "=")
 			if boolLongFlags[name] {
@@ -117,7 +134,7 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 				if hasEq {
 					idx := len(parsed.ForwardArgs)
 					parsed.ForwardArgs = append(parsed.ForwardArgs, arg)
-					applyLongValue(&parsed, name, val, idx, true, name+"=")
+					applyLongValue(&parsed, name, flagValueToken{val: val, argIdx: idx, attached: true, prefix: name + "="})
 					continue
 				}
 				if i+1 >= len(args) {
@@ -128,7 +145,7 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 				parsed.ForwardArgs = append(parsed.ForwardArgs, arg)
 				valIdx := len(parsed.ForwardArgs)
 				parsed.ForwardArgs = append(parsed.ForwardArgs, val)
-				applyLongValue(&parsed, name, val, valIdx, false, "")
+				applyLongValue(&parsed, name, flagValueToken{val: val, argIdx: valIdx})
 				continue
 			}
 			// Unknown long flag: forward untouched.
@@ -153,7 +170,7 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 						idx := len(parsed.ForwardArgs)
 						parsed.ForwardArgs = append(parsed.ForwardArgs, arg)
 						prefix := "-" + cluster[:ci+1]
-						applyShortValue(&parsed, ch, rest, idx, true, prefix)
+						applyShortValue(&parsed, ch, flagValueToken{val: rest, argIdx: idx, attached: true, prefix: prefix})
 					} else {
 						if i+1 >= len(args) {
 							return ParsedCreateFlags{}, fmt.Errorf("flag -%c requires a value", ch)
@@ -163,7 +180,7 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 						parsed.ForwardArgs = append(parsed.ForwardArgs, arg)
 						valIdx := len(parsed.ForwardArgs)
 						parsed.ForwardArgs = append(parsed.ForwardArgs, val)
-						applyShortValue(&parsed, ch, val, valIdx, false, "")
+						applyShortValue(&parsed, ch, flagValueToken{val: val, argIdx: valIdx})
 					}
 					goto nextArg
 				}
@@ -215,47 +232,54 @@ func applyShortBool(p *ParsedCreateFlags, ch byte) {
 	}
 }
 
-func applyLongValue(p *ParsedCreateFlags, name string, val string, argIdx int, attached bool, prefix string) {
+type flagValueToken struct {
+	val      string
+	argIdx   int
+	attached bool
+	prefix   string
+}
+
+func applyLongValue(p *ParsedCreateFlags, name string, tok flagValueToken) {
 	switch name {
 	case "--title":
-		p.Title = val
+		p.Title = tok.val
 		p.TitleSet = true
 	case "--body":
-		p.Body = val
+		p.Body = tok.val
 		p.BodySet = true
 	case "--body-file":
-		p.BodyFile = val
+		p.BodyFile = tok.val
 		p.BodyFileSet = true
-		p.BodyFileArgIndex = argIdx
-		p.BodyFileAttached = attached
-		p.BodyFilePrefix = prefix
+		p.BodyFileArgIndex = tok.argIdx
+		p.BodyFileAttached = tok.attached
+		p.BodyFilePrefix = tok.prefix
 	case "--base":
-		p.Base = val
+		p.Base = tok.val
 	case "--repo":
-		p.RepoOverride = val
+		p.RepoOverride = tok.val
 	case "--recover":
 		p.Recover = true
 	}
 }
 
-func applyShortValue(p *ParsedCreateFlags, ch byte, val string, argIdx int, attached bool, prefix string) {
+func applyShortValue(p *ParsedCreateFlags, ch byte, tok flagValueToken) {
 	switch ch {
 	case 't':
-		p.Title = val
+		p.Title = tok.val
 		p.TitleSet = true
 	case 'b':
-		p.Body = val
+		p.Body = tok.val
 		p.BodySet = true
 	case 'F':
-		p.BodyFile = val
+		p.BodyFile = tok.val
 		p.BodyFileSet = true
-		p.BodyFileArgIndex = argIdx
-		p.BodyFileAttached = attached
-		p.BodyFilePrefix = prefix
+		p.BodyFileArgIndex = tok.argIdx
+		p.BodyFileAttached = tok.attached
+		p.BodyFilePrefix = tok.prefix
 	case 'B':
-		p.Base = val
+		p.Base = tok.val
 	case 'R':
-		p.RepoOverride = val
+		p.RepoOverride = tok.val
 	}
 }
 
