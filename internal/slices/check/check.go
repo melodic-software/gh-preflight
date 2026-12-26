@@ -192,6 +192,7 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		TrustRepoProviders: opts.TrustRepoProviders,
 		TrustedRepos:       cfg.TrustedRepos,
 		Env:                opts.Env,
+		Checks:             cfg.Automation.Checks,
 	}
 
 	providers := deps.BuildProvider(cfg, repoCtx)

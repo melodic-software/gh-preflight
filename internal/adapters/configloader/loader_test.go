@@ -471,3 +471,46 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 		t.Fatalf("remote RequiredSections = %v, want %v", remoteCfg.Contract.Body.RequiredSections, wantDefault)
 	}
 }
+
+func TestLoaderParsesAutomationRunChecksExclusions(t *testing.T) {
+	repoDir := t.TempDir()
+	automationJSON := `{
+		"checks": {
+			"runChecks": {
+				"markdown": true,
+				"markdownExtraGlobs": "!components/**/fixtures/bad/**",
+				"typosExclude": "components/*/fixtures/bad/",
+				"editorconfigExclude": "components/[^/]+/fixtures/bad/",
+				"shellcheck": false
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(automationJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(t.TempDir(), "nonexistent.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	cfg, err := loader.Load(repoDir)
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if cfg.Automation.Checks == nil || cfg.Automation.Checks.RunChecks == nil {
+		t.Fatalf("expected Automation.Checks.RunChecks to be parsed, got %+v", cfg.Automation.Checks)
+	}
+	rc := cfg.Automation.Checks.RunChecks
+	if rc.MarkdownExtraGlobs != "!components/**/fixtures/bad/**" {
+		t.Fatalf("MarkdownExtraGlobs = %q", rc.MarkdownExtraGlobs)
+	}
+	if rc.TyposExclude != "components/*/fixtures/bad/" {
+		t.Fatalf("TyposExclude = %q", rc.TyposExclude)
+	}
+	if rc.EditorconfigExclude != "components/[^/]+/fixtures/bad/" {
+		t.Fatalf("EditorconfigExclude = %q", rc.EditorconfigExclude)
+	}
+	if rc.Shellcheck == nil || *rc.Shellcheck {
+		t.Fatalf("expected Shellcheck=false, got %v", rc.Shellcheck)
+	}
+}

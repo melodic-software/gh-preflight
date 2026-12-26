@@ -65,6 +65,9 @@ func (p *MarkdownlintProvider) MatchFiles(files []string) []string {
 
 // Probe checks whether the repo configures markdownlint and `markdownlint-cli2` is installed.
 func (p *MarkdownlintProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
+	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Markdown) {
+		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
+	}
 	if !hasRepoMarkdownlintConfig(repoCtx.RepoRoot) {
 		return domain.CapabilityProbe{
 			Available: false,
@@ -96,6 +99,9 @@ func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, r
 		}
 	}
 	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	if rc := runChecksPolicy(repoCtx); rc != nil && rc.MarkdownExtraGlobs != "" {
+		existing = FilterExcludedGlobs(existing, parseNegatedGlobs(rc.MarkdownExtraGlobs))
+	}
 	if len(existing) == 0 {
 		return nil, nil
 	}

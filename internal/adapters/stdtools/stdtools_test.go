@@ -214,3 +214,92 @@ func TestParseFastBuiltInLintersAndZizmorFastProfile(t *testing.T) {
 		t.Fatalf("unexpected editorconfig diagnostics: %+v", ecDiags)
 	}
 }
+
+func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
+	kept := stdtools.FilterExcludedGlobs(
+		[]string{
+			"README.md",
+			"components/glossary-policy/fixtures/bad/format-violations/GLOSSARY.md",
+			"components/glossary-policy/README.md",
+		},
+		[]string{"components/**/fixtures/bad/**"},
+	)
+	if len(kept) != 2 || kept[0] != "README.md" || kept[1] != "components/glossary-policy/README.md" {
+		t.Fatalf("FilterExcludedGlobs() = %v", kept)
+	}
+
+	dirKept := stdtools.FilterExcludedGlobs(
+		[]string{"components/a/fixtures/bad/sample.txt", "components/a/good.txt"},
+		[]string{"components/*/fixtures/bad/"},
+	)
+	if len(dirKept) != 1 || dirKept[0] != "components/a/good.txt" {
+		t.Fatalf("FilterExcludedGlobs(dir suffix) = %v", dirKept)
+	}
+
+	repoDir := t.TempDir()
+	badMd := filepath.Join(repoDir, "components", "x", "fixtures", "bad", "sample.md")
+	if err := os.MkdirAll(filepath.Dir(badMd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badMd, []byte("# bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".markdownlint-cli2.jsonc"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	falseVal := false
+	disabledCtx := domain.RepoContext{
+		RepoRoot: repoDir,
+		Checks: &domain.AutomationChecksPolicy{
+			RunChecks: &domain.AutomationRunChecksPolicy{
+				Markdown:     &falseVal,
+				Typos:        &falseVal,
+				Editorconfig: &falseVal,
+				Shellcheck:   &falseVal,
+			},
+		},
+	}
+	ctx := context.Background()
+	if probe := stdtools.NewMarkdownlintProvider().Probe(ctx, disabledCtx); probe.Available {
+		t.Fatalf("expected markdownlint disabled by automation config, got %+v", probe)
+	}
+	if probe := stdtools.NewTyposProvider().Probe(ctx, disabledCtx); probe.Available {
+		t.Fatalf("expected typos disabled by automation config, got %+v", probe)
+	}
+	if probe := stdtools.NewEditorConfigProvider().Probe(ctx, disabledCtx); probe.Available {
+		t.Fatalf("expected editorconfig disabled by automation config, got %+v", probe)
+	}
+	if probe := stdtools.NewShellCheckProvider().Probe(ctx, disabledCtx); probe.Available {
+		t.Fatalf("expected shellcheck disabled by automation config, got %+v", probe)
+	}
+
+	// Excluded files short-circuit before running the binary, so a failing stub must never be invoked.
+	if runtime.GOOS == "windows" {
+		return
+	}
+	failBin := filepath.Join(repoDir, "fail-bin")
+	if err := os.WriteFile(failBin, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	excludedCtx := domain.RepoContext{
+		RepoRoot: repoDir,
+		Checks: &domain.AutomationChecksPolicy{
+			RunChecks: &domain.AutomationRunChecksPolicy{
+				MarkdownExtraGlobs:  "!components/**/fixtures/bad/**",
+				TyposExclude:        "components/*/fixtures/bad/",
+				EditorconfigExclude: "components/[^/]+/fixtures/bad/",
+			},
+		},
+	}
+	badRel := "components/x/fixtures/bad/sample.md"
+	if diags, err := (&stdtools.MarkdownlintProvider{Binary: failBin}).Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
+		t.Fatalf("markdownlint should exclude fixture file, got diags=%+v err=%v", diags, err)
+	}
+	if diags, err := (&stdtools.TyposProvider{Binary: failBin}).Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
+		t.Fatalf("typos should exclude fixture file, got diags=%+v err=%v", diags, err)
+	}
+	if diags, err := (&stdtools.EditorConfigProvider{Binary: failBin}).Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
+		t.Fatalf("editorconfig should exclude fixture file, got diags=%+v err=%v", diags, err)
+	}
+}
