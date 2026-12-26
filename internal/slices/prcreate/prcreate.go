@@ -17,15 +17,26 @@ const envTrustRepoProviders = "GH_PREFLIGHT_TRUST_REPO_PROVIDERS"
 
 // CommandDeps bundles the ports required by the `pr create` vertical slice.
 type CommandDeps struct {
-	Describer     domain.ContractDescriber
-	Detector      domain.ChangeDetector
-	BuildProvider check.ProviderBuilder
-	Gateway       domain.PullRequestGateway
-	Renderer      domain.DiagnosticRenderer
-	Stdin         io.Reader
-	Stdout        io.Writer
-	Stderr        io.Writer
-	WorkDir       string
+	Describer       domain.ContractDescriber
+	RemoteDescriber domain.RemoteContractDescriber
+	RemoteReader    domain.RemoteFileReader
+	SlugResolver    domain.RepoSlugResolver
+	Detector        domain.ChangeDetector
+	BuildProvider   check.ProviderBuilder
+	Gateway         domain.PullRequestGateway
+	Renderer        domain.DiagnosticRenderer
+	Stdin           io.Reader
+	Stdout          io.Writer
+	Stderr          io.Writer
+	WorkDir         string
+}
+
+type targetResolution struct {
+	cfg           domain.PreflightConfig
+	runLocalCheck bool
+	localDir      string
+	targetLabel   string
+	mismatchNote  string
 }
 
 // RunCLI validates fast change-scoped checks and the PR contract before invoking `gh pr create`.
@@ -37,7 +48,13 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	}
 
 	if parsed.Help {
-		code, err := deps.Gateway.Create(ctx, deps.WorkDir, parsed.ForwardArgs, deps.Stdin, deps.Stdout, deps.Stderr)
+		code, err := deps.Gateway.Create(ctx, domain.PullRequestCreateRequest{
+			WorkDir: deps.WorkDir,
+			Args:    parsed.ForwardArgs,
+			Stdin:   deps.Stdin,
+			Stdout:  deps.Stdout,
+			Stderr:  deps.Stderr,
+		})
 		if err != nil {
 			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", err)
 			return domain.ExitConfigError
@@ -79,18 +96,22 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		}
 	}
 
-	cfg, err := deps.Describer.Load(deps.WorkDir)
+	target, err := resolveTarget(ctx, parsed, deps)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", err)
 		return domain.ExitConfigError
 	}
+	if target.mismatchNote != "" {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: note: %s\n", target.mismatchNote)
+	}
 
+	cfg := target.cfg
 	trustRepo := parsed.TrustRepoProviders || isEnvTruthy(os.Getenv(envTrustRepoProviders))
 
 	var allDiagnostics []domain.Diagnostic
 
-	// 1. Run fast change-scoped repository checks when inside a git repository.
-	if isGitDirectory(cfg.RepoRoot) {
+	// 1. Run fast change-scoped repository checks only when the local git checkout matches the target repository.
+	if target.runLocalCheck && isGitDirectory(cfg.RepoRoot) {
 		summary, checkErr := check.Execute(ctx, check.Options{
 			RepoDir:            cfg.RepoRoot,
 			ChangedOnly:        true,
@@ -104,7 +125,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Renderer:      deps.Renderer,
 			Stdout:        deps.Stdout,
 			Stderr:        deps.Stderr,
-			WorkDir:       deps.WorkDir,
+			WorkDir:       target.localDir,
 		})
 		if checkErr != nil {
 			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: preflight check failed: %v\n", checkErr)
@@ -148,22 +169,117 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	domain.SortDiagnostics(allDiagnostics)
 
 	if domain.HasBlockingDiagnostics(allDiagnostics) {
+		reportRoot := cfg.RepoRoot
+		if reportRoot == "" {
+			reportRoot = target.targetLabel
+		}
 		report := domain.PullRequestCheckReport{
 			SchemaVersion: domain.SchemaVersionOutput,
 			OK:            false,
-			RepoRoot:      cfg.RepoRoot,
+			RepoRoot:      reportRoot,
 			Diagnostics:   allDiagnostics,
 		}
 		_ = deps.Renderer.RenderPRCheck(deps.Stderr, report, false)
 		return domain.ExitFindings
 	}
 
-	code, err := deps.Gateway.Create(ctx, deps.WorkDir, parsed.ForwardArgs, deps.Stdin, deps.Stdout, deps.Stderr)
+	gatewayWorkDir := target.localDir
+	if gatewayWorkDir == "" {
+		gatewayWorkDir = deps.WorkDir
+	}
+	code, err := deps.Gateway.Create(ctx, domain.PullRequestCreateRequest{
+		WorkDir: gatewayWorkDir,
+		Args:    parsed.ForwardArgs,
+		Stdin:   deps.Stdin,
+		Stdout:  deps.Stdout,
+		Stderr:  deps.Stderr,
+	})
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", err)
 		return domain.ExitConfigError
 	}
 	return code
+}
+
+func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDeps) (targetResolution, error) {
+	localDir := deps.WorkDir
+	if parsed.RepoDirSet {
+		localDir = parsed.RepoDir
+	}
+
+	repoOverride := strings.TrimSpace(parsed.RepoOverride)
+	if repoOverride == "" {
+		cfg, err := deps.Describer.Load(localDir)
+		if err != nil {
+			return targetResolution{}, err
+		}
+		return targetResolution{
+			cfg:           cfg,
+			runLocalCheck: true,
+			localDir:      localDir,
+			targetLabel:   cfg.RepoRoot,
+		}, nil
+	}
+
+	if _, _, valid := domain.NormalizeRepoSlug(repoOverride); !valid {
+		return targetResolution{}, fmt.Errorf("invalid -R/--repo value %q (expected [HOST/]OWNER/REPO)", repoOverride)
+	}
+
+	// Check whether the local checkout corresponds to the requested -R target.
+	localSlug := ""
+	if deps.SlugResolver != nil && localDir != "" {
+		if resolved, slugErr := deps.SlugResolver.ResolveSlug(ctx, localDir); slugErr == nil {
+			localSlug = resolved
+		}
+	}
+
+	if localSlug != "" && domain.RepoSlugsMatch(localSlug, repoOverride) {
+		cfg, err := deps.Describer.Load(localDir)
+		if err != nil {
+			return targetResolution{}, err
+		}
+		return targetResolution{
+			cfg:           cfg,
+			runLocalCheck: true,
+			localDir:      localDir,
+			targetLabel:   repoOverride,
+		}, nil
+	}
+
+	if parsed.RepoDirSet {
+		if localSlug != "" {
+			return targetResolution{}, fmt.Errorf("--repo-dir %q resolves to %q, which does not match -R/--repo %q", parsed.RepoDir, localSlug, repoOverride)
+		}
+		return targetResolution{}, fmt.Errorf("--repo-dir %q is not a git repository matching -R/--repo %q", parsed.RepoDir, repoOverride)
+	}
+
+	// Target repo differs from cwd (or cwd has no matching git remote): never apply cwd's
+	// unrelated PR contract or run git diff checks against cwd.
+	var cfg domain.PreflightConfig
+	if deps.RemoteDescriber != nil && deps.RemoteReader != nil {
+		loaded, err := deps.RemoteDescriber.LoadRemote(ctx, repoOverride, parsed.Base, deps.RemoteReader)
+		if err != nil {
+			return targetResolution{}, fmt.Errorf("load remote contract for %s: %w", repoOverride, err)
+		}
+		cfg = loaded
+	} else {
+		cfg = domain.PreflightConfig{
+			Contract: domain.DefaultPullRequestContract(),
+		}
+	}
+
+	note := fmt.Sprintf("target -R %s does not match current checkout; skipped local git diff checks and validated against target contract", repoOverride)
+	if localSlug != "" {
+		note = fmt.Sprintf("target -R %s differs from local checkout %s; skipped local git diff checks and validated against target contract", repoOverride, localSlug)
+	}
+
+	return targetResolution{
+		cfg:           cfg,
+		runLocalCheck: false,
+		localDir:      deps.WorkDir,
+		targetLabel:   repoOverride,
+		mismatchNote:  note,
+	}, nil
 }
 
 func writeTempBodyFile(content []byte) (string, error) {

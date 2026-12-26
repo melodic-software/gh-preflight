@@ -1,6 +1,7 @@
 package configloader_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -194,5 +195,159 @@ func TestLoaderResolvesEnclosingRepoRootFromSubdirectory(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.Contract.Body.RequiredSections, []string{"Summary", "Verification"}) {
 		t.Fatalf("RequiredSections = %v, want [Summary Verification]", cfg.Contract.Body.RequiredSections)
+	}
+}
+
+func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	userDir := filepath.Join(tmp, "user")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	automation := `{
+  "schemaVersion": 1,
+  "workTracking": {
+    "provider": "github-issues",
+    "statusField": "Work status",
+    "project": "Roadmap"
+  },
+  "workAdmission": {
+    "enabled": true,
+    "lowWater": 3,
+    "highWater": 12,
+    "bypassTags": ["urgent", "security"]
+  },
+  "stages": {
+    "code-review": { "enabled": true, "mode": "enforcing" },
+    "mutation-testing": { "enabled": false, "mode": "off" }
+  },
+  "capabilities": {
+    "code-agent": {
+      "enabled": true,
+      "allowedEffects": ["read-only", "branch-push", "pull-request-write"]
+    },
+    "deploy-bot": {
+      "enabled": false,
+      "allowedEffects": ["read-only"]
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(automation), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	userConfigPath := filepath.Join(userDir, "config.json")
+	userConfig := `{
+  "issueBodyContract": "contracts/issue-body.json",
+  "issueFieldsContract": "contracts/issue-fields.json",
+  "dispatchBindings": {
+    "audit": {
+      "provider": "actions",
+      "workflow": "run-audit.yml",
+      "capability": "code-agent",
+      "defaultInputs": { "capability": "audit" },
+      "inputMap": { "instructions": "prompt" }
+    }
+  }
+}`
+	if err := os.WriteFile(userConfigPath, []byte(userConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := &configloader.Loader{
+		UserConfigPath: userConfigPath,
+		EnvLookup:      func(string) string { return "" },
+	}
+	cfg, err := loader.Load(repoDir)
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+
+	if !cfg.Automation.Present {
+		t.Fatalf("expected Automation.Present=true")
+	}
+	if cfg.Automation.WorkTracking == nil || cfg.Automation.WorkTracking.Provider != "github-issues" || cfg.Automation.WorkTracking.StatusField != "Work status" {
+		t.Fatalf("unexpected WorkTracking: %+v", cfg.Automation.WorkTracking)
+	}
+	if cfg.Automation.WorkAdmission == nil || !cfg.Automation.WorkAdmission.Enabled || *cfg.Automation.WorkAdmission.LowWater != 3 || *cfg.Automation.WorkAdmission.HighWater != 12 {
+		t.Fatalf("unexpected WorkAdmission: %+v", cfg.Automation.WorkAdmission)
+	}
+	if !reflect.DeepEqual(cfg.Automation.WorkAdmission.BypassTags, []string{"urgent", "security"}) {
+		t.Fatalf("BypassTags = %v", cfg.Automation.WorkAdmission.BypassTags)
+	}
+	if !cfg.Automation.Stages["code-review"].IsEnabled() || !cfg.Automation.Stages["mutation-testing"].IsDisabled() {
+		t.Fatalf("unexpected Stages: %+v", cfg.Automation.Stages)
+	}
+	if !cfg.Automation.Capabilities["code-agent"].IsEnabled() || !cfg.Automation.Capabilities["code-agent"].HasEffect("branch-push") {
+		t.Fatalf("unexpected code-agent capability: %+v", cfg.Automation.Capabilities["code-agent"])
+	}
+	if cfg.Automation.Capabilities["deploy-bot"].IsEnabled() {
+		t.Fatalf("expected deploy-bot disabled")
+	}
+
+	wantBodyContract := filepath.Join(userDir, "contracts", "issue-body.json")
+	wantFieldsContract := filepath.Join(userDir, "contracts", "issue-fields.json")
+	if cfg.IssueBodyContract != wantBodyContract || cfg.IssueFieldsContract != wantFieldsContract {
+		t.Fatalf("contracts = (%q, %q), want (%q, %q)", cfg.IssueBodyContract, cfg.IssueFieldsContract, wantBodyContract, wantFieldsContract)
+	}
+	binding, ok := cfg.DispatchBindings["audit"]
+	if !ok || binding.Workflow != "run-audit.yml" || binding.InputMap["instructions"] != "prompt" {
+		t.Fatalf("unexpected DispatchBindings: %+v", cfg.DispatchBindings)
+	}
+}
+
+type fakeRemoteReader struct {
+	files map[string]string
+}
+
+func (f fakeRemoteReader) ReadRepoFile(_ context.Context, _ string, filePath string, _ string) ([]byte, bool, error) {
+	if raw, ok := f.files[filePath]; ok {
+		return []byte(raw), true, nil
+	}
+	return nil, false, nil
+}
+
+func TestLoaderLoadRemoteSkipsRemoteProviders(t *testing.T) {
+	tmp := t.TempDir()
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(tmp, "nonexistent.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	reader := fakeRemoteReader{
+		files: map[string]string{
+			".github/PULL_REQUEST_TEMPLATE.md": "## Summary\n\n## Verification\n",
+			"automation.json": `{
+  "checks": { "prContract": { "draft": "refuse" } },
+  "capabilities": { "worker": { "enabled": true, "allowedEffects": ["read-only"] } }
+}`,
+			".preflight.json": `{
+  "schemaVersion": "preflight.provider.v1",
+  "providers": [
+    { "id": "untrusted-remote", "matchGlobs": ["**/*"], "command": ["echo", "bad"] }
+  ]
+}`,
+		},
+	}
+
+	cfg, err := loader.LoadRemote(context.Background(), "acme/remote-app", "main", reader)
+	if err != nil {
+		t.Fatalf("LoadRemote error: %v", err)
+	}
+	if cfg.Contract.Lifecycle.Draft != domain.DraftPolicyRefuse {
+		t.Fatalf("Draft = %q, want refuse", cfg.Contract.Lifecycle.Draft)
+	}
+	if !reflect.DeepEqual(cfg.Contract.Body.RequiredSections, []string{"Summary", "Verification"}) {
+		t.Fatalf("RequiredSections = %v", cfg.Contract.Body.RequiredSections)
+	}
+	if !cfg.Automation.Present || !cfg.Automation.Capabilities["worker"].IsEnabled() {
+		t.Fatalf("unexpected remote Automation: %+v", cfg.Automation)
+	}
+	if len(cfg.ExternalProviders) != 0 {
+		t.Fatalf("remote .preflight.json providers must never be loaded, got %+v", cfg.ExternalProviders)
 	}
 }

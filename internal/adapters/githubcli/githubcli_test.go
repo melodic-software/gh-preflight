@@ -1,0 +1,162 @@
+package githubcli_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/melodic-software/gh-preflight/internal/adapters/githubcli"
+	"github.com/melodic-software/gh-preflight/internal/domain"
+)
+
+type recordedCall struct {
+	args  []string
+	stdin string
+}
+
+func TestWorkItemClientOperations(t *testing.T) {
+	var calls []recordedCall
+	client := &githubcli.WorkItemClient{
+		Runner: func(_ context.Context, _ string, args []string, stdin []byte) ([]byte, []byte, error) {
+			calls = append(calls, recordedCall{args: append([]string(nil), args...), stdin: string(stdin)})
+			switch {
+			case len(args) >= 4 && args[0] == "api" && args[2] == "POST" && strings.HasSuffix(args[3], "/issues"):
+				return []byte(`{"id":9001,"number":42,"html_url":"https://github.com/acme/widget/issues/42"}`), nil, nil
+			case len(args) >= 2 && args[0] == "api" && strings.HasSuffix(args[1], "/issues/7"):
+				return []byte(`{"id":7001,"number":7,"html_url":"https://github.com/acme/widget/issues/7"}`), nil, nil
+			case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "orgs/acme/issue-fields"):
+				return []byte(`[{"id":501,"name":"Priority","data_type":"single_select","options":[{"id":601,"name":"High"}]}]`), nil, nil
+			default:
+				return []byte(`{}`), nil, nil
+			}
+		},
+	}
+
+	ctx := context.Background()
+	created, err := client.CreateIssue(ctx, domain.CreateIssueRequest{
+		Repo:       "acme/widget",
+		Title:      "Add feature",
+		Body:       "## Summary\n\nDetails",
+		NativeType: "Feature",
+		Labels:     []string{"triage"},
+	})
+	if err != nil {
+		t.Fatalf("CreateIssue error: %v", err)
+	}
+	if created.ID != 9001 || created.Number != 42 || created.URL != "https://github.com/acme/widget/issues/42" {
+		t.Fatalf("unexpected CreatedIssue: %+v", created)
+	}
+	var createPayload map[string]any
+	if err := json.Unmarshal([]byte(calls[0].stdin), &createPayload); err != nil {
+		t.Fatalf("invalid create payload JSON: %v", err)
+	}
+	if createPayload["type"] != "Feature" {
+		t.Fatalf("expected native type 'Feature', got %v", createPayload["type"])
+	}
+
+	if err := client.LinkSubIssue(ctx, "acme/widget", 10, 9001); err != nil {
+		t.Fatalf("LinkSubIssue error: %v", err)
+	}
+	if !strings.Contains(calls[1].stdin, `"sub_issue_id":9001`) {
+		t.Fatalf("unexpected sub_issue payload: %s", calls[1].stdin)
+	}
+
+	blocker, err := client.GetIssue(ctx, "acme/widget", 7)
+	if err != nil || blocker.ID != 7001 {
+		t.Fatalf("GetIssue = (%+v, %v)", blocker, err)
+	}
+
+	if err := client.LinkBlockedBy(ctx, "acme/widget", 42, 7001); err != nil {
+		t.Fatalf("LinkBlockedBy error: %v", err)
+	}
+	if !strings.Contains(calls[3].stdin, `"issue_id":7001`) {
+		t.Fatalf("unexpected blocked_by payload: %s", calls[3].stdin)
+	}
+
+	fields, err := client.ListOrgIssueFields(ctx, "acme")
+	if err != nil {
+		t.Fatalf("ListOrgIssueFields error: %v", err)
+	}
+	if len(fields) != 1 || fields[0].ID != 501 || len(fields[0].Options) != 1 || fields[0].Options[0].Name != "High" {
+		t.Fatalf("unexpected fields: %+v", fields)
+	}
+
+	if err := client.SetIssueFieldValues(ctx, "acme/widget", 42, []domain.IssueFieldValue{
+		{FieldID: 501, FieldName: "Priority", OptionID: 601, Value: "High"},
+	}); err != nil {
+		t.Fatalf("SetIssueFieldValues error: %v", err)
+	}
+	if !strings.Contains(calls[5].stdin, `"field_id":501`) || !strings.Contains(calls[5].stdin, `"value":"High"`) {
+		t.Fatalf("unexpected issue-field-values payload: %s", calls[5].stdin)
+	}
+
+	if err := client.AttachArtifact(ctx, "acme/widget", 42, domain.IssueArtifactSpec{
+		Name: "spec",
+		Path: "/tmp/spec.md",
+	}); err != nil {
+		t.Fatalf("AttachArtifact error: %v", err)
+	}
+	wantArtifactArgs := []string{"issue", "artifact", "create", "42", "--body-file", "/tmp/spec.md", "--name", "spec", "-R", "acme/widget"}
+	if !reflect.DeepEqual(calls[6].args, wantArtifactArgs) {
+		t.Fatalf("artifact args = %v, want %v", calls[6].args, wantArtifactArgs)
+	}
+}
+
+func TestDispatcherReadRepoFileAndDispatchWorkflow(t *testing.T) {
+	var captured []string
+	d := &githubcli.Dispatcher{
+		Runner: func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {
+			captured = append([]string(nil), args...)
+			if args[0] == "api" && strings.Contains(args[1], "missing.json") {
+				return nil, []byte("gh: Not Found (HTTP 404)"), errors.New("exit status 1")
+			}
+			if args[0] == "api" {
+				return []byte(`{"schemaVersion":1}`), nil, nil
+			}
+			return []byte("Created workflow_dispatch event for task.yml at main\nhttps://github.com/acme/widget/actions/runs/12345\n"), nil, nil
+		},
+	}
+
+	ctx := context.Background()
+	content, found, err := d.ReadRepoFile(ctx, "acme/widget", "automation.json", "main")
+	if err != nil || !found || string(content) != `{"schemaVersion":1}` {
+		t.Fatalf("ReadRepoFile(found) = (%q, %t, %v)", string(content), found, err)
+	}
+	if !strings.Contains(captured[1], "repos/acme/widget/contents/automation.json?ref=main") {
+		t.Fatalf("unexpected endpoint args: %v", captured)
+	}
+
+	_, found, err = d.ReadRepoFile(ctx, "acme/widget", "missing.json", "")
+	if err != nil || found {
+		t.Fatalf("ReadRepoFile(404) = (found=%t, err=%v), want (false, nil)", found, err)
+	}
+
+	res, err := d.DispatchWorkflow(ctx, domain.WorkflowDispatchRequest{
+		Repo:     "acme/widget",
+		Workflow: "task.yml",
+		Ref:      "main",
+		Inputs: map[string]string{
+			"mode":       "readonly",
+			"capability": "code-audit",
+		},
+	})
+	if err != nil {
+		t.Fatalf("DispatchWorkflow error: %v", err)
+	}
+	if res.RunURL != "https://github.com/acme/widget/actions/runs/12345" {
+		t.Fatalf("RunURL = %q", res.RunURL)
+	}
+	wantArgs := []string{
+		"workflow", "run", "task.yml",
+		"-R", "acme/widget",
+		"-r", "main",
+		"-f", "capability=code-audit",
+		"-f", "mode=readonly",
+	}
+	if !reflect.DeepEqual(captured, wantArgs) {
+		t.Fatalf("dispatch args = %v, want %v", captured, wantArgs)
+	}
+}

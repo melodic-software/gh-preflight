@@ -3,8 +3,9 @@ package prcreate_test
 import (
 	"bytes"
 	"context"
-	"io"
+	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,12 +68,12 @@ type fakeGateway struct {
 	exitCode     int
 }
 
-func (f *fakeGateway) Create(_ context.Context, _ string, args []string, _ io.Reader, _ io.Writer, _ io.Writer) (int, error) {
+func (f *fakeGateway) Create(_ context.Context, req domain.PullRequestCreateRequest) (int, error) {
 	f.called = true
-	f.capturedArgs = append([]string(nil), args...)
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "-F" || args[i] == "--body-file" {
-			if raw, err := os.ReadFile(args[i+1]); err == nil {
+	f.capturedArgs = append([]string(nil), req.Args...)
+	for i := 0; i < len(req.Args)-1; i++ {
+		if req.Args[i] == "-F" || req.Args[i] == "--body-file" {
+			if raw, err := os.ReadFile(req.Args[i+1]); err == nil {
 				f.bodyFileText = string(raw)
 			}
 		}
@@ -233,5 +234,212 @@ func TestPRCreateShortEditorFlag(t *testing.T) {
 	)
 	if code != domain.ExitOK || !gw.called {
 		t.Fatalf("expected -e editor flag to bypass empty title/body rejection and invoke gateway, code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+	}
+}
+
+type fakeSlugResolver struct {
+	slug string
+	err  error
+}
+
+func (f fakeSlugResolver) ResolveSlug(_ context.Context, _ string) (string, error) {
+	return f.slug, f.err
+}
+
+type trackingDetector struct {
+	called bool
+}
+
+func (d *trackingDetector) ChangedFiles(_ context.Context, _ string, base string) ([]string, string, error) {
+	d.called = true
+	return nil, base, nil
+}
+
+func (d *trackingDetector) AllTrackedFiles(_ context.Context, _ string) ([]string, error) {
+	d.called = true
+	return nil, nil
+}
+
+type fakeRemoteDescriber struct {
+	calledRepo string
+	cfg        domain.PreflightConfig
+	err        error
+}
+
+func (f *fakeRemoteDescriber) LoadRemote(_ context.Context, repo string, _ string, _ domain.RemoteFileReader) (domain.PreflightConfig, error) {
+	f.calledRepo = repo
+	return f.cfg, f.err
+}
+
+type noopRemoteReader struct{}
+
+func (noopRemoteReader) ReadRepoFile(_ context.Context, _ string, _ string, _ string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func TestPRCreateRepoOverrideMismatchUsesRemoteContractAndSkipsCwdChecks(t *testing.T) {
+	cwdDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwdDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Local cwd has a strict unrelated PR template requiring "## CwdOnlySection".
+	cwdContract := domain.DefaultPullRequestContract()
+	cwdContract.Body.RequiredSections = []string{"CwdOnlySection"}
+
+	// Remote target repo requires "## TargetSummary" and refuses drafts.
+	remoteContract := domain.DefaultPullRequestContract()
+	remoteContract.Body.RequiredSections = []string{"TargetSummary"}
+	remoteContract.Lifecycle.Draft = domain.DraftPolicyRefuse
+
+	detector := &trackingDetector{}
+	remoteDesc := &fakeRemoteDescriber{
+		cfg: domain.PreflightConfig{Contract: remoteContract},
+	}
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	// Passing a body matching the remote target contract (NOT cwd's) should succeed and skip cwd git diff checks.
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"-R", "acme/target-app", "--title", "feat: add endpoint", "--body", "## TargetSummary\n\nCloses #12\n"},
+		prcreate.CommandDeps{
+			Describer:       staticDescriber{cfg: domain.PreflightConfig{RepoRoot: cwdDir, Contract: cwdContract}},
+			RemoteDescriber: remoteDesc,
+			RemoteReader:    noopRemoteReader{},
+			SlugResolver:    fakeSlugResolver{slug: "acme/unrelated-hub"},
+			Detector:        detector,
+			BuildProvider:   func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:         gw,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         cwdDir,
+		},
+	)
+	if code != domain.ExitOK {
+		t.Fatalf("expected ExitOK for remote-valid PR, got %d; stderr=%s", code, stderr.String())
+	}
+	if detector.called {
+		t.Fatalf("local cwd git ChangeDetector MUST NOT run when -R targets a different repository")
+	}
+	if remoteDesc.calledRepo != "acme/target-app" {
+		t.Fatalf("expected RemoteDescriber called with acme/target-app, got %q", remoteDesc.calledRepo)
+	}
+	if !gw.called {
+		t.Fatalf("expected gateway to be called with -R forwarded")
+	}
+
+	// Now pass --draft against the same remote target (which has draft=refuse): must fail fast.
+	gw = &fakeGateway{exitCode: 0}
+	stderr.Reset()
+	code = prcreate.RunCLI(
+		context.Background(),
+		[]string{"-R", "acme/target-app", "--draft", "--title", "feat: add endpoint", "--body", "## TargetSummary\n\nCloses #12\n"},
+		prcreate.CommandDeps{
+			Describer:       staticDescriber{cfg: domain.PreflightConfig{RepoRoot: cwdDir, Contract: cwdContract}},
+			RemoteDescriber: remoteDesc,
+			RemoteReader:    noopRemoteReader{},
+			SlugResolver:    fakeSlugResolver{slug: "acme/unrelated-hub"},
+			Detector:        detector,
+			BuildProvider:   func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:         gw,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         cwdDir,
+		},
+	)
+	if code != domain.ExitFindings || gw.called {
+		t.Fatalf("expected ExitFindings without calling gateway on remote draft=refuse, code=%d called=%t", code, gw.called)
+	}
+	if !strings.Contains(stderr.String(), "draft-refused") {
+		t.Fatalf("expected draft-refused diagnostic in stderr:\n%s", stderr.String())
+	}
+}
+
+func TestPRCreateRepoOverrideMatchingLocalRunsLocalChecks(t *testing.T) {
+	repoDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	detector := &trackingDetector{}
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"--repo", "github.com/acme/widget", "--title", "fix: patch bug", "--body", "Fixes #9"},
+		prcreate.CommandDeps{
+			Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: domain.DefaultPullRequestContract()}},
+			SlugResolver:  fakeSlugResolver{slug: "acme/widget"},
+			Detector:      detector,
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:       gw,
+			Renderer:      renderer.New(),
+			Stdin:         strings.NewReader(""),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       repoDir,
+		},
+	)
+	if code != domain.ExitOK || !detector.called || !gw.called {
+		t.Fatalf("expected local checks + gateway when -R matches local checkout; code=%d detector=%t gw=%t stderr=%s",
+			code, detector.called, gw.called, stderr.String())
+	}
+}
+
+func TestPRCreateExplicitRepoDirMismatchFailsFast(t *testing.T) {
+	otherDir := t.TempDir()
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"-R", "acme/target-app", "--repo-dir", otherDir, "--title", "feat: demo", "--body", "Closes #1"},
+		prcreate.CommandDeps{
+			Describer:    staticDescriber{cfg: domain.PreflightConfig{RepoRoot: otherDir, Contract: domain.DefaultPullRequestContract()}},
+			SlugResolver: fakeSlugResolver{slug: "acme/different-repo"},
+			Gateway:      gw,
+			Renderer:     renderer.New(),
+			Stdin:        strings.NewReader(""),
+			Stdout:       &stdout,
+			Stderr:       &stderr,
+			WorkDir:      otherDir,
+		},
+	)
+	if code != domain.ExitConfigError || gw.called {
+		t.Fatalf("expected ExitConfigError when --repo-dir mismatches -R, code=%d called=%t", code, gw.called)
+	}
+	if !strings.Contains(stderr.String(), "does not match -R/--repo") {
+		t.Fatalf("expected mismatch error in stderr, got: %s", stderr.String())
+	}
+}
+
+func TestPRCreateRemoteErrorFailsClosed(t *testing.T) {
+	cwdDir := t.TempDir()
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"-R", "acme/target-app", "--title", "feat: demo", "--body", "Closes #1"},
+		prcreate.CommandDeps{
+			Describer:       staticDescriber{cfg: domain.PreflightConfig{RepoRoot: cwdDir, Contract: domain.DefaultPullRequestContract()}},
+			RemoteDescriber: &fakeRemoteDescriber{err: errors.New("api timeout")},
+			RemoteReader:    noopRemoteReader{},
+			SlugResolver:    fakeSlugResolver{slug: "acme/unrelated-hub"},
+			Gateway:         gw,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         cwdDir,
+		},
+	)
+	if code != domain.ExitConfigError || gw.called {
+		t.Fatalf("expected ExitConfigError on remote load error, code=%d called=%t", code, gw.called)
 	}
 }

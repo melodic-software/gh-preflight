@@ -1,0 +1,53 @@
+package domain
+
+// WorkflowInputSpec represents one declared workflow_dispatch input from a workflow YAML file.
+type WorkflowInputSpec struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Required    bool     `json:"required"`
+	Type        string   `json:"type,omitempty"`
+	Default     string   `json:"default,omitempty"`
+	HasDefault  bool     `json:"hasDefault,omitempty"`
+	Options     []string `json:"options,omitempty"`
+}
+
+// WorkflowSchema represents the parsed workflow_dispatch contract of a workflow file.
+type WorkflowSchema struct {
+	Name         string                       `json:"name,omitempty"`
+	File         string                       `json:"file"`
+	Dispatchable bool                         `json:"dispatchable"`
+	Inputs       map[string]WorkflowInputSpec `json:"inputs,omitempty"`
+}
+
+// WorkflowDispatchRequest carries validated parameters to trigger a workflow_dispatch run.
+type WorkflowDispatchRequest struct {
+	Repo     string            `json:"repo,omitempty"`
+	Workflow string            `json:"workflow"`
+	Ref      string            `json:"ref,omitempty"`
+	Inputs   map[string]string `json:"inputs,omitempty"`
+}
+
+// WorkflowDispatchResult carries the result of dispatching a workflow run.
+type WorkflowDispatchResult struct {
+	Workflow string `json:"workflow"`
+	Repo     string `json:"repo,omitempty"`
+	Ref      string `json:"ref,omitempty"`
+	RunURL   string `json:"runUrl,omitempty"`
+	Output   string `json:"output,omitempty"`
+}
+
+// DispatchReport is the output model for `gh preflight dispatch`.
+type DispatchReport struct {
+	SchemaVersion string            `json:"schemaVersion"`
+	OK            bool              `json:"ok"`
+	DryRun        bool              `json:"dryRun"`
+	Repo          string            `json:"repo,omitempty"`
+	Workflow      string            `json:"workflow,omitempty"`
+	Ref           string            `json:"ref,omitempty"`
+	Capability    string            `json:"capability,omitempty"`
+	Mode          string            `json:"mode,omitempty"`
+	Hold          bool              `json:"hold,omitempty"`
+	Inputs        map[string]string `json:"inputs,omitempty"`
+	RunURL        string            `json:"runUrl,omitempty"`
+	Diagnostics   []Diagnostic      `json:"diagnostics"`
+}

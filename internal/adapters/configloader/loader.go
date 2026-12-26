@@ -1,6 +1,7 @@
 package configloader
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -93,13 +94,20 @@ type automationFile struct {
 			SubjectPattern string `json:"subjectPattern,omitempty"`
 		} `json:"sourceControl"`
 	} `json:"conventions"`
+	WorkTracking  *domain.WorkTrackingPolicy         `json:"workTracking,omitempty"`
+	WorkAdmission *domain.WorkAdmissionPolicy        `json:"workAdmission,omitempty"`
+	Stages        map[string]domain.StagePolicy      `json:"stages,omitempty"`
+	Capabilities  map[string]domain.CapabilityPolicy `json:"capabilities,omitempty"`
 }
 
 type userConfigFile struct {
-	SchemaVersion     string                        `json:"schemaVersion,omitempty"`
-	TrustedRepos      []string                      `json:"trustedRepos,omitempty"`
-	Providers         []domain.ExternalProviderSpec `json:"providers,omitempty"`
-	ProviderManifests []string                      `json:"providerManifests,omitempty"`
+	SchemaVersion       string                            `json:"schemaVersion,omitempty"`
+	TrustedRepos        []string                          `json:"trustedRepos,omitempty"`
+	Providers           []domain.ExternalProviderSpec     `json:"providers,omitempty"`
+	ProviderManifests   []string                          `json:"providerManifests,omitempty"`
+	IssueBodyContract   string                            `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract string                            `json:"issueFieldsContract,omitempty"`
+	DispatchBindings    map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
 }
 
 type providerManifestFile struct {
@@ -158,16 +166,8 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 			}
 			return fmt.Errorf("read %s: %w", candidate, err)
 		}
-		var auto automationFile
-		if err := json.Unmarshal(raw, &auto); err != nil {
-			return fmt.Errorf("parse %s: %w", candidate, err)
-		}
-		cfg.ConfigSources = append(cfg.ConfigSources, candidate)
-		if pattern := pickTitlePattern(auto.Conventions.SourceControl.PRTitlePattern, auto.Conventions.SourceControl.SubjectPattern); pattern != "" {
-			applyTitlePattern(&cfg.Contract.Title, pattern, candidate+":conventions.sourceControl")
-		}
-		if auto.Checks.PRContract != nil {
-			applyPRContractOverride(&cfg.Contract, auto.Checks.PRContract, candidate+":checks.prContract")
+		if err := applyAutomationBytes(raw, candidate, cfg); err != nil {
+			return err
 		}
 		break
 	}
@@ -274,6 +274,29 @@ func (l *Loader) layerUserConfig(cfg *domain.PreflightConfig) error {
 		}
 		cfg.ExternalProviders = append(cfg.ExternalProviders, specs...)
 		cfg.ConfigSources = append(cfg.ConfigSources, expanded)
+	}
+
+	if trimmed := strings.TrimSpace(userCfg.IssueBodyContract); trimmed != "" {
+		resolved := expandHomePath(trimmed)
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(configDir, resolved)
+		}
+		cfg.IssueBodyContract = resolved
+	}
+	if trimmed := strings.TrimSpace(userCfg.IssueFieldsContract); trimmed != "" {
+		resolved := expandHomePath(trimmed)
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(configDir, resolved)
+		}
+		cfg.IssueFieldsContract = resolved
+	}
+	if len(userCfg.DispatchBindings) > 0 {
+		if cfg.DispatchBindings == nil {
+			cfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
+		}
+		for k, v := range userCfg.DispatchBindings {
+			cfg.DispatchBindings[k] = v
+		}
 	}
 
 	return nil
@@ -438,29 +461,7 @@ func readSourceControlYAMLPattern(repoRoot string) string {
 	if err != nil {
 		return ""
 	}
-	fields := make(map[string]string)
-	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
-		m := yamlScalarLineRegex.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		key := m[1]
-		if key != "pr_title_pattern" && key != "subject_pattern" {
-			continue
-		}
-		val := unquoteYAMLScalar(m[2])
-		if val == "" {
-			continue
-		}
-		if _, ignored := ignoredTitlePatterns[val]; ignored {
-			continue
-		}
-		fields[key] = val
-	}
-	if v := fields["pr_title_pattern"]; v != "" {
-		return v
-	}
-	return fields["subject_pattern"]
+	return parseSourceControlYAMLPattern(raw)
 }
 
 func pickTitlePattern(prTitlePattern string, subjectPattern string) string {
@@ -539,4 +540,176 @@ func resolveEnclosingRepoRoot(startDir string) (string, error) {
 		}
 		current = parent
 	}
+}
+
+// ParseAutomationJSON parses raw automation.json bytes into a domain.AutomationConfig.
+func ParseAutomationJSON(raw []byte, source string) (domain.AutomationConfig, error) {
+	var auto automationFile
+	if err := json.Unmarshal(raw, &auto); err != nil {
+		return domain.AutomationConfig{}, fmt.Errorf("parse %s: %w", source, err)
+	}
+	return buildAutomationConfig(&auto, source), nil
+}
+
+// LoadRemote implements domain.RemoteContractDescriber by loading PR contract and automation
+// configuration from a remote repository and layering local user config (without remote providers).
+func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
+	cfg, err := LoadRemoteConfig(ctx, repo, ref, reader)
+	if err != nil {
+		return domain.PreflightConfig{}, err
+	}
+	if err := l.layerUserConfig(&cfg); err != nil {
+		return domain.PreflightConfig{}, err
+	}
+	return cfg, nil
+}
+
+// LoadRemoteConfig layers PR contract and automation configuration for a remote owner/repo
+// using a RemoteFileReader without touching local cwd repository files.
+// Remote .preflight.json external providers are intentionally never loaded or executed.
+func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
+	cfg := domain.PreflightConfig{
+		Contract: domain.DefaultPullRequestContract(),
+	}
+	if reader == nil {
+		return cfg, nil
+	}
+
+	// 1. Optional docs/conventions/source-control.yaml.
+	if raw, found, err := reader.ReadRepoFile(ctx, repo, sourceControlYAMLPath, ref); err != nil {
+		return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, sourceControlYAMLPath, err)
+	} else if found {
+		if yamlPattern := parseSourceControlYAMLPattern(raw); yamlPattern != "" {
+			applyTitlePattern(&cfg.Contract.Title, yamlPattern, repo+":"+sourceControlYAMLPath)
+			cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+sourceControlYAMLPath)
+		}
+	}
+
+	// 2. Optional automation.json or .github/automation.json.
+	for _, candidate := range automationCandidates {
+		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
+		if err != nil {
+			return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
+		}
+		if !found {
+			continue
+		}
+		if err := applyAutomationBytes(raw, repo+":"+candidate, &cfg); err != nil {
+			return domain.PreflightConfig{}, err
+		}
+		break
+	}
+
+	// 3. Standard GitHub PR template locations.
+	for _, candidate := range templateCandidates {
+		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
+		if err != nil {
+			return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
+		}
+		if !found {
+			continue
+		}
+		sections := domain.ExtractTemplateSections(string(raw))
+		if len(sections) > 0 {
+			cfg.Contract.Body.RequiredSections = sections
+			cfg.Contract.Body.TemplateSource = repo + ":" + candidate
+			cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+candidate)
+		}
+		break
+	}
+
+	// 4. Optional .preflight.json PR contract override (never trusting/executing remote providers).
+	if raw, found, err := reader.ReadRepoFile(ctx, repo, repoPreflightFilename, ref); err != nil {
+		return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, repoPreflightFilename, err)
+	} else if found {
+		var repoFile repoPreflightFile
+		if err := json.Unmarshal(raw, &repoFile); err != nil {
+			return domain.PreflightConfig{}, fmt.Errorf("parse remote %s:%s: %w", repo, repoPreflightFilename, err)
+		}
+		if repoFile.SchemaVersion != "" && repoFile.SchemaVersion != domain.SchemaVersionExternalProvider {
+			return domain.PreflightConfig{}, fmt.Errorf("remote %s:%s has unsupported schemaVersion %q", repo, repoPreflightFilename, repoFile.SchemaVersion)
+		}
+		cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+repoPreflightFilename)
+		if repoFile.PRContract != nil {
+			applyPRContractOverride(&cfg.Contract, repoFile.PRContract, repo+":"+repoPreflightFilename)
+		}
+	}
+
+	return cfg, nil
+}
+
+func applyAutomationBytes(raw []byte, source string, cfg *domain.PreflightConfig) error {
+	var auto automationFile
+	if err := json.Unmarshal(raw, &auto); err != nil {
+		return fmt.Errorf("parse %s: %w", source, err)
+	}
+	cfg.ConfigSources = append(cfg.ConfigSources, source)
+	if pattern := pickTitlePattern(auto.Conventions.SourceControl.PRTitlePattern, auto.Conventions.SourceControl.SubjectPattern); pattern != "" {
+		applyTitlePattern(&cfg.Contract.Title, pattern, source+":conventions.sourceControl")
+	}
+	if auto.Checks.PRContract != nil {
+		applyPRContractOverride(&cfg.Contract, auto.Checks.PRContract, source+":checks.prContract")
+	}
+	cfg.Automation = buildAutomationConfig(&auto, source)
+	return nil
+}
+
+func buildAutomationConfig(auto *automationFile, source string) domain.AutomationConfig {
+	result := domain.AutomationConfig{
+		Present: true,
+		Source:  source,
+	}
+	if auto.WorkTracking != nil {
+		wt := *auto.WorkTracking
+		wt.Provider = strings.TrimSpace(wt.Provider)
+		wt.StatusField = strings.TrimSpace(wt.StatusField)
+		wt.Project = strings.TrimSpace(wt.Project)
+		result.WorkTracking = &wt
+	}
+	if auto.WorkAdmission != nil {
+		wa := *auto.WorkAdmission
+		wa.BypassTags = cleanStringSlice(wa.BypassTags)
+		result.WorkAdmission = &wa
+	}
+	if len(auto.Stages) > 0 {
+		result.Stages = make(map[string]domain.StagePolicy, len(auto.Stages))
+		for name, st := range auto.Stages {
+			st.Mode = strings.TrimSpace(st.Mode)
+			result.Stages[name] = st
+		}
+	}
+	if len(auto.Capabilities) > 0 {
+		result.Capabilities = make(map[string]domain.CapabilityPolicy, len(auto.Capabilities))
+		for name, capPolicy := range auto.Capabilities {
+			capPolicy.AllowedEffects = cleanStringSlice(capPolicy.AllowedEffects)
+			result.Capabilities[name] = capPolicy
+		}
+	}
+	return result
+}
+
+func parseSourceControlYAMLPattern(raw []byte) string {
+	fields := make(map[string]string)
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		m := yamlScalarLineRegex.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		key := m[1]
+		if key != "pr_title_pattern" && key != "subject_pattern" {
+			continue
+		}
+		val := unquoteYAMLScalar(m[2])
+		if val == "" {
+			continue
+		}
+		if _, ignored := ignoredTitlePatterns[val]; ignored {
+			continue
+		}
+		fields[key] = val
+	}
+	if v := fields["pr_title_pattern"]; v != "" {
+		return v
+	}
+	return fields["subject_pattern"]
 }

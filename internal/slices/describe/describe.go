@@ -102,11 +102,18 @@ func RunCLI(args []string, deps CommandDeps) int {
 	}
 
 	report := domain.DescribeReport{
-		SchemaVersion: domain.SchemaVersionOutput,
-		RepoRoot:      cfg.RepoRoot,
-		ConfigSources: cfg.ConfigSources,
-		Contract:      cfg.Contract,
-		Providers:     descriptors,
+		SchemaVersion:       domain.SchemaVersionOutput,
+		RepoRoot:            cfg.RepoRoot,
+		ConfigSources:       cfg.ConfigSources,
+		Contract:            cfg.Contract,
+		IssueBodyContract:   cfg.IssueBodyContract,
+		IssueFieldsContract: cfg.IssueFieldsContract,
+		DispatchBindings:    cfg.DispatchBindings,
+		Providers:           descriptors,
+	}
+	if cfg.Automation.Present {
+		autoCopy := cfg.Automation
+		report.Automation = &autoCopy
 	}
 
 	if err := deps.Renderer.RenderDescribe(deps.Stdout, report, asJSON); err != nil {
