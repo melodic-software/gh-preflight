@@ -16,20 +16,29 @@ gh extension install melodic-software/gh-preflight --pin v0.1.0
 
 ## Commands
 
+All commands accept a leading `-C <path>` flag (matching `git -C`) as well as subcommand-level `-C <path>` so scripts and worktree workflows can target a checkout in a single invocation without `cd`:
+
+```bash
+gh preflight -C /path/to/worktree describe
+gh preflight -C /path/to/worktree check --changed
+gh preflight -C /path/to/worktree pr create --title "..." --body-file ...
+```
+
 ### `gh preflight describe`
 
 Project the effective PR contract, `automation.json` capability/stage/admission/tracking readiness, issue contracts, dispatch bindings, and registered built-in/external check providers without spawning subprocesses:
 
 ```bash
-gh preflight describe [--repo <dir>] [--trust-repo-providers] [--json]
+gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--json]
 ```
 
-### `gh preflight pr`
+### `gh preflight pr` & `gh preflight pr scaffold`
 
-Validate a PR title and body locally against the repository PR contract:
+Validate a PR title and body locally against the repository PR contract, or generate a contract-compliant Markdown body skeleton:
 
 ```bash
-gh preflight pr (--title <title> | --title-file <path>) [--body <body> | --body-file <path> | --stdin] [--repo <dir>] [--json]
+gh preflight pr (--title <title> | --title-file <path>) [--body <body> | --body-file <path> | --stdin] [-C <dir>] [--repo <dir>] [--json]
+gh preflight pr scaffold [-C <dir>] [--repo <dir>] [--json]
 ```
 
 Checks include:
@@ -49,19 +58,25 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `line-endings`: Verifies LF line endings via `git ls-files --eol` (respecting `.gitattributes`).
 - `actions-lock`: Verifies `.github/workflows/actions.lock` via `gh actions-lock --verify --no-onboard` (when a lockfile exists).
 - `actionlint`: Lints `.github/workflows/*.{yml,yaml}` with `actionlint`.
-- `zizmor`: Runs `zizmor --offline` security audits (`full` profile or `--only zizmor`).
+- `zizmor`: Runs `zizmor --offline` security audits on GitHub Actions workflow/action/dependabot files.
 - `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
-- `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1`.
+- `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer` to keep `fast` hooks within the 3-second local budget).
+- `typos`: Spell-checks changed files with `typos`.
+- `shellcheck`: Lints changed `*.sh`/`*.bash` scripts with `shellcheck`.
+- `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
+- `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
+
+Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for a 3-second local hook budget) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
 
 ### `gh preflight pr create`
 
 Drop-in wrapper around `gh pr create`:
 
 ```bash
-gh preflight pr create [gh pr create flags...]
+gh preflight pr create [-C <dir>] [--scaffold] [gh pr create flags...]
 ```
 
-Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. When `-R`/`--repo` targets a different repository than the current checkout, local git diff checks are skipped and the target repository's contract is loaded remotely instead of applying the current directory's contract. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding), `--repo-dir <dir>`, and `--help` passthrough.
+Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. Pass `--scaffold` to emit the repository's contract-compliant PR body skeleton (or combine `--scaffold --editor` to open an interactive editor pre-populated with the scaffold). When `-R`/`--repo` targets a different repository than the current checkout, local git diff checks are skipped and the target repository's contract is loaded remotely instead of applying the current directory's contract. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding), `-C <dir>`, `--repo-dir <dir>`, and `--help` passthrough.
 
 ### `gh preflight issue`
 
@@ -95,6 +110,7 @@ Fails fast locally if the capability or stage is disabled, required `allowedEffe
 {
   "trustedRepos": ["/path/to/trusted/repo"],
   "providerManifests": ["/path/to/custom-providers/manifest.json"],
+  "prContractPolicy": "/path/to/pr-contract-policy.json",
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "dispatchBindings": {
@@ -116,6 +132,7 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 ```json
 {
   "schemaVersion": "preflight.provider.v1",
+  "prContractPolicy": "../pr-policy/policy.json",
   "providers": [
     {
       "id": "custom-policy",

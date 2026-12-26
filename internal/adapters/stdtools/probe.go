@@ -92,13 +92,33 @@ type commandOutput struct {
 	ExitCode int
 }
 
+type commandRequest struct {
+	WorkDir string
+	Env     []string
+	Stdin   []byte
+	Bin     string
+	Args    []string
+}
+
 func runCommand(ctx context.Context, workDir string, env []string, bin string, args ...string) (commandOutput, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	if workDir != "" {
-		cmd.Dir = workDir
+	return runCommandReq(ctx, commandRequest{
+		WorkDir: workDir,
+		Env:     env,
+		Bin:     bin,
+		Args:    args,
+	})
+}
+
+func runCommandReq(ctx context.Context, req commandRequest) (commandOutput, error) {
+	cmd := exec.CommandContext(ctx, req.Bin, req.Args...)
+	if req.WorkDir != "" {
+		cmd.Dir = req.WorkDir
 	}
-	if len(env) > 0 {
-		cmd.Env = env
+	if len(req.Env) > 0 {
+		cmd.Env = req.Env
+	}
+	if len(req.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(req.Stdin)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -134,7 +154,8 @@ func lookupBinary(candidates ...string) (string, bool) {
 func filterExistingFiles(repoRoot string, files []string) []string {
 	existing := make([]string, 0, len(files))
 	for _, f := range files {
-		if _, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(f))); err == nil {
+		info, err := os.Lstat(filepath.Join(repoRoot, filepath.FromSlash(f)))
+		if err == nil && info.Mode().IsRegular() {
 			existing = append(existing, f)
 		}
 	}

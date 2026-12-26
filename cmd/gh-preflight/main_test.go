@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -79,6 +81,40 @@ func TestRootRouterCommands(t *testing.T) {
 		}
 		if !strings.Contains(out, "gh preflight dispatch") {
 			t.Fatalf("unexpected dispatch help: %s", out)
+		}
+	})
+
+	t.Run("root -C flag changes working directory for describe, pr scaffold, and rejects invalid dir", func(t *testing.T) {
+		wt := filepath.Join(tmp, "nested", "worktree")
+		if err := os.MkdirAll(filepath.Join(wt, ".github"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, ".github", "PULL_REQUEST_TEMPLATE.md"), []byte("## Summary\n\n## Fix\n\n## Related\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Chained -C (matching git -C semantics) with describe.
+		code, out, errOut := runCmd([]string{"-C", "nested", "-C=worktree", "describe", "--json"})
+		if code != domain.ExitOK {
+			t.Fatalf("-C describe exit = %d stderr=%s", code, errOut)
+		}
+		if !strings.Contains(out, `"Fix"`) || !strings.Contains(out, `"Related"`) {
+			t.Fatalf("expected worktree template sections in describe output:\n%s", out)
+		}
+
+		// Attached -C<dir> with pr scaffold.
+		code, out, errOut = runCmd([]string{"-C" + wt, "pr", "scaffold"})
+		if code != domain.ExitOK {
+			t.Fatalf("-C pr scaffold exit = %d stderr=%s", code, errOut)
+		}
+		if !strings.Contains(out, "## Fix") || !strings.Contains(out, "## Related") {
+			t.Fatalf("expected scaffold sections, got:\n%s", out)
+		}
+
+		// Nonexistent -C directory fails fast with ExitConfigError.
+		code, _, errOut = runCmd([]string{"-C", filepath.Join(tmp, "does-not-exist"), "describe"})
+		if code != domain.ExitConfigError {
+			t.Fatalf("invalid -C exit = %d, want %d (stderr=%s)", code, domain.ExitConfigError, errOut)
 		}
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/renderer"
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -17,6 +18,7 @@ type stubProvider struct {
 	probe   domain.CapabilityProbe
 	diags   []domain.Diagnostic
 	runErr  error
+	delay   time.Duration
 }
 
 func (s stubProvider) Descriptor() domain.ProviderDescriptor { return s.desc }
@@ -30,6 +32,9 @@ func (s stubProvider) Probe(_ context.Context, _ domain.RepoContext) domain.Capa
 	return s.probe
 }
 func (s stubProvider) Run(_ context.Context, _ []string, _ domain.RepoContext) ([]domain.Diagnostic, error) {
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
 	return s.diags, s.runErr
 }
 
@@ -151,5 +156,50 @@ func TestCheckParallelDispatchAndCapabilityDegradation(t *testing.T) {
 	)
 	if code != domain.ExitFindings {
 		t.Fatalf("expected ExitFindings when --only full-only-check runs, got %d", code)
+	}
+}
+
+func TestExecuteEmitsAdvisoryWarningWhenLatencyBudgetExceeded(t *testing.T) {
+	cfg := domain.PreflightConfig{
+		RepoRoot: "/tmp/repo",
+		Contract: domain.DefaultPullRequestContract(),
+	}
+	slowProvider := stubProvider{
+		desc: domain.ProviderDescriptor{
+			ID:       "slow-check",
+			Profiles: []domain.Profile{domain.ProfileFast},
+		},
+		matched: []string{"main.go"},
+		probe:   domain.CapabilityProbe{Available: true},
+		delay:   25 * time.Millisecond,
+	}
+
+	summary, err := check.Execute(context.Background(), check.Options{
+		RepoDir:     "/tmp/repo",
+		ChangedOnly: true,
+		Profile:     domain.ProfileFast,
+		BudgetMs:    5,
+	}, check.CommandDeps{
+		Describer:     stubDescriber{cfg: cfg},
+		Detector:      stubDetector{changed: []string{"main.go"}},
+		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return []domain.CheckProvider{slowProvider} },
+	})
+	if err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	if !summary.OK {
+		t.Fatalf("budget exceeded should remain advisory (OK=true), got OK=false: %+v", summary.Diagnostics)
+	}
+	if !summary.BudgetExceeded || summary.BudgetMs != 5 || summary.DurationMs < 5 {
+		t.Fatalf("expected BudgetExceeded=true, BudgetMs=5, DurationMs>=5; got %+v", summary)
+	}
+	found := false
+	for _, d := range summary.Diagnostics {
+		if d.Rule == domain.RuleLatencyBudgetExceeded && d.Severity == domain.SeverityWarning {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected latency-budget-exceeded warning diagnostic, got %+v", summary.Diagnostics)
 	}
 }

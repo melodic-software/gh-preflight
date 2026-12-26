@@ -62,16 +62,18 @@ type NegatedCloserContract struct {
 
 // BodyContract defines pull request body rules.
 type BodyContract struct {
-	RequiredSections  []string              `json:"requiredSections"`
-	OptionalSections  []string              `json:"optionalSections,omitempty"`
-	BriefingMaxLines  int                   `json:"briefingMaxLines,omitempty"`
-	ClosingKeywords   []string              `json:"closingKeywords"`
-	NonClosingMarkers []string              `json:"nonClosingMarkers"`
-	NoIssueMarkers    []string              `json:"noIssueMarkers"`
-	NegatedClosers    NegatedCloserContract `json:"negatedClosers"`
-	IssueRefPattern   string                `json:"issueRefPattern,omitempty"`
-	LinkageMode       LinkMode              `json:"linkageMode"`
-	TemplateSource    string                `json:"templateSource"`
+	RequiredSections        []string              `json:"requiredSections"`
+	SectionGuidance         map[string]string     `json:"sectionGuidance,omitempty"`
+	OptionalSections        []string              `json:"optionalSections,omitempty"`
+	OptionalSectionGuidance map[string]string     `json:"optionalSectionGuidance,omitempty"`
+	BriefingMaxLines        int                   `json:"briefingMaxLines,omitempty"`
+	ClosingKeywords         []string              `json:"closingKeywords"`
+	NonClosingMarkers       []string              `json:"nonClosingMarkers"`
+	NoIssueMarkers          []string              `json:"noIssueMarkers"`
+	NegatedClosers          NegatedCloserContract `json:"negatedClosers"`
+	IssueRefPattern         string                `json:"issueRefPattern,omitempty"`
+	LinkageMode             LinkMode              `json:"linkageMode"`
+	TemplateSource          string                `json:"templateSource"`
 }
 
 // LifecycleContract defines repository PR lifecycle conventions.
@@ -138,6 +140,7 @@ type PreflightConfig struct {
 	ExternalProviders   []ExternalProviderSpec     `json:"externalProviders,omitempty"`
 	TrustedRepos        []string                   `json:"trustedRepos,omitempty"`
 	DefaultDisabled     []string                   `json:"defaultDisabled,omitempty"`
+	PRContractPolicy    string                     `json:"prContractPolicy,omitempty"`
 	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
@@ -150,6 +153,7 @@ type DescribeReport struct {
 	ConfigSources       []string                   `json:"configSources,omitempty"`
 	Contract            PullRequestContract        `json:"contract"`
 	Automation          *AutomationConfig          `json:"automation,omitempty"`
+	PRContractPolicy    string                     `json:"prContractPolicy,omitempty"`
 	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
@@ -162,6 +166,16 @@ type PullRequestCheckReport struct {
 	OK            bool         `json:"ok"`
 	RepoRoot      string       `json:"repoRoot,omitempty"`
 	Diagnostics   []Diagnostic `json:"diagnostics"`
+}
+
+// PullRequestScaffoldReport is the output model for `gh preflight pr scaffold`.
+type PullRequestScaffoldReport struct {
+	SchemaVersion    string   `json:"schemaVersion"`
+	RepoRoot         string   `json:"repoRoot,omitempty"`
+	TemplateSource   string   `json:"templateSource"`
+	RequiredSections []string `json:"requiredSections"`
+	OptionalSections []string `json:"optionalSections,omitempty"`
+	Body             string   `json:"body"`
 }
 
 // DefaultAllowedTitleTypes returns the default Conventional Commits types.

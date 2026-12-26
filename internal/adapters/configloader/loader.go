@@ -86,7 +86,10 @@ type repoPreflightFile struct {
 
 type automationFile struct {
 	Checks struct {
-		PRContract *prContractOverride `json:"prContract,omitempty"`
+		PRContract          *prContractOverride `json:"prContract,omitempty"`
+		Languages           []string            `json:"languages,omitempty"`
+		PrePrCommand        string              `json:"prePrCommand,omitempty"`
+		AffectedTestCommand string              `json:"affectedTestCommand,omitempty"`
 	} `json:"checks"`
 	Conventions struct {
 		SourceControl struct {
@@ -105,14 +108,26 @@ type userConfigFile struct {
 	TrustedRepos        []string                          `json:"trustedRepos,omitempty"`
 	Providers           []domain.ExternalProviderSpec     `json:"providers,omitempty"`
 	ProviderManifests   []string                          `json:"providerManifests,omitempty"`
+	PRContractPolicy    string                            `json:"prContractPolicy,omitempty"`
 	IssueBodyContract   string                            `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                            `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
 }
 
 type providerManifestFile struct {
-	SchemaVersion string                        `json:"schemaVersion"`
-	Providers     []domain.ExternalProviderSpec `json:"providers"`
+	SchemaVersion    string                        `json:"schemaVersion"`
+	PRContractPolicy string                        `json:"prContractPolicy,omitempty"`
+	Providers        []domain.ExternalProviderSpec `json:"providers"`
+}
+
+type loadedEnvironment struct {
+	ConfigSources       []string
+	TrustedRepos        []string
+	ExternalProviders   []domain.ExternalProviderSpec
+	PRContractPolicy    string
+	IssueBodyContract   string
+	IssueFieldsContract string
+	DispatchBindings    map[string]domain.DispatchBinding
 }
 
 // Load resolves the effective PreflightConfig for repoRoot, walking upward to the
@@ -127,9 +142,18 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 		resolvedRoot = resolved
 	}
 
+	envCfg, err := l.loadEnvironment(true)
+	if err != nil {
+		return domain.PreflightConfig{}, err
+	}
+
 	cfg := domain.PreflightConfig{
 		RepoRoot: resolvedRoot,
 		Contract: domain.DefaultPullRequestContract(),
+	}
+
+	if err := applyBaselinePRPolicy(&cfg, envCfg.PRContractPolicy); err != nil {
+		return domain.PreflightConfig{}, err
 	}
 
 	if resolvedRoot != "" {
@@ -138,14 +162,7 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 		}
 	}
 
-	if err := l.layerUserConfig(&cfg); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-
-	if err := l.layerEnvProviders(&cfg); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-
+	mergeEnvironment(&cfg, envCfg)
 	return cfg, nil
 }
 
@@ -225,7 +242,57 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 	return nil
 }
 
-func (l *Loader) layerUserConfig(cfg *domain.PreflightConfig) error {
+func (l *Loader) loadEnvironment(includeEnvProviders bool) (loadedEnvironment, error) {
+	var envCfg loadedEnvironment
+	if err := l.readUserConfig(&envCfg); err != nil {
+		return loadedEnvironment{}, err
+	}
+	if includeEnvProviders {
+		if err := l.readEnvProviders(&envCfg); err != nil {
+			return loadedEnvironment{}, err
+		}
+	}
+	return envCfg, nil
+}
+
+func applyBaselinePRPolicy(cfg *domain.PreflightConfig, policyPath string) error {
+	if strings.TrimSpace(policyPath) == "" {
+		return nil
+	}
+	policy, err := loadPRContractPolicy(policyPath)
+	if err != nil {
+		return err
+	}
+	applyPRContractPolicy(&cfg.Contract, policy, policyPath)
+	cfg.PRContractPolicy = policyPath
+	cfg.ConfigSources = append(cfg.ConfigSources, policyPath)
+	return nil
+}
+
+func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
+	cfg.ConfigSources = append(cfg.ConfigSources, envCfg.ConfigSources...)
+	cfg.TrustedRepos = append(cfg.TrustedRepos, envCfg.TrustedRepos...)
+	cfg.ExternalProviders = append(cfg.ExternalProviders, envCfg.ExternalProviders...)
+	if envCfg.PRContractPolicy != "" {
+		cfg.PRContractPolicy = envCfg.PRContractPolicy
+	}
+	if envCfg.IssueBodyContract != "" {
+		cfg.IssueBodyContract = envCfg.IssueBodyContract
+	}
+	if envCfg.IssueFieldsContract != "" {
+		cfg.IssueFieldsContract = envCfg.IssueFieldsContract
+	}
+	if len(envCfg.DispatchBindings) > 0 {
+		if cfg.DispatchBindings == nil {
+			cfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(envCfg.DispatchBindings))
+		}
+		for k, v := range envCfg.DispatchBindings {
+			cfg.DispatchBindings[k] = v
+		}
+	}
+}
+
+func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	configPath := l.resolveUserConfigPath()
 	if configPath == "" {
 		return nil
@@ -242,12 +309,12 @@ func (l *Loader) layerUserConfig(cfg *domain.PreflightConfig) error {
 	if err := json.Unmarshal(raw, &userCfg); err != nil {
 		return fmt.Errorf("parse user config %s: %w", configPath, err)
 	}
-	cfg.ConfigSources = append(cfg.ConfigSources, configPath)
+	envCfg.ConfigSources = append(envCfg.ConfigSources, configPath)
 
 	for _, trusted := range userCfg.TrustedRepos {
 		expanded := expandHomePath(trusted)
 		if abs, err := filepath.Abs(expanded); err == nil {
-			cfg.TrustedRepos = append(cfg.TrustedRepos, abs)
+			envCfg.TrustedRepos = append(envCfg.TrustedRepos, abs)
 		}
 	}
 
@@ -260,49 +327,44 @@ func (l *Loader) layerUserConfig(cfg *domain.PreflightConfig) error {
 			spec.ProviderDir = expandHomePath(spec.ProviderDir)
 		}
 		spec.ManifestPath = configPath
-		cfg.ExternalProviders = append(cfg.ExternalProviders, spec)
+		envCfg.ExternalProviders = append(envCfg.ExternalProviders, spec)
 	}
 
 	for _, manifestPath := range userCfg.ProviderManifests {
-		expanded := expandHomePath(manifestPath)
-		if !filepath.IsAbs(expanded) {
-			expanded = filepath.Join(configDir, expanded)
-		}
-		specs, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
+		expanded := resolveRelativePath(configDir, manifestPath)
+		loaded, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
 		if err != nil {
 			return err
 		}
-		cfg.ExternalProviders = append(cfg.ExternalProviders, specs...)
-		cfg.ConfigSources = append(cfg.ConfigSources, expanded)
+		envCfg.ExternalProviders = append(envCfg.ExternalProviders, loaded.Providers...)
+		envCfg.ConfigSources = append(envCfg.ConfigSources, expanded)
+		if loaded.PRContractPolicy != "" {
+			envCfg.PRContractPolicy = loaded.PRContractPolicy
+		}
 	}
 
+	if trimmed := strings.TrimSpace(userCfg.PRContractPolicy); trimmed != "" {
+		envCfg.PRContractPolicy = resolveRelativePath(configDir, trimmed)
+	}
 	if trimmed := strings.TrimSpace(userCfg.IssueBodyContract); trimmed != "" {
-		resolved := expandHomePath(trimmed)
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(configDir, resolved)
-		}
-		cfg.IssueBodyContract = resolved
+		envCfg.IssueBodyContract = resolveRelativePath(configDir, trimmed)
 	}
 	if trimmed := strings.TrimSpace(userCfg.IssueFieldsContract); trimmed != "" {
-		resolved := expandHomePath(trimmed)
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(configDir, resolved)
-		}
-		cfg.IssueFieldsContract = resolved
+		envCfg.IssueFieldsContract = resolveRelativePath(configDir, trimmed)
 	}
 	if len(userCfg.DispatchBindings) > 0 {
-		if cfg.DispatchBindings == nil {
-			cfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
+		if envCfg.DispatchBindings == nil {
+			envCfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
 		}
 		for k, v := range userCfg.DispatchBindings {
-			cfg.DispatchBindings[k] = v
+			envCfg.DispatchBindings[k] = v
 		}
 	}
 
 	return nil
 }
 
-func (l *Loader) layerEnvProviders(cfg *domain.PreflightConfig) error {
+func (l *Loader) readEnvProviders(envCfg *loadedEnvironment) error {
 	raw := l.lookupEnv(envProvidersVar)
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -317,14 +379,25 @@ func (l *Loader) layerEnvProviders(cfg *domain.PreflightConfig) error {
 		if err != nil {
 			return fmt.Errorf("resolve %s entry %q: %w", envProvidersVar, trimmed, err)
 		}
-		specs, err := loadProviderManifest(abs, domain.ExternalSourceEnv)
+		loaded, err := loadProviderManifest(abs, domain.ExternalSourceEnv)
 		if err != nil {
 			return err
 		}
-		cfg.ExternalProviders = append(cfg.ExternalProviders, specs...)
-		cfg.ConfigSources = append(cfg.ConfigSources, abs)
+		envCfg.ExternalProviders = append(envCfg.ExternalProviders, loaded.Providers...)
+		envCfg.ConfigSources = append(envCfg.ConfigSources, abs)
+		if envCfg.PRContractPolicy == "" && loaded.PRContractPolicy != "" {
+			envCfg.PRContractPolicy = loaded.PRContractPolicy
+		}
 	}
 	return nil
+}
+
+func resolveRelativePath(baseDir string, rawPath string) string {
+	expanded := expandHomePath(rawPath)
+	if !filepath.IsAbs(expanded) {
+		expanded = filepath.Join(baseDir, expanded)
+	}
+	return filepath.Clean(expanded)
 }
 
 func (l *Loader) resolveUserConfigPath() string {
@@ -348,17 +421,22 @@ func (l *Loader) lookupEnv(key string) string {
 	return os.Getenv(key)
 }
 
-func loadProviderManifest(manifestPath string, source domain.ExternalProviderSource) ([]domain.ExternalProviderSpec, error) {
+type loadedProviderManifest struct {
+	Providers        []domain.ExternalProviderSpec
+	PRContractPolicy string
+}
+
+func loadProviderManifest(manifestPath string, source domain.ExternalProviderSource) (loadedProviderManifest, error) {
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return nil, fmt.Errorf("read provider manifest %s: %w", manifestPath, err)
+		return loadedProviderManifest{}, fmt.Errorf("read provider manifest %s: %w", manifestPath, err)
 	}
 	var manifest providerManifestFile
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("parse provider manifest %s: %w", manifestPath, err)
+		return loadedProviderManifest{}, fmt.Errorf("parse provider manifest %s: %w", manifestPath, err)
 	}
 	if manifest.SchemaVersion != domain.SchemaVersionExternalProvider {
-		return nil, fmt.Errorf("provider manifest %s has unsupported schemaVersion %q (expected %q)", manifestPath, manifest.SchemaVersion, domain.SchemaVersionExternalProvider)
+		return loadedProviderManifest{}, fmt.Errorf("provider manifest %s has unsupported schemaVersion %q (expected %q)", manifestPath, manifest.SchemaVersion, domain.SchemaVersionExternalProvider)
 	}
 	dir := filepath.Dir(manifestPath)
 	specs := make([]domain.ExternalProviderSpec, 0, len(manifest.Providers))
@@ -372,7 +450,14 @@ func loadProviderManifest(manifestPath string, source domain.ExternalProviderSou
 		spec.ManifestPath = manifestPath
 		specs = append(specs, spec)
 	}
-	return specs, nil
+	policyPath := ""
+	if trimmed := strings.TrimSpace(manifest.PRContractPolicy); trimmed != "" {
+		policyPath = resolveRelativePath(dir, trimmed)
+	}
+	return loadedProviderManifest{
+		Providers:        specs,
+		PRContractPolicy: policyPath,
+	}, nil
 }
 
 func applyPRContractOverride(contract *domain.PullRequestContract, ov *prContractOverride, source string) {
@@ -554,13 +639,20 @@ func ParseAutomationJSON(raw []byte, source string) (domain.AutomationConfig, er
 // LoadRemote implements domain.RemoteContractDescriber by loading PR contract and automation
 // configuration from a remote repository and layering local user config (without remote providers).
 func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
-	cfg, err := LoadRemoteConfig(ctx, repo, ref, reader)
+	envCfg, err := l.loadEnvironment(false)
 	if err != nil {
 		return domain.PreflightConfig{}, err
 	}
-	if err := l.layerUserConfig(&cfg); err != nil {
+	cfg := domain.PreflightConfig{
+		Contract: domain.DefaultPullRequestContract(),
+	}
+	if err := applyBaselinePRPolicy(&cfg, envCfg.PRContractPolicy); err != nil {
 		return domain.PreflightConfig{}, err
 	}
+	if err := layerRemoteRepositoryConfig(ctx, repo, ref, reader, &cfg); err != nil {
+		return domain.PreflightConfig{}, err
+	}
+	mergeEnvironment(&cfg, envCfg)
 	return cfg, nil
 }
 
@@ -571,13 +663,20 @@ func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domai
 	cfg := domain.PreflightConfig{
 		Contract: domain.DefaultPullRequestContract(),
 	}
+	if err := layerRemoteRepositoryConfig(ctx, repo, ref, reader, &cfg); err != nil {
+		return domain.PreflightConfig{}, err
+	}
+	return cfg, nil
+}
+
+func layerRemoteRepositoryConfig(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader, cfg *domain.PreflightConfig) error {
 	if reader == nil {
-		return cfg, nil
+		return nil
 	}
 
 	// 1. Optional docs/conventions/source-control.yaml.
 	if raw, found, err := reader.ReadRepoFile(ctx, repo, sourceControlYAMLPath, ref); err != nil {
-		return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, sourceControlYAMLPath, err)
+		return fmt.Errorf("read remote %s:%s: %w", repo, sourceControlYAMLPath, err)
 	} else if found {
 		if yamlPattern := parseSourceControlYAMLPattern(raw); yamlPattern != "" {
 			applyTitlePattern(&cfg.Contract.Title, yamlPattern, repo+":"+sourceControlYAMLPath)
@@ -589,13 +688,13 @@ func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domai
 	for _, candidate := range automationCandidates {
 		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
 		if err != nil {
-			return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
+			return fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
 		}
 		if !found {
 			continue
 		}
-		if err := applyAutomationBytes(raw, repo+":"+candidate, &cfg); err != nil {
-			return domain.PreflightConfig{}, err
+		if err := applyAutomationBytes(raw, repo+":"+candidate, cfg); err != nil {
+			return err
 		}
 		break
 	}
@@ -604,7 +703,7 @@ func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domai
 	for _, candidate := range templateCandidates {
 		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
 		if err != nil {
-			return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
+			return fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
 		}
 		if !found {
 			continue
@@ -620,14 +719,14 @@ func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domai
 
 	// 4. Optional .preflight.json PR contract override (never trusting/executing remote providers).
 	if raw, found, err := reader.ReadRepoFile(ctx, repo, repoPreflightFilename, ref); err != nil {
-		return domain.PreflightConfig{}, fmt.Errorf("read remote %s:%s: %w", repo, repoPreflightFilename, err)
+		return fmt.Errorf("read remote %s:%s: %w", repo, repoPreflightFilename, err)
 	} else if found {
 		var repoFile repoPreflightFile
 		if err := json.Unmarshal(raw, &repoFile); err != nil {
-			return domain.PreflightConfig{}, fmt.Errorf("parse remote %s:%s: %w", repo, repoPreflightFilename, err)
+			return fmt.Errorf("parse remote %s:%s: %w", repo, repoPreflightFilename, err)
 		}
 		if repoFile.SchemaVersion != "" && repoFile.SchemaVersion != domain.SchemaVersionExternalProvider {
-			return domain.PreflightConfig{}, fmt.Errorf("remote %s:%s has unsupported schemaVersion %q", repo, repoPreflightFilename, repoFile.SchemaVersion)
+			return fmt.Errorf("remote %s:%s has unsupported schemaVersion %q", repo, repoPreflightFilename, repoFile.SchemaVersion)
 		}
 		cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+repoPreflightFilename)
 		if repoFile.PRContract != nil {
@@ -635,7 +734,7 @@ func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domai
 		}
 	}
 
-	return cfg, nil
+	return nil
 }
 
 func applyAutomationBytes(raw []byte, source string, cfg *domain.PreflightConfig) error {
@@ -658,6 +757,16 @@ func buildAutomationConfig(auto *automationFile, source string) domain.Automatio
 	result := domain.AutomationConfig{
 		Present: true,
 		Source:  source,
+	}
+	langs := cleanStringSlice(auto.Checks.Languages)
+	prePrCmd := strings.TrimSpace(auto.Checks.PrePrCommand)
+	affectedCmd := strings.TrimSpace(auto.Checks.AffectedTestCommand)
+	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" {
+		result.Checks = &domain.AutomationChecksPolicy{
+			Languages:           langs,
+			PrePrCommand:        prePrCmd,
+			AffectedTestCommand: affectedCmd,
+		}
 	}
 	if auto.WorkTracking != nil {
 		wt := *auto.WorkTracking

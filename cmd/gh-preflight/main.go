@@ -24,14 +24,18 @@ import (
 
 var version = "dev"
 
-const rootUsage = `Usage: gh preflight <command> [flags]
+const rootUsage = `Usage: gh preflight [-C <path>] <command> [flags]
 
 Fast, vendor-agnostic repository, issue, workflow dispatch, and pull request preflight checks.
+
+Global Flags:
+  -C <path>    Run as if gh preflight was started in <path> instead of the current directory
 
 Commands:
   describe     Project effective PR contract, automation readiness, and check providers
   check        Run change-scoped or full repository preflight checks
   pr           Validate a PR title and body against the repository PR contract
+  pr scaffold  Generate a contract-compliant PR body skeleton for the repository
   pr create    Run fast preflight + PR contract validation before 'gh pr create'
   issue        Validate and create contract-compliant issues and work-item trees
   dispatch     Validate capability policies and workflow schemas before 'gh workflow run'
@@ -61,6 +65,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, env cliEnv) int {
+	workDir, rest, err := extractRootWorkDir(env.workDir, args)
+	if err != nil {
+		_, _ = fmt.Fprintf(env.stderr, "gh-preflight: %v\n", err)
+		return domain.ExitConfigError
+	}
+	env.workDir = workDir
+	args = rest
+
 	if len(args) == 0 {
 		_, _ = io.WriteString(env.stdout, rootUsage)
 		return domain.ExitOK
@@ -81,6 +93,10 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			stdtools.NewZizmorProvider(),
 			stdtools.NewAstGrepProvider(),
 			stdtools.NewPowerShellAnalyzerProvider(),
+			stdtools.NewTyposProvider(),
+			stdtools.NewShellCheckProvider(),
+			stdtools.NewMarkdownlintProvider(),
+			stdtools.NewEditorConfigProvider(),
 		}
 		for _, spec := range cfg.ExternalProviders {
 			providers = append(providers, externalprovider.New(spec, repoCtx))
@@ -129,6 +145,15 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 				Stdout:          env.stdout,
 				Stderr:          env.stderr,
 				WorkDir:         env.workDir,
+			})
+		}
+		if len(args) >= 2 && args[1] == "scaffold" {
+			return prcontract.RunScaffoldCLI(args[2:], prcontract.ScaffoldDeps{
+				Describer: loader,
+				Renderer:  outRenderer,
+				Stdout:    env.stdout,
+				Stderr:    env.stderr,
+				WorkDir:   env.workDir,
 			})
 		}
 		return prcontract.RunCLI(args[1:], prcontract.CommandDeps{

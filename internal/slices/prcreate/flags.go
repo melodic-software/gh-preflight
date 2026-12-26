@@ -21,12 +21,16 @@ type ParsedCreateFlags struct {
 	RepoOverride       string
 	RepoDir            string
 	RepoDirSet         bool
+	ChDir              string
+	ChDirSet           bool
 	Draft              bool
+	DryRun             bool
 	Fill               bool
 	Web                bool
 	Editor             bool
 	Recover            bool
 	Help               bool
+	Scaffold           bool
 	TrustRepoProviders bool
 	ForwardArgs        []string
 }
@@ -103,6 +107,11 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 			continue
 		}
 
+		if arg == "--scaffold" {
+			parsed.Scaffold = true
+			continue
+		}
+
 		if arg == "--repo-dir" {
 			if i+1 >= len(args) {
 				return ParsedCreateFlags{}, fmt.Errorf("flag --repo-dir requires a value")
@@ -115,6 +124,26 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 		if val, ok := strings.CutPrefix(arg, "--repo-dir="); ok {
 			parsed.RepoDir = val
 			parsed.RepoDirSet = true
+			continue
+		}
+
+		if arg == "-C" {
+			if i+1 >= len(args) {
+				return ParsedCreateFlags{}, fmt.Errorf("flag -C requires a value")
+			}
+			i++
+			parsed.ChDir = args[i]
+			parsed.ChDirSet = true
+			continue
+		}
+		if val, ok := strings.CutPrefix(arg, "-C="); ok {
+			parsed.ChDir = val
+			parsed.ChDirSet = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-C") && len(arg) > 2 {
+			parsed.ChDir = arg[2:]
+			parsed.ChDirSet = true
 			continue
 		}
 
@@ -206,6 +235,8 @@ func applyLongBool(p *ParsedCreateFlags, name string) {
 	switch name {
 	case "--draft":
 		p.Draft = true
+	case "--dry-run":
+		p.DryRun = true
 	case "--fill", "--fill-first", "--fill-verbose":
 		p.Fill = true
 	case "--web":

@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-const usageText = `Usage: gh preflight pr (--title <title> | --title-file <path>) [--body <body> | --body-file <path> | --stdin] [--repo <dir>] [--json]
+const usageText = `Usage: gh preflight pr (--title <title> | --title-file <path>) [--body <body> | --body-file <path> | --stdin] [-C <dir>] [--repo <dir>] [--json]
 
 Validate a pull request title and body against the effective repository PR contract.
 
@@ -21,7 +22,7 @@ Flags:
   --body <text>         Pull request body markdown
   --body-file <path>    File containing the pull request body (use '-' for stdin)
   --stdin               Read pull request body from stdin
-  --repo <dir>          Repository root directory (default: current directory)
+  -C, --repo <dir>      Repository root directory (default: current directory)
   --json                Emit machine-readable JSON output
   -h, --help            Show this help message
 `
@@ -48,6 +49,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		bodyFile  string
 		useStdin  bool
 		repoDir   string
+		chDir     string
 		asJSON    bool
 		showHelp  bool
 	)
@@ -58,6 +60,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 	fs.StringVar(&bodyFile, "body-file", "", "")
 	fs.BoolVar(&useStdin, "stdin", false, "")
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.StringVar(&chDir, "C", "", "")
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&showHelp, "help", false, "")
 	fs.BoolVar(&showHelp, "h", false, "")
@@ -108,10 +111,17 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
+	targetRepo, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo")
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
+		return domain.ExitConfigError
+	}
+
 	if titleFileSet {
-		rawTitle, err := os.ReadFile(titleFile)
-		if err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read --title-file %q: %v\n", titleFile, err)
+		resolvedTitleFile := workdir.ResolvePath(targetRepo, titleFile)
+		rawTitle, readErr := os.ReadFile(resolvedTitleFile)
+		if readErr != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read --title-file %q: %v\n", titleFile, readErr)
 			return domain.ExitConfigError
 		}
 		title = strings.TrimSpace(string(rawTitle))
@@ -119,32 +129,28 @@ func RunCLI(args []string, deps CommandDeps) int {
 
 	if bodyFileSet {
 		if bodyFile == "-" {
-			rawBody, err := io.ReadAll(deps.Stdin)
-			if err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read stdin: %v\n", err)
+			rawBody, readErr := io.ReadAll(deps.Stdin)
+			if readErr != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read stdin: %v\n", readErr)
 				return domain.ExitConfigError
 			}
 			body = string(rawBody)
 		} else {
-			rawBody, err := os.ReadFile(bodyFile)
-			if err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read --body-file %q: %v\n", bodyFile, err)
+			resolvedBodyFile := workdir.ResolvePath(targetRepo, bodyFile)
+			rawBody, readErr := os.ReadFile(resolvedBodyFile)
+			if readErr != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read --body-file %q: %v\n", bodyFile, readErr)
 				return domain.ExitConfigError
 			}
 			body = string(rawBody)
 		}
 	} else if useStdin {
-		rawBody, err := io.ReadAll(deps.Stdin)
-		if err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read stdin: %v\n", err)
+		rawBody, readErr := io.ReadAll(deps.Stdin)
+		if readErr != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read stdin: %v\n", readErr)
 			return domain.ExitConfigError
 		}
 		body = string(rawBody)
-	}
-
-	targetRepo := repoDir
-	if targetRepo == "" {
-		targetRepo = deps.WorkDir
 	}
 
 	cfg, err := deps.Describer.Load(targetRepo)

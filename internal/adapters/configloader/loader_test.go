@@ -351,3 +351,123 @@ func TestLoaderLoadRemoteSkipsRemoteProviders(t *testing.T) {
 		t.Fatalf("remote .preflight.json providers must never be loaded, got %+v", cfg.ExternalProviders)
 	}
 }
+
+func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOverride(t *testing.T) {
+	tmp := t.TempDir()
+	policyDir := filepath.Join(tmp, "pr-policy")
+	manifestDir := filepath.Join(tmp, "providers")
+	userDir := filepath.Join(tmp, "user")
+	repoWithoutTemplate := filepath.Join(tmp, "repo-no-template")
+	repoWithTemplate := filepath.Join(tmp, "repo-with-template")
+
+	for _, dir := range []string{
+		policyDir,
+		manifestDir,
+		userDir,
+		repoWithoutTemplate,
+		filepath.Join(repoWithTemplate, ".github"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	policyPath := filepath.Join(policyDir, "policy.json")
+	policyJSON := `{
+  "schemaVersion": 2,
+  "title": {
+    "allowedTypes": ["feat", "fix", "chore"],
+    "requireScope": false
+  },
+  "body": {
+    "briefingMaxLines": 40,
+    "requiredSections": ["Summary", "Fix", "Verification", "Related"],
+    "sectionGuidance": {
+      "Summary": "Problem context.",
+      "Fix": "Concrete change."
+    },
+    "optionalSections": ["Follow-ups"],
+    "closingKeywords": ["Closes", "Fixes", "Resolves"],
+    "noIssueMarkers": ["No linked issue"],
+    "nonClosingMarkers": ["Refs", "Relates to"]
+  }
+}`
+	if err := os.WriteFile(policyPath, []byte(policyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestPath := filepath.Join(manifestDir, "manifest.json")
+	manifestJSON := `{
+  "schemaVersion": "preflight.provider.v1",
+  "prContractPolicy": "../pr-policy/policy.json",
+  "providers": []
+}`
+	if err := os.WriteFile(manifestPath, []byte(manifestJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	userConfigPath := filepath.Join(userDir, "config.json")
+	userConfigJSON := `{
+  "providerManifests": ["` + filepath.ToSlash(manifestPath) + `"]
+}`
+	if err := os.WriteFile(userConfigPath, []byte(userConfigJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(
+		filepath.Join(repoWithTemplate, ".github", "PULL_REQUEST_TEMPLATE.md"),
+		[]byte("## Summary\n\n## Testing\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := &configloader.Loader{
+		UserConfigPath: userConfigPath,
+		EnvLookup:      func(string) string { return "" },
+	}
+
+	// Repo without PR template inherits canonical required sections & guidance from policy.json.
+	cfgNoTpl, err := loader.Load(repoWithoutTemplate)
+	if err != nil {
+		t.Fatalf("Load(repoWithoutTemplate) error: %v", err)
+	}
+	wantDefault := []string{"Summary", "Fix", "Verification", "Related"}
+	if !reflect.DeepEqual(cfgNoTpl.Contract.Body.RequiredSections, wantDefault) {
+		t.Fatalf("RequiredSections = %v, want %v", cfgNoTpl.Contract.Body.RequiredSections, wantDefault)
+	}
+	if cfgNoTpl.Contract.Body.TemplateSource != policyPath {
+		t.Fatalf("TemplateSource = %q, want %q", cfgNoTpl.Contract.Body.TemplateSource, policyPath)
+	}
+	if cfgNoTpl.PRContractPolicy != policyPath {
+		t.Fatalf("PRContractPolicy = %q, want %q", cfgNoTpl.PRContractPolicy, policyPath)
+	}
+	if cfgNoTpl.Contract.Body.SectionGuidance["Fix"] != "Concrete change." {
+		t.Fatalf("SectionGuidance[Fix] = %q", cfgNoTpl.Contract.Body.SectionGuidance["Fix"])
+	}
+	if cfgNoTpl.Contract.Body.BriefingMaxLines != 40 {
+		t.Fatalf("BriefingMaxLines = %d, want 40", cfgNoTpl.Contract.Body.BriefingMaxLines)
+	}
+
+	// Repo WITH PR template overrides requiredSections while keeping policy defaults for other fields.
+	cfgWithTpl, err := loader.Load(repoWithTemplate)
+	if err != nil {
+		t.Fatalf("Load(repoWithTemplate) error: %v", err)
+	}
+	wantOverride := []string{"Summary", "Testing"}
+	if !reflect.DeepEqual(cfgWithTpl.Contract.Body.RequiredSections, wantOverride) {
+		t.Fatalf("RequiredSections = %v, want %v", cfgWithTpl.Contract.Body.RequiredSections, wantOverride)
+	}
+	if cfgWithTpl.Contract.Body.TemplateSource != ".github/PULL_REQUEST_TEMPLATE.md" {
+		t.Fatalf("TemplateSource = %q, want .github/PULL_REQUEST_TEMPLATE.md", cfgWithTpl.Contract.Body.TemplateSource)
+	}
+
+	// LoadRemote also applies baseline PR policy when remote repo has no PR template.
+	remoteCfg, err := loader.LoadRemote(context.Background(), "acme/no-template", "main", fakeRemoteReader{files: map[string]string{}})
+	if err != nil {
+		t.Fatalf("LoadRemote() error: %v", err)
+	}
+	if !reflect.DeepEqual(remoteCfg.Contract.Body.RequiredSections, wantDefault) {
+		t.Fatalf("remote RequiredSections = %v, want %v", remoteCfg.Contract.Body.RequiredSections, wantDefault)
+	}
+}

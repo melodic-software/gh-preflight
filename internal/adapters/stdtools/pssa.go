@@ -17,20 +17,22 @@ const (
 	pssaSettingsFilename     = "PSScriptAnalyzerSettings.psd1"
 	pssaRemediation          = "Install PowerShell (`pwsh`) and PSScriptAnalyzer (`Install-Module PSScriptAnalyzer -Scope CurrentUser`)."
 	pssaInlineInvokerCommand = `
-param([string]$SettingsPath, [string[]]$TargetPaths)
 $ErrorActionPreference = 'Stop'
+$payloadRaw = [Console]::In.ReadToEnd()
+if ([string]::IsNullOrWhiteSpace($payloadRaw)) { '[]'; exit 0 }
+$payload = ConvertFrom-Json -InputObject $payloadRaw
 if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) { exit 3 }
 Import-Module PSScriptAnalyzer -ErrorAction Stop
 $results = @()
-foreach ($path in $TargetPaths) {
-    $params = @{ Path = $path }
-    if ($SettingsPath -and (Test-Path -LiteralPath $SettingsPath)) {
-        $params['Settings'] = $SettingsPath
+foreach ($path in @($payload.targetPaths)) {
+    $params = @{ Path = [string]$path }
+    if ($payload.settingsPath -and (Test-Path -LiteralPath ([string]$payload.settingsPath))) {
+        $params['Settings'] = [string]$payload.settingsPath
     }
     $items = Invoke-ScriptAnalyzer @params
     foreach ($item in $items) {
         $results += [PSCustomObject]@{
-            file = $path
+            file = [string]$path
             line = [int]$item.Line
             rule = [string]$item.RuleName
             severity = [string]$item.Severity
@@ -60,12 +62,12 @@ func NewPowerShellAnalyzerProvider() *PowerShellAnalyzerProvider {
 	return &PowerShellAnalyzerProvider{Binary: "pwsh"}
 }
 
-// Descriptor describes the PowerShell analyzer check.
+// Descriptor describes the PowerShell analyzer check (full profile to keep fast hooks within budget).
 func (p *PowerShellAnalyzerProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        pssaCheckID,
 		Summary:   "Analyzes PowerShell scripts using pwsh and PSScriptAnalyzer",
-		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
+		Profiles:  []domain.Profile{domain.ProfileFull},
 		Surfaces:  []string{"describe", "check"},
 		FileGlobs: append([]string(nil), pssaGlobs...),
 		External:  false,
@@ -85,6 +87,11 @@ func (p *PowerShellAnalyzerProvider) Probe(_ context.Context, _ domain.RepoConte
 		return capabilityUnavailable("pwsh", pssaRemediation)
 	}
 	return domain.CapabilityProbe{Available: true}
+}
+
+type pssaPayload struct {
+	SettingsPath string   `json:"settingsPath"`
+	TargetPaths  []string `json:"targetPaths"`
 }
 
 type pssaRecord struct {
@@ -129,18 +136,27 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 		if end > len(absFiles) {
 			end = len(absFiles)
 		}
+		stdinBytes, marshalErr := json.Marshal(pssaPayload{
+			SettingsPath: settingsPath,
+			TargetPaths:  absFiles[start:end],
+		})
+		if marshalErr != nil {
+			return nil, fmt.Errorf("encode PSScriptAnalyzer payload: %w", marshalErr)
+		}
 		args := []string{
 			"-NoProfile",
 			"-NonInteractive",
 			"-Command",
 			pssaInlineInvokerCommand,
-			"-SettingsPath",
-			settingsPath,
-			"-TargetPaths",
 		}
-		args = append(args, absFiles[start:end]...)
 
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
+		out, err := runCommandReq(ctx, commandRequest{
+			WorkDir: repoCtx.RepoRoot,
+			Env:     repoCtx.Env,
+			Stdin:   stdinBytes,
+			Bin:     bin,
+			Args:    args,
+		})
 		if err != nil {
 			return nil, &domain.CapabilityUnavailableError{
 				Reason:      domain.CapabilityReasonUnavailable + ": pwsh could not be executed",

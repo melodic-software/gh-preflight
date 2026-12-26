@@ -74,10 +74,18 @@ type WorkTrackingPolicy struct {
 	Project     string `json:"project,omitempty"`
 }
 
+// AutomationChecksPolicy captures local repo-parity check metadata from automation.json.
+type AutomationChecksPolicy struct {
+	Languages           []string `json:"languages,omitempty"`
+	PrePrCommand        string   `json:"prePrCommand,omitempty"`
+	AffectedTestCommand string   `json:"affectedTestCommand,omitempty"`
+}
+
 // AutomationConfig captures capability readiness and workflow policies parsed from automation.json.
 type AutomationConfig struct {
 	Present       bool                        `json:"present,omitempty"`
 	Source        string                      `json:"source,omitempty"`
+	Checks        *AutomationChecksPolicy     `json:"checks,omitempty"`
 	WorkTracking  *WorkTrackingPolicy         `json:"workTracking,omitempty"`
 	WorkAdmission *WorkAdmissionPolicy        `json:"workAdmission,omitempty"`
 	Stages        map[string]StagePolicy      `json:"stages,omitempty"`

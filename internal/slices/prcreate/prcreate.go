@@ -11,6 +11,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/slices/check"
 	"github.com/melodic-software/gh-preflight/internal/slices/prcontract"
+	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
 const envTrustRepoProviders = "GH_PREFLIGHT_TRUST_REPO_PROVIDERS"
@@ -62,9 +63,39 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return code
 	}
 
+	if parsed.Scaffold && (parsed.BodySet || parsed.BodyFileSet) {
+		_, _ = io.WriteString(deps.Stderr, "gh-preflight pr create: pass at most one of --scaffold, --body, or --body-file\n")
+		return domain.ExitConfigError
+	}
 	if parsed.BodySet && parsed.BodyFileSet {
 		_, _ = io.WriteString(deps.Stderr, "gh-preflight pr create: pass at most one of --body or --body-file\n")
 		return domain.ExitConfigError
+	}
+
+	target, err := resolveTarget(ctx, parsed, deps)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", err)
+		return domain.ExitConfigError
+	}
+	if target.mismatchNote != "" {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: note: %s\n", target.mismatchNote)
+	}
+
+	cfg := target.cfg
+
+	if parsed.Scaffold {
+		scaffold := prcontract.ScaffoldBody(cfg.Contract.Body)
+		if parsed.DryRun || (!parsed.Editor && !parsed.Web) {
+			_, _ = io.WriteString(deps.Stdout, scaffold)
+			return domain.ExitOK
+		}
+		tmpPath, writeErr := writeTempBodyFile([]byte(scaffold))
+		if writeErr != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: buffer scaffold body: %v\n", writeErr)
+			return domain.ExitConfigError
+		}
+		defer func() { _ = os.Remove(tmpPath) }()
+		parsed.ForwardArgs = append(parsed.ForwardArgs, "--body-file", tmpPath)
 	}
 
 	bodyContent := parsed.Body
@@ -87,11 +118,8 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			defer func() { _ = os.Remove(tmpPath) }()
 			parsed.RewriteBodyFile(tmpPath)
 		} else {
-			resolvedBodyPath := parsed.BodyFile
-			if !filepath.IsAbs(resolvedBodyPath) {
-				if deps.WorkDir != "" {
-					resolvedBodyPath = filepath.Join(deps.WorkDir, resolvedBodyPath)
-				}
+			resolvedBodyPath := workdir.ResolvePath(deps.WorkDir, parsed.BodyFile)
+			if !filepath.IsAbs(parsed.BodyFile) {
 				if abs, absErr := filepath.Abs(resolvedBodyPath); absErr == nil {
 					resolvedBodyPath = abs
 				}
@@ -106,16 +134,6 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		}
 	}
 
-	target, err := resolveTarget(ctx, parsed, deps)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", err)
-		return domain.ExitConfigError
-	}
-	if target.mismatchNote != "" {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: note: %s\n", target.mismatchNote)
-	}
-
-	cfg := target.cfg
 	trustRepo := parsed.TrustRepoProviders || isEnvTruthy(os.Getenv(envTrustRepoProviders))
 
 	var allDiagnostics []domain.Diagnostic
@@ -212,9 +230,10 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 }
 
 func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDeps) (targetResolution, error) {
-	localDir := deps.WorkDir
-	if parsed.RepoDirSet {
-		localDir = parsed.RepoDir
+	explicitLocalDir := parsed.RepoDirSet || parsed.ChDirSet
+	localDir, err := workdir.ResolveFlag(deps.WorkDir, parsed.ChDir, parsed.RepoDir, "--repo-dir")
+	if err != nil {
+		return targetResolution{}, err
 	}
 
 	repoOverride := strings.TrimSpace(parsed.RepoOverride)
@@ -256,11 +275,17 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 		}, nil
 	}
 
-	if parsed.RepoDirSet {
-		if localSlug != "" {
-			return targetResolution{}, fmt.Errorf("--repo-dir %q resolves to %q, which does not match -R/--repo %q", parsed.RepoDir, localSlug, repoOverride)
+	if explicitLocalDir {
+		flagLabel := "--repo-dir"
+		rawDir := parsed.RepoDir
+		if parsed.ChDirSet {
+			flagLabel = "-C"
+			rawDir = parsed.ChDir
 		}
-		return targetResolution{}, fmt.Errorf("--repo-dir %q is not a git repository matching -R/--repo %q", parsed.RepoDir, repoOverride)
+		if localSlug != "" {
+			return targetResolution{}, fmt.Errorf("%s %q resolves to %q, which does not match -R/--repo %q", flagLabel, rawDir, localSlug, repoOverride)
+		}
+		return targetResolution{}, fmt.Errorf("%s %q is not a git repository matching -R/--repo %q", flagLabel, rawDir, repoOverride)
 	}
 
 	// Target repo differs from cwd (or cwd has no matching git remote): never apply cwd's

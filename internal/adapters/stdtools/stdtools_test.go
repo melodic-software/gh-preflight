@@ -86,11 +86,22 @@ func TestNotApplicableWithoutRepoConfig(t *testing.T) {
 	ctx := context.Background()
 	repoCtx := domain.RepoContext{RepoRoot: emptyRepo}
 
-	if probe := stdtools.NewActionsLockProvider().Probe(ctx, repoCtx); probe.Available || !strings.HasPrefix(probe.Reason, "not-applicable") {
-		t.Fatalf("expected actions-lock not-applicable without actions.lock, got %+v", probe)
+	probes := []struct {
+		name  string
+		probe domain.CapabilityProbe
+	}{
+		{name: "actions-lock", probe: stdtools.NewActionsLockProvider().Probe(ctx, repoCtx)},
+		{name: "ast-grep", probe: stdtools.NewAstGrepProvider().Probe(ctx, repoCtx)},
+		{name: "markdownlint", probe: stdtools.NewMarkdownlintProvider().Probe(ctx, repoCtx)},
+		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider().Probe(ctx, repoCtx)},
 	}
-	if probe := stdtools.NewAstGrepProvider().Probe(ctx, repoCtx); probe.Available || !strings.HasPrefix(probe.Reason, "not-applicable") {
-		t.Fatalf("expected ast-grep not-applicable without sgconfig.yml, got %+v", probe)
+	for _, tc := range probes {
+		if tc.probe.Available {
+			t.Fatalf("expected %s unavailable without repo config, got %+v", tc.name, tc.probe)
+		}
+		if !strings.HasPrefix(tc.probe.Reason, "not-applicable") {
+			t.Fatalf("expected %s not-applicable reason, got %+v", tc.name, tc.probe)
+		}
 	}
 }
 
@@ -167,5 +178,39 @@ func TestNonzeroToolExitWithEmptyStdoutFailsClosed(t *testing.T) {
 	}
 	if probe := (&stdtools.AstGrepProvider{Binaries: []string{fakeOtherSG}}).Probe(ctx, repoCtx); probe.Available {
 		t.Fatalf("expected non-ast-grep sg binary to be rejected by Probe, got %+v", probe)
+	}
+}
+
+func TestParseFastBuiltInLintersAndZizmorFastProfile(t *testing.T) {
+	zDesc := stdtools.NewZizmorProvider().Descriptor()
+	hasFast := false
+	for _, p := range zDesc.Profiles {
+		if p == domain.ProfileFast {
+			hasFast = true
+		}
+	}
+	if !hasFast {
+		t.Fatalf("expected zizmor to run in fast profile, got %v", zDesc.Profiles)
+	}
+
+	typoWord := "t" + "eh"
+	typoDiags := stdtools.ParseTyposJSON(`{"type":"typo","path":"./README.md","line_num":4,"typo":"` + typoWord + `","corrections":["the"]}`)
+	if len(typoDiags) != 1 || typoDiags[0].File != "README.md" || typoDiags[0].Line != 4 {
+		t.Fatalf("unexpected typos diagnostics: %+v", typoDiags)
+	}
+
+	scDiags, ok := stdtools.ParseShellCheckJSON1(`{"comments":[{"file":"./run.sh","line":7,"level":"warning","code":2086,"message":"Double quote."}]}`)
+	if !ok || len(scDiags) != 1 || scDiags[0].Rule != "SC2086" || scDiags[0].File != "run.sh" {
+		t.Fatalf("unexpected shellcheck diagnostics: ok=%t %+v", ok, scDiags)
+	}
+
+	mdDiags := stdtools.ParseMarkdownlintOutput(`docs/guide.md:12 error MD040/fenced-code-language Fenced code blocks should have a language specified`)
+	if len(mdDiags) != 1 || mdDiags[0].File != "docs/guide.md" || mdDiags[0].Line != 12 || mdDiags[0].Rule != "MD040/fenced-code-language" {
+		t.Fatalf("unexpected markdownlint diagnostics: %+v", mdDiags)
+	}
+
+	ecDiags := stdtools.ParseEditorConfigGCC(`pkg/app.go:9:1: error: Wrong indent`)
+	if len(ecDiags) != 1 || ecDiags[0].File != "pkg/app.go" || ecDiags[0].Line != 9 {
+		t.Fatalf("unexpected editorconfig diagnostics: %+v", ecDiags)
 	}
 }

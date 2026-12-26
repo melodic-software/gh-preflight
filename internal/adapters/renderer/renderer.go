@@ -72,6 +72,10 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 		writeAutomationSummary(&b, report.Automation)
 	}
 
+	if report.PRContractPolicy != "" {
+		fmt.Fprintf(&b, "PR contract policy: %s\n", report.PRContractPolicy)
+	}
+
 	if report.IssueBodyContract != "" || report.IssueFieldsContract != "" {
 		b.WriteString("Issue contracts:\n")
 		if report.IssueBodyContract != "" {
@@ -120,6 +124,17 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 
 func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
 	fmt.Fprintf(b, "Automation (source: %s):\n", auto.Source)
+	if auto.Checks != nil {
+		if auto.Checks.PrePrCommand != "" {
+			fmt.Fprintf(b, "  prePrCommand: %s\n", auto.Checks.PrePrCommand)
+		}
+		if auto.Checks.AffectedTestCommand != "" {
+			fmt.Fprintf(b, "  affectedTestCommand: %s\n", auto.Checks.AffectedTestCommand)
+		}
+		if len(auto.Checks.Languages) > 0 {
+			fmt.Fprintf(b, "  languages: %s\n", strings.Join(auto.Checks.Languages, ", "))
+		}
+	}
 	if auto.WorkTracking != nil {
 		parts := []string{}
 		if auto.WorkTracking.Provider != "" {
@@ -198,6 +213,15 @@ func (r *Renderer) RenderPRCheck(w io.Writer, report domain.PullRequestCheckRepo
 	return err
 }
 
+// RenderPRScaffold formats the output of `gh preflight pr scaffold`.
+func (r *Renderer) RenderPRScaffold(w io.Writer, report domain.PullRequestScaffoldReport, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, report)
+	}
+	_, err := io.WriteString(w, report.Body)
+	return err
+}
+
 // RenderCheckSummary formats the output of `gh preflight check`.
 func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, asJSON bool) error {
 	if asJSON {
@@ -216,7 +240,11 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 	if !summary.OK {
 		status = "failed"
 	}
-	fmt.Fprintf(&b, "gh-preflight check: %s (profile=%s, %s, files=%d)\n", status, summary.Profile, scope, summary.FileCount)
+	timing := fmt.Sprintf(", total=%dms", summary.DurationMs)
+	if summary.BudgetMs > 0 {
+		timing = fmt.Sprintf(", total=%dms/%dms", summary.DurationMs, summary.BudgetMs)
+	}
+	fmt.Fprintf(&b, "gh-preflight check: %s (profile=%s, %s, files=%d%s)\n", status, summary.Profile, scope, summary.FileCount, timing)
 
 	for _, res := range summary.Results {
 		switch res.Status {
