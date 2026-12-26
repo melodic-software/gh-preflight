@@ -50,7 +50,10 @@ func (p *TyposProvider) MatchFiles(files []string) []string {
 }
 
 // Probe checks whether `typos` is available on PATH.
-func (p *TyposProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
+func (p *TyposProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
+	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Typos) {
+		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
+	}
 	if _, ok := lookupBinary(p.binaryName()); !ok {
 		return capabilityUnavailable(typosDefaultBin, typosRemediation)
 	}
@@ -75,6 +78,9 @@ func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 		}
 	}
 	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	if rc := runChecksPolicy(repoCtx); rc != nil && rc.TyposExclude != "" {
+		existing = FilterExcludedGlobs(existing, strings.Fields(rc.TyposExclude))
+	}
 	if len(existing) == 0 {
 		return nil, nil
 	}

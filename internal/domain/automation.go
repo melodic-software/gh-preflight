@@ -74,11 +74,23 @@ type WorkTrackingPolicy struct {
 	Project     string `json:"project,omitempty"`
 }
 
+// AutomationRunChecksPolicy captures per-check toggles and exclusion patterns from automation.json.
+type AutomationRunChecksPolicy struct {
+	Markdown            *bool  `json:"markdown,omitempty"`
+	MarkdownExtraGlobs  string `json:"markdownExtraGlobs,omitempty"`
+	Typos               *bool  `json:"typos,omitempty"`
+	TyposExclude        string `json:"typosExclude,omitempty"`
+	Editorconfig        *bool  `json:"editorconfig,omitempty"`
+	EditorconfigExclude string `json:"editorconfigExclude,omitempty"`
+	Shellcheck          *bool  `json:"shellcheck,omitempty"`
+}
+
 // AutomationChecksPolicy captures local repo-parity check metadata from automation.json.
 type AutomationChecksPolicy struct {
-	Languages           []string `json:"languages,omitempty"`
-	PrePrCommand        string   `json:"prePrCommand,omitempty"`
-	AffectedTestCommand string   `json:"affectedTestCommand,omitempty"`
+	Languages           []string                   `json:"languages,omitempty"`
+	PrePrCommand        string                     `json:"prePrCommand,omitempty"`
+	AffectedTestCommand string                     `json:"affectedTestCommand,omitempty"`
+	RunChecks           *AutomationRunChecksPolicy `json:"runChecks,omitempty"`
 }
 
 // AutomationConfig captures capability readiness and workflow policies parsed from automation.json.

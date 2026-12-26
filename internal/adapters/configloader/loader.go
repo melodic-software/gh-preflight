@@ -86,10 +86,11 @@ type repoPreflightFile struct {
 
 type automationFile struct {
 	Checks struct {
-		PRContract          *prContractOverride `json:"prContract,omitempty"`
-		Languages           []string            `json:"languages,omitempty"`
-		PrePrCommand        string              `json:"prePrCommand,omitempty"`
-		AffectedTestCommand string              `json:"affectedTestCommand,omitempty"`
+		PRContract          *prContractOverride               `json:"prContract,omitempty"`
+		Languages           []string                          `json:"languages,omitempty"`
+		PrePrCommand        string                            `json:"prePrCommand,omitempty"`
+		AffectedTestCommand string                            `json:"affectedTestCommand,omitempty"`
+		RunChecks           *domain.AutomationRunChecksPolicy `json:"runChecks,omitempty"`
 	} `json:"checks"`
 	Conventions struct {
 		SourceControl struct {
@@ -761,11 +762,20 @@ func buildAutomationConfig(auto *automationFile, source string) domain.Automatio
 	langs := cleanStringSlice(auto.Checks.Languages)
 	prePrCmd := strings.TrimSpace(auto.Checks.PrePrCommand)
 	affectedCmd := strings.TrimSpace(auto.Checks.AffectedTestCommand)
-	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" {
+	var runChecks *domain.AutomationRunChecksPolicy
+	if auto.Checks.RunChecks != nil {
+		rc := *auto.Checks.RunChecks
+		rc.MarkdownExtraGlobs = strings.TrimSpace(rc.MarkdownExtraGlobs)
+		rc.TyposExclude = strings.TrimSpace(rc.TyposExclude)
+		rc.EditorconfigExclude = strings.TrimSpace(rc.EditorconfigExclude)
+		runChecks = &rc
+	}
+	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" || runChecks != nil {
 		result.Checks = &domain.AutomationChecksPolicy{
 			Languages:           langs,
 			PrePrCommand:        prePrCmd,
 			AffectedTestCommand: affectedCmd,
+			RunChecks:           runChecks,
 		}
 	}
 	if auto.WorkTracking != nil {

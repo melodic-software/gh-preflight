@@ -12,6 +12,7 @@ type RepoContext struct {
 	TrustRepoProviders bool
 	TrustedRepos       []string
 	Env                []string
+	Checks             *AutomationChecksPolicy
 }
 
 // CheckProvider is the core capability port for built-in and external check providers.

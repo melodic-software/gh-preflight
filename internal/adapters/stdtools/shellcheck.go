@@ -50,7 +50,10 @@ func (p *ShellCheckProvider) MatchFiles(files []string) []string {
 }
 
 // Probe checks whether `shellcheck` is installed on PATH.
-func (p *ShellCheckProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
+func (p *ShellCheckProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
+	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Shellcheck) {
+		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
+	}
 	if _, ok := lookupBinary(p.binaryName()); !ok {
 		return capabilityUnavailable(shellcheckDefaultBin, shellcheckRemediation)
 	}

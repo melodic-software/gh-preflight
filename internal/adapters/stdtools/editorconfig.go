@@ -59,6 +59,9 @@ func (p *EditorConfigProvider) MatchFiles(files []string) []string {
 
 // Probe checks whether the repo defines .editorconfig + checker config and editorconfig-checker is installed.
 func (p *EditorConfigProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
+	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Editorconfig) {
+		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
+	}
 	if _, err := os.Stat(filepath.Join(repoCtx.RepoRoot, editorconfigFileName)); err != nil {
 		return domain.CapabilityProbe{
 			Available: false,
@@ -97,6 +100,9 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 		}
 	}
 	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	if rc := runChecksPolicy(repoCtx); rc != nil && rc.EditorconfigExclude != "" {
+		existing = filterExcludedRegex(existing, rc.EditorconfigExclude)
+	}
 	if len(existing) == 0 {
 		return nil, nil
 	}
