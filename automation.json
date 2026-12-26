@@ -5,7 +5,8 @@
     "provider": "oidc-token-broker"
   },
   "workTracking": {
-    "provider": "github-issues"
+    "provider": "github-issues",
+    "statusField": "Work status"
   },
   "checks": {
     "languages": ["go", "markdown", "yaml"],
@@ -16,11 +17,35 @@
   "execution": {
     "defaultHarness": "claude-code"
   },
+  "stages": {
+    "checks": { "enabled": true },
+    "work-triage": { "enabled": true },
+    "exploration": { "enabled": true },
+    "research": { "enabled": true },
+    "work-admission": { "enabled": true },
+    "work-implementation": { "enabled": true },
+    "ad-hoc": { "enabled": true },
+    "code-review": { "enabled": true },
+    "security-review": { "enabled": true },
+    "merge-risk": { "enabled": true },
+    "pull-request-unblocking": { "enabled": true },
+    "pull-request-merging": { "enabled": true }
+  },
   "capabilities": {
     "ad-hoc-agent": {
       "enabled": true,
-      "allowedEffects": ["read-only", "comment", "branch-push", "pull-request-write"]
+      "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
+    },
+    "unblock-pull-request": {
+      "enabled": true,
+      "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
     }
+  },
+  "workAdmission": {
+    "enabled": true,
+    "lowWater": 1,
+    "highWater": 2,
+    "bypassTags": []
   },
   "discovery": {
     "crossRepoRead": true,
@@ -33,5 +58,8 @@
   },
   "policyCascade": {
     "enabled": true
+  },
+  "conventions": {
+    "standardsRepository": "melodic-software/standards"
   }
 }
