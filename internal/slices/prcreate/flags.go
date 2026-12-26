@@ -74,6 +74,7 @@ var valueShortFlags = map[byte]bool{
 
 var boolShortFlags = map[byte]bool{
 	'd': true,
+	'e': true,
 	'f': true,
 	'h': true,
 	'w': true,
@@ -203,6 +204,8 @@ func applyShortBool(p *ParsedCreateFlags, ch byte) {
 	switch ch {
 	case 'd':
 		p.Draft = true
+	case 'e':
+		p.Editor = true
 	case 'f':
 		p.Fill = true
 	case 'w':

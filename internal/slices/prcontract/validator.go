@@ -155,10 +155,14 @@ func ValidateBody(body string, contract domain.BodyContract) ([]domain.Diagnosti
 			if len(contract.NoIssueMarkers) > 0 {
 				escapeMarker = contract.NoIssueMarkers[0]
 			}
+			missingSeverity := domain.SeverityError
+			if contract.LinkageMode == domain.LinkModeAdvisory {
+				missingSeverity = domain.SeverityWarning
+			}
 			diags = append(diags, domain.Diagnostic{
 				CheckID:     CheckID,
 				Rule:        RuleClosingKeywordMissing,
-				Severity:    domain.SeverityError,
+				Severity:    missingSeverity,
 				Message:     fmt.Sprintf(`Missing a native closing keyword (%s #N)%s. If this PR closes no GitHub issue, state "%s" in the body instead.`, keywords, nonClosingHint, escapeMarker),
 				Remediation: fmt.Sprintf(`Add a closing keyword (e.g. Closes #123), a non-closing marker (e.g. Refs: #123), or "%s".`, escapeMarker),
 			})

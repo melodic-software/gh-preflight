@@ -64,6 +64,9 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "untracked.txt"), []byte("new\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(repo, "untracked-crlf.txt"), []byte("bad\r\nline\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	detector := gitdiff.NewGitChangeDetector()
 	changed, base, err := detector.ChangedFiles(context.Background(), repo, "main")
@@ -73,23 +76,24 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	if base != "main" {
 		t.Fatalf("resolved base = %q, want main", base)
 	}
-	wantChanged := []string{"clean.txt", "committed.txt", "staged.txt", "untracked.txt"}
+	wantChanged := []string{"clean.txt", "committed.txt", "staged.txt", "untracked-crlf.txt", "untracked.txt"}
 	if !reflect.DeepEqual(changed, wantChanged) {
 		t.Fatalf("ChangedFiles() = %v, want %v", changed, wantChanged)
 	}
 
-	// Verify line-endings catches crlf.txt and ignores clean.txt.
+	// Verify line-endings catches tracked crlf.txt AND untracked-crlf.txt while ignoring clean.txt.
 	eolProvider := gitdiff.NewLineEndingsProvider()
 	repoCtx := domain.RepoContext{RepoRoot: repo}
 	if probe := eolProvider.Probe(context.Background(), repoCtx); !probe.Available {
 		t.Fatalf("expected git line-endings probe available, got %+v", probe)
 	}
-	diags, err := eolProvider.Run(context.Background(), []string{"clean.txt", "crlf.txt"}, repoCtx)
+	diags, err := eolProvider.Run(context.Background(), []string{"clean.txt", "crlf.txt", "untracked-crlf.txt"}, repoCtx)
 	if err != nil {
 		t.Fatalf("LineEndingsProvider.Run() error: %v", err)
 	}
-	if len(diags) != 1 || diags[0].File != "crlf.txt" {
-		t.Fatalf("expected 1 CRLF diagnostic for crlf.txt, got %+v", diags)
+	domain.SortDiagnostics(diags)
+	if len(diags) != 2 || diags[0].File != "crlf.txt" || diags[1].File != "untracked-crlf.txt" {
+		t.Fatalf("expected 2 CRLF diagnostics (crlf.txt + untracked-crlf.txt), got %+v", diags)
 	}
 }
 
@@ -98,9 +102,10 @@ func TestParseGitEOLOutputRespectsAttributes(t *testing.T) {
 		"i/lf    w/lf    attr/                  \tok.go\x00" +
 		"i/crlf  w/crlf  attr/text eol=crlf     \twin.cmd\x00" +
 		"i/-text w/-text attr/binary            \timg.png\x00" +
-		"i/mixed w/lf    attr/                  \tbad.sh\x00"
+		"i/mixed w/lf    attr/                  \tbad.sh\x00" +
+		"i/      w/crlf  attr/                  \tuntracked.txt\x00"
 	diags := gitdiff.ParseGitEOLOutput(sample)
-	if len(diags) != 1 || diags[0].File != "bad.sh" {
-		t.Fatalf("expected only bad.sh flagged, got %+v", diags)
+	if len(diags) != 2 || diags[0].File != "bad.sh" || diags[1].File != "untracked.txt" {
+		t.Fatalf("expected bad.sh and untracked.txt flagged, got %+v", diags)
 	}
 }

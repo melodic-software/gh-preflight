@@ -56,14 +56,14 @@ func (p *AstGrepProvider) MatchFiles(files []string) []string {
 }
 
 // Probe verifies repository sgconfig presence and ast-grep/sg binary availability.
-func (p *AstGrepProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
+func (p *AstGrepProvider) Probe(ctx context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if repoCtx.RepoRoot != "" && resolveSGConfig(repoCtx.RepoRoot) == "" {
 		return domain.CapabilityProbe{
 			Available: false,
 			Reason:    "not-applicable: repository has no sgconfig.yml or sgconfig.yaml",
 		}
 	}
-	if _, ok := lookupBinary(p.candidateBinaries()...); !ok {
+	if _, ok := p.findVerifiedBinary(ctx, repoCtx.Env); !ok {
 		return capabilityUnavailable("ast-grep (or sg)", astGrepRemediation)
 	}
 	return domain.CapabilityProbe{Available: true}
@@ -87,7 +87,7 @@ func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCt
 	if configPath == "" {
 		return nil, nil
 	}
-	bin, ok := lookupBinary(p.candidateBinaries()...)
+	bin, ok := p.findVerifiedBinary(ctx, repoCtx.Env)
 	if !ok {
 		return nil, &domain.CapabilityUnavailableError{
 			Reason:      domain.CapabilityReasonUnavailable + ": ast-grep (or sg) not found on PATH",
@@ -113,8 +113,29 @@ func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCt
 				Remediation: astGrepRemediation,
 			}
 		}
+		if strings.TrimSpace(out.Stdout) == "" {
+			if out.ExitCode != 0 {
+				diags = append(diags, domain.Diagnostic{
+					CheckID:     astGrepCheckID,
+					Severity:    domain.SeverityError,
+					Message:     fmt.Sprintf("ast-grep scan failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
+					Remediation: "Verify ast-grep installation and sgconfig.yml configuration.",
+				})
+				return diags, nil
+			}
+			continue
+		}
 		parsed, okParsed := ParseAstGrepJSON(out.Stdout)
 		if okParsed {
+			if out.ExitCode != 0 && len(parsed) == 0 {
+				diags = append(diags, domain.Diagnostic{
+					CheckID:     astGrepCheckID,
+					Severity:    domain.SeverityError,
+					Message:     fmt.Sprintf("ast-grep scan failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
+					Remediation: "Verify ast-grep installation and sgconfig.yml configuration.",
+				})
+				return diags, nil
+			}
 			diags = append(diags, parsed...)
 			continue
 		}
@@ -129,6 +150,25 @@ func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCt
 		}
 	}
 	return diags, nil
+}
+
+// findVerifiedBinary resolves an ast-grep binary and verifies `--version` identifies ast-grep,
+// avoiding unrelated system utilities such as Linux's shadow `/usr/bin/sg`.
+func (p *AstGrepProvider) findVerifiedBinary(ctx context.Context, env []string) (string, bool) {
+	for _, candidate := range p.candidateBinaries() {
+		bin, ok := lookupBinary(candidate)
+		if !ok {
+			continue
+		}
+		out, err := runCommand(ctx, "", env, bin, "--version")
+		if err != nil || out.ExitCode != 0 {
+			continue
+		}
+		if strings.Contains(strings.ToLower(out.Stdout+" "+out.Stderr), "ast-grep") {
+			return bin, true
+		}
+	}
+	return "", false
 }
 
 // ParseAstGrepJSON parses compact JSON array output from `ast-grep scan --json=compact`.

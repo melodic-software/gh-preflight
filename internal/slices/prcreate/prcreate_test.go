@@ -206,3 +206,32 @@ func TestPRCreateHelpPassthrough(t *testing.T) {
 		t.Fatalf("expected --help passthrough to gateway, code=%d called=%t", code, gw.called)
 	}
 }
+
+func TestPRCreateShortEditorFlag(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := domain.PreflightConfig{
+		RepoRoot: tmp,
+		Contract: domain.DefaultPullRequestContract(),
+	}
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"-e"},
+		prcreate.CommandDeps{
+			Describer:     staticDescriber{cfg: cfg},
+			Detector:      staticDetector{},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:       gw,
+			Renderer:      renderer.New(),
+			Stdin:         strings.NewReader(""),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       tmp,
+		},
+	)
+	if code != domain.ExitOK || !gw.called {
+		t.Fatalf("expected -e editor flag to bypass empty title/body rejection and invoke gateway, code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+	}
+}

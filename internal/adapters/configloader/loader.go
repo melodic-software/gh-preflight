@@ -107,15 +107,16 @@ type providerManifestFile struct {
 	Providers     []domain.ExternalProviderSpec `json:"providers"`
 }
 
-// Load resolves the effective PreflightConfig for repoRoot.
+// Load resolves the effective PreflightConfig for repoRoot, walking upward to the
+// enclosing git repository root when invoked from a subdirectory.
 func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 	resolvedRoot := ""
 	if strings.TrimSpace(repoRoot) != "" {
-		abs, err := filepath.Abs(repoRoot)
+		resolved, err := resolveEnclosingRepoRoot(repoRoot)
 		if err != nil {
 			return domain.PreflightConfig{}, fmt.Errorf("resolve repo root %q: %w", repoRoot, err)
 		}
-		resolvedRoot = abs
+		resolvedRoot = resolved
 	}
 
 	cfg := domain.PreflightConfig{
@@ -520,4 +521,22 @@ func expandHomePath(raw string) string {
 		}
 	}
 	return raw
+}
+
+func resolveEnclosingRepoRoot(startDir string) (string, error) {
+	abs, err := filepath.Abs(startDir)
+	if err != nil {
+		return "", err
+	}
+	current := abs
+	for {
+		if _, statErr := os.Stat(filepath.Join(current, ".git")); statErr == nil {
+			return current, nil
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs, nil
+		}
+		current = parent
+	}
 }
