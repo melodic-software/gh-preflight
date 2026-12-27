@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
@@ -217,6 +218,13 @@ func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (
 	args := []string{"run", "watch", runID}
 	if repoRef != "" {
 		args = append(args, "-R", repoRef)
+	}
+	if req.Interval > 0 {
+		intervalSec := int(req.Interval / time.Second)
+		if intervalSec < 1 {
+			intervalSec = 1
+		}
+		args = append(args, "-i", strconv.Itoa(intervalSec))
 	}
 	args = append(args, "--exit-status")
 

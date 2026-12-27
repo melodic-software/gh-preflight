@@ -148,6 +148,7 @@ type PreflightConfig struct {
 	IssueBodyContract       string                     `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract     string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings        map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
+	WatchInterval           string                     `json:"watchInterval,omitempty"`
 }
 
 // DescribeReport is the output model for `gh preflight describe`.
@@ -162,6 +163,7 @@ type DescribeReport struct {
 	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
+	WatchInterval       string                     `json:"watchInterval,omitempty"`
 	Providers           []ProviderDescriptor       `json:"providers"`
 }
 

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/githubcli"
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -433,6 +434,41 @@ func TestDispatcherWatchRun(t *testing.T) {
 		}
 		if res.Status != "timed_out" || res.Conclusion != "timed_out" {
 			t.Fatalf("unexpected WatchRunResult on timeout: %+v", res)
+		}
+	})
+
+	t.Run("forwards -i <seconds> when Interval is configured", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			interval time.Duration
+			wantSec  string
+		}{
+			{name: "default 30s interval", interval: 30 * time.Second, wantSec: "30"},
+			{name: "custom 90s interval", interval: 90 * time.Second, wantSec: "90"},
+			{name: "sub-second clamps to 1s", interval: 500 * time.Millisecond, wantSec: "1"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotArgs []string
+				d := &githubcli.Dispatcher{
+					EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, _ []string) ([]byte, []byte, error) {
+						gotArgs = append([]string(nil), args...)
+						return []byte("✓ Run Task (12345) completed with 'success'\n"), nil, nil
+					},
+				}
+				_, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+					Repo:     "acme/widget",
+					RunID:    "12345",
+					RunURL:   "https://github.com/acme/widget/actions/runs/12345",
+					Interval: tc.interval,
+				})
+				if err != nil {
+					t.Fatalf("WatchRun error: %v", err)
+				}
+				wantArgs := []string{"run", "watch", "12345", "-R", "acme/widget", "-i", tc.wantSec, "--exit-status"}
+				if !reflect.DeepEqual(gotArgs, wantArgs) {
+					t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+				}
+			})
 		}
 	})
 }

@@ -246,6 +246,7 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	userConfig := `{
   "issueBodyContract": "contracts/issue-body.json",
   "issueFieldsContract": "contracts/issue-fields.json",
+  "watchInterval": "45s",
   "dispatchBindings": {
     "audit": {
       "provider": "actions",
@@ -299,6 +300,9 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	binding, ok := cfg.DispatchBindings["audit"]
 	if !ok || binding.Workflow != "run-audit.yml" || binding.InputMap["instructions"] != "prompt" {
 		t.Fatalf("unexpected DispatchBindings: %+v", cfg.DispatchBindings)
+	}
+	if cfg.WatchInterval != "45s" {
+		t.Fatalf("WatchInterval = %q, want 45s", cfg.WatchInterval)
 	}
 }
 

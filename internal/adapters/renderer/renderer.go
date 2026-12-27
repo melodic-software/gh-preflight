@@ -373,7 +373,11 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 			fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
 		}
 		if report.Watch && (report.WatchStatus != "" || report.WatchConclusion != "") {
-			fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
+			if report.DurationMs > 0 {
+				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s, duration=%dms\n", report.WatchStatus, report.WatchConclusion, report.DurationMs)
+			} else {
+				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
+			}
 		}
 		writeDiagnostics(&b, report.Diagnostics)
 		_, err := io.WriteString(w, b.String())
@@ -404,9 +408,17 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 	}
 	if report.Watch {
 		if report.DryRun {
-			fmt.Fprintf(&b, "  watch: enabled (timeout=%s)\n", report.WatchTimeout)
+			if report.WatchInterval == "" {
+				fmt.Fprintf(&b, "  watch: enabled (timeout=%s)\n", report.WatchTimeout)
+			} else {
+				fmt.Fprintf(&b, "  watch: enabled (timeout=%s, interval=%s)\n", report.WatchTimeout, report.WatchInterval)
+			}
 		} else if report.WatchStatus != "" || report.WatchConclusion != "" {
-			fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
+			if report.DurationMs > 0 {
+				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s, duration=%dms\n", report.WatchStatus, report.WatchConclusion, report.DurationMs)
+			} else {
+				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
+			}
 		}
 	}
 	_, err := io.WriteString(w, b.String())

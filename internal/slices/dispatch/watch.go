@@ -10,7 +10,10 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-const defaultWatchTimeout = 15 * time.Minute
+const (
+	defaultWatchTimeout  = 15 * time.Minute
+	defaultWatchInterval = 30 * time.Second
+)
 
 func parseWatchTimeout(raw string) (time.Duration, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -27,9 +30,28 @@ func parseWatchTimeout(raw string) (time.Duration, error) {
 	return d, nil
 }
 
+func parseWatchInterval(raw string, source string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return defaultWatchInterval, nil
+	}
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", source, raw, err)
+	}
+	if d < time.Second {
+		return 0, fmt.Errorf("invalid %s %q: duration must be at least 1s", source, raw)
+	}
+	if d%time.Second != 0 {
+		return 0, fmt.Errorf("invalid %s %q: duration must be a whole number of seconds", source, raw)
+	}
+	return d, nil
+}
+
 type watchExecution struct {
 	report   domain.DispatchReport
 	timeout  time.Duration
+	interval time.Duration
 	asJSON   bool
 	workflow string
 }
@@ -60,11 +82,19 @@ func watchDispatchedRun(ctx context.Context, exec watchExecution, deps CommandDe
 	watchCtx, cancel := context.WithTimeout(ctx, exec.timeout)
 	defer cancel()
 
+	now := deps.Now
+	if now == nil {
+		now = time.Now
+	}
+	started := now()
+
 	res, err := deps.Dispatcher.WatchRun(watchCtx, domain.WatchRunRequest{
-		Repo:   report.Repo,
-		RunID:  runID,
-		RunURL: report.RunURL,
+		Repo:     report.Repo,
+		RunID:    runID,
+		RunURL:   report.RunURL,
+		Interval: exec.interval,
 	})
+	report.DurationMs = now().Sub(started).Milliseconds()
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(watchCtx.Err(), context.DeadlineExceeded) {
 			report.OK = false
