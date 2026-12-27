@@ -651,3 +651,40 @@ func TestPRCreateLoadsConfigExactlyOnceAndPropagatesDepsTrust(t *testing.T) {
 		t.Fatalf("expected TrustRepoProviders=true from CommandDeps propagated to checkrunner")
 	}
 }
+
+func TestPRCreateFailsFastOnInvalidJobsEnv(t *testing.T) {
+	repoDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"--title", "feat: demo", "--body", "Closes #1"},
+		prcreate.CommandDeps{
+			Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: domain.DefaultPullRequestContract()}},
+			Detector:      staticDetector{},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+			Gateway:       gw,
+			Renderer:      renderer.New(),
+			Stdin:         strings.NewReader(""),
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+			WorkDir:       repoDir,
+			EnvLookup: func(key string) string {
+				if key == "GH_PREFLIGHT_JOBS" {
+					return "0"
+				}
+				return ""
+			},
+		},
+	)
+	if code != domain.ExitConfigError || gw.called {
+		t.Fatalf("expected ExitConfigError without calling gateway on invalid GH_PREFLIGHT_JOBS; code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "GH_PREFLIGHT_JOBS") {
+		t.Fatalf("expected GH_PREFLIGHT_JOBS in stderr, got: %s", stderr.String())
+	}
+}

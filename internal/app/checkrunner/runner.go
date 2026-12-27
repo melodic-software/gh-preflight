@@ -15,10 +15,8 @@ import (
 )
 
 const (
-	minParallelChecks = 8
-	maxParallelChecks = 16
-	maxSlowestToList  = 3
-	budgetCheckID     = "preflight-budget"
+	maxSlowestToList = 3
+	budgetCheckID    = "preflight-budget"
 )
 
 // Options holds normalized parameters for executing preflight checks against a loaded config.
@@ -28,9 +26,11 @@ type Options struct {
 	Profile            domain.Profile
 	Only               []string
 	Skip               []string
+	Jobs               int
 	BudgetMs           int64
 	TrustRepoProviders bool
 	Env                []string
+	EnvLookup          func(string) string
 }
 
 // Deps bundles the ports required to execute checks on an already-loaded PreflightConfig.
@@ -42,6 +42,11 @@ type Deps struct {
 // Execute runs the change-scoped or full parallel check dispatcher using an already-loaded
 // PreflightConfig (never re-loading repository configuration) and returns a deterministic RunSummary.
 func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps Deps) (domain.RunSummary, error) {
+	parallelism, err := ResolveParallelism(opts.Jobs, opts.EnvLookup, runtime.NumCPU())
+	if err != nil {
+		return domain.RunSummary{}, err
+	}
+
 	profile := opts.Profile
 	if profile == "" {
 		profile = domain.ProfileFast
@@ -50,7 +55,6 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 	var (
 		files        []string
 		resolvedBase string
-		err          error
 	)
 	if opts.ChangedOnly {
 		files, resolvedBase, err = deps.Detector.ChangedFiles(ctx, cfg.RepoRoot, opts.BaseRef)
@@ -119,7 +123,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 
 	runStarted := time.Now()
 	results := make([]domain.CheckResult, len(selected))
-	sem := make(chan struct{}, resolveParallelism())
+	sem := make(chan struct{}, parallelism)
 	var wg sync.WaitGroup
 
 	for i, provider := range selected {
@@ -176,17 +180,6 @@ func isUserOrEnvExternal(desc domain.ProviderDescriptor) bool {
 	}
 	src := domain.ExternalProviderSource(desc.Source)
 	return src == domain.ExternalSourceUser || src == domain.ExternalSourceEnv
-}
-
-func resolveParallelism() int {
-	cpus := runtime.NumCPU()
-	if cpus < minParallelChecks {
-		return minParallelChecks
-	}
-	if cpus > maxParallelChecks {
-		return maxParallelChecks
-	}
-	return cpus
 }
 
 func buildBudgetDiagnostic(totalMs int64, budgetMs int64, results []domain.CheckResult) domain.Diagnostic {

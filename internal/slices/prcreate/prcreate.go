@@ -28,6 +28,7 @@ type CommandDeps struct {
 	Stderr             io.Writer
 	WorkDir            string
 	TrustRepoProviders bool
+	EnvLookup          func(string) string
 }
 
 type targetResolution struct {
@@ -143,6 +144,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			BaseRef:            parsed.Base,
 			Profile:            domain.ProfileFast,
 			TrustRepoProviders: trustRepo,
+			EnvLookup:          deps.EnvLookup,
 		}, checkrunner.Deps{
 			Detector:      deps.Detector,
 			BuildProvider: deps.BuildProvider,

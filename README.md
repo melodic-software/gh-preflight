@@ -52,7 +52,7 @@ Checks include:
 Run change-scoped or full repository checks in parallel:
 
 ```bash
-gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--trust-repo-providers] [--json]
+gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--jobs <n>] [--trust-repo-providers] [--json]
 ```
 
 Built-in capability-probed checks (gracefully skipped as `capability-unavailable` when the underlying tool is absent on `PATH`):
@@ -67,6 +67,8 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `shellcheck`: Lints changed `*.sh`/`*.bash` scripts with `shellcheck`.
 - `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
 - `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
+
+Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent checks (precedence: `--jobs` > `GH_PREFLIGHT_JOBS` > bounded default `min(CPU, 6)`, minimum `1`).
 
 Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for a 3-second local hook budget) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
 
