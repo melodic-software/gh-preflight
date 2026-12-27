@@ -8,28 +8,26 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/melodic-software/gh-preflight/internal/app/checkrunner"
 	"github.com/melodic-software/gh-preflight/internal/domain"
-	"github.com/melodic-software/gh-preflight/internal/slices/check"
-	"github.com/melodic-software/gh-preflight/internal/slices/prcontract"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-const envTrustRepoProviders = "GH_PREFLIGHT_TRUST_REPO_PROVIDERS"
-
 // CommandDeps bundles the ports required by the `pr create` vertical slice.
 type CommandDeps struct {
-	Describer       domain.ContractDescriber
-	RemoteDescriber domain.RemoteContractDescriber
-	RemoteReader    domain.RemoteFileReader
-	SlugResolver    domain.RepoSlugResolver
-	Detector        domain.ChangeDetector
-	BuildProvider   check.ProviderBuilder
-	Gateway         domain.PullRequestGateway
-	Renderer        domain.DiagnosticRenderer
-	Stdin           io.Reader
-	Stdout          io.Writer
-	Stderr          io.Writer
-	WorkDir         string
+	Describer          domain.ContractDescriber
+	RemoteDescriber    domain.RemoteContractDescriber
+	RemoteReader       domain.RemoteFileReader
+	SlugResolver       domain.RepoSlugResolver
+	Detector           domain.ChangeDetector
+	BuildProvider      domain.ProviderBuilder
+	Gateway            domain.PullRequestGateway
+	Renderer           domain.DiagnosticRenderer
+	Stdin              io.Reader
+	Stdout             io.Writer
+	Stderr             io.Writer
+	WorkDir            string
+	TrustRepoProviders bool
 }
 
 type targetResolution struct {
@@ -84,7 +82,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	cfg := target.cfg
 
 	if parsed.Scaffold {
-		scaffold := prcontract.ScaffoldBody(cfg.Contract.Body)
+		scaffold := domain.ScaffoldPRBody(cfg.Contract.Body)
 		if parsed.DryRun || (!parsed.Editor && !parsed.Web) {
 			_, _ = io.WriteString(deps.Stdout, scaffold)
 			return domain.ExitOK
@@ -134,26 +132,20 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		}
 	}
 
-	trustRepo := parsed.TrustRepoProviders || isEnvTruthy(os.Getenv(envTrustRepoProviders))
+	trustRepo := parsed.TrustRepoProviders || deps.TrustRepoProviders
 
 	var allDiagnostics []domain.Diagnostic
 
 	// 1. Run fast change-scoped repository checks only when the local git checkout matches the target repository.
 	if target.runLocalCheck && isGitDirectory(cfg.RepoRoot) {
-		summary, checkErr := check.Execute(ctx, check.Options{
-			RepoDir:            cfg.RepoRoot,
+		summary, checkErr := checkrunner.Execute(ctx, cfg, checkrunner.Options{
 			ChangedOnly:        true,
 			BaseRef:            parsed.Base,
 			Profile:            domain.ProfileFast,
 			TrustRepoProviders: trustRepo,
-		}, check.CommandDeps{
-			Describer:     deps.Describer,
+		}, checkrunner.Deps{
 			Detector:      deps.Detector,
 			BuildProvider: deps.BuildProvider,
-			Renderer:      deps.Renderer,
-			Stdout:        deps.Stdout,
-			Stderr:        deps.Stderr,
-			WorkDir:       target.localDir,
 		})
 		if checkErr != nil {
 			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: preflight check failed: %v\n", checkErr)
@@ -165,8 +157,8 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	// 2. Enforce repository draft policy if --draft was supplied.
 	if parsed.Draft && cfg.Contract.Lifecycle.Draft == domain.DraftPolicyRefuse {
 		allDiagnostics = append(allDiagnostics, domain.Diagnostic{
-			CheckID:     prcontract.CheckID,
-			Rule:        prcontract.RuleDraftRefused,
+			CheckID:     domain.PRContractCheckID,
+			Rule:        domain.RuleDraftRefused,
 			Severity:    domain.SeverityError,
 			Message:     "This repository refuses draft pull requests (draft=refuse).",
 			Remediation: fmt.Sprintf("Remove `--draft` and apply the `%s` label if a hold is required.", cfg.Contract.Lifecycle.HoldLabel),
@@ -177,7 +169,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	interactiveOrAutoFill := parsed.Fill || parsed.Web || parsed.Editor || parsed.Recover
 	if parsed.TitleSet || bodyProvided || !interactiveOrAutoFill {
 		if parsed.TitleSet || !interactiveOrAutoFill {
-			titleDiags, titleErr := prcontract.ValidateTitle(parsed.Title, cfg.Contract.Title)
+			titleDiags, titleErr := domain.ValidatePRTitle(parsed.Title, cfg.Contract.Title)
 			if titleErr != nil {
 				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", titleErr)
 				return domain.ExitConfigError
@@ -185,7 +177,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			allDiagnostics = append(allDiagnostics, titleDiags...)
 		}
 		if bodyProvided || !interactiveOrAutoFill {
-			bodyDiags, bodyErr := prcontract.ValidateBody(bodyContent, cfg.Contract.Body)
+			bodyDiags, bodyErr := domain.ValidatePRBody(bodyContent, cfg.Contract.Body)
 			if bodyErr != nil {
 				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", bodyErr)
 				return domain.ExitConfigError
@@ -341,13 +333,4 @@ func isGitDirectory(repoRoot string) bool {
 	}
 	_, err := os.Stat(filepath.Join(repoRoot, ".git"))
 	return err == nil
-}
-
-func isEnvTruthy(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "true", "yes":
-		return true
-	default:
-		return false
-	}
 }

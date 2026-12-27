@@ -180,9 +180,11 @@ func TestExecuteEmitsAdvisoryWarningWhenLatencyBudgetExceeded(t *testing.T) {
 		Profile:     domain.ProfileFast,
 		BudgetMs:    5,
 	}, check.CommandDeps{
-		Describer:     stubDescriber{cfg: cfg},
-		Detector:      stubDetector{changed: []string{"main.go"}},
-		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return []domain.CheckProvider{slowProvider} },
+		Describer: stubDescriber{cfg: cfg},
+		Detector:  stubDetector{changed: []string{"main.go"}},
+		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+			return []domain.CheckProvider{slowProvider}
+		},
 	})
 	if err != nil {
 		t.Fatalf("Execute error: %v", err)
@@ -201,5 +203,37 @@ func TestExecuteEmitsAdvisoryWarningWhenLatencyBudgetExceeded(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected latency-budget-exceeded warning diagnostic, got %+v", summary.Diagnostics)
+	}
+}
+
+func TestCheckRunCLIPropagatesDepsTrustRepoProviders(t *testing.T) {
+	cfg := domain.PreflightConfig{
+		RepoRoot: "/tmp/repo",
+		Contract: domain.DefaultPullRequestContract(),
+	}
+	var capturedTrust bool
+	var stdout, stderr bytes.Buffer
+	code := check.RunCLI(
+		context.Background(),
+		[]string{"--changed", "--json"},
+		check.CommandDeps{
+			Describer: stubDescriber{cfg: cfg},
+			Detector:  stubDetector{changed: []string{"main.go"}},
+			BuildProvider: func(_ domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider {
+				capturedTrust = repoCtx.TrustRepoProviders
+				return nil
+			},
+			Renderer:           renderer.New(),
+			Stdout:             &stdout,
+			Stderr:             &stderr,
+			WorkDir:            "/tmp/repo",
+			TrustRepoProviders: true,
+		},
+	)
+	if code != domain.ExitOK {
+		t.Fatalf("check.RunCLI exit=%d stderr=%s", code, stderr.String())
+	}
+	if !capturedTrust {
+		t.Fatalf("expected TrustRepoProviders=true from CommandDeps propagated to RepoContext")
 	}
 }

@@ -52,7 +52,7 @@ func (p *AstGrepProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters supported source code files.
 func (p *AstGrepProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, astGrepGlobs)
+	return domain.MatchGlobs(files, astGrepGlobs)
 }
 
 // Probe verifies repository sgconfig presence and ast-grep/sg binary availability.

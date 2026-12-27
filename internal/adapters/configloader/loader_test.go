@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/configloader"
@@ -513,4 +514,89 @@ func TestLoaderParsesAutomationRunChecksExclusions(t *testing.T) {
 	if rc.Shellcheck == nil || *rc.Shellcheck {
 		t.Fatalf("expected Shellcheck=false, got %v", rc.Shellcheck)
 	}
+}
+
+func TestLoaderAppliesAcceptsRevertAndNegatedClosersOverride(t *testing.T) {
+	repoDir := t.TempDir()
+	preflightJSON := `{
+  "schemaVersion": "preflight.provider.v1",
+  "prContract": {
+    "types": ["feat", "fix"],
+    "acceptsRevert": false,
+    "negatedClosers": {
+      "triggerWords": ["never", "avoid"],
+      "triggerSuffixes": ["n't"],
+      "affirmativePhrases": [],
+      "wordWindow": 3
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(repoDir, ".preflight.json"), []byte(preflightJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(t.TempDir(), "nonexistent.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	cfg, err := loader.Load(repoDir)
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if cfg.Contract.Title.AcceptsRevert {
+		t.Fatalf("expected AcceptsRevert=false from .preflight.json override")
+	}
+	neg := cfg.Contract.Body.NegatedClosers
+	if !reflect.DeepEqual(neg.TriggerWords, []string{"never", "avoid"}) {
+		t.Fatalf("TriggerWords = %v, want [never avoid]", neg.TriggerWords)
+	}
+	if len(neg.AffirmativePhrases) != 0 {
+		t.Fatalf("expected cleared AffirmativePhrases, got %v", neg.AffirmativePhrases)
+	}
+	if neg.WordWindow != 3 {
+		t.Fatalf("WordWindow = %d, want 3", neg.WordWindow)
+	}
+}
+
+func TestLoaderRejectsEmptyAndDuplicateProviderIDs(t *testing.T) {
+	t.Run("empty provider id in repo preflight fails closed", func(t *testing.T) {
+		repoDir := t.TempDir()
+		preflight := `{"schemaVersion":"preflight.provider.v1","providers":[{"id":"  ","command":["true"]}]}`
+		if err := os.WriteFile(filepath.Join(repoDir, ".preflight.json"), []byte(preflight), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loader := &configloader.Loader{
+			UserConfigPath: filepath.Join(t.TempDir(), "none.json"),
+			EnvLookup:      func(string) string { return "" },
+		}
+		_, err := loader.Load(repoDir)
+		if err == nil || !strings.Contains(err.Error(), "empty id") {
+			t.Fatalf("expected empty id error, got %v", err)
+		}
+	})
+
+	t.Run("duplicate provider id across repo and user config fails closed", func(t *testing.T) {
+		tmp := t.TempDir()
+		repoDir := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(repoDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		repoPreflight := `{"schemaVersion":"preflight.provider.v1","providers":[{"id":"shared-id","command":["true"]}]}`
+		if err := os.WriteFile(filepath.Join(repoDir, ".preflight.json"), []byte(repoPreflight), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		userCfgPath := filepath.Join(tmp, "user.json")
+		userCfg := `{"providers":[{"id":"shared-id","command":["true"]}]}`
+		if err := os.WriteFile(userCfgPath, []byte(userCfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loader := &configloader.Loader{
+			UserConfigPath: userCfgPath,
+			EnvLookup:      func(string) string { return "" },
+		}
+		_, err := loader.Load(repoDir)
+		if err == nil || !strings.Contains(err.Error(), "duplicate external provider id") {
+			t.Fatalf("expected duplicate provider id error, got %v", err)
+		}
+	})
 }

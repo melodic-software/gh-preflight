@@ -58,3 +58,38 @@ func ResolvePath(baseDir string, rawPath string) string {
 	}
 	return filepath.Join(baseDir, rawPath)
 }
+
+// CanonicalPath returns an absolute, symlink-resolved, cleaned filesystem path
+// suitable for trust comparisons.
+func CanonicalPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return filepath.Clean(trimmed)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
+}
+
+// IsRepoTrusted reports whether repoRoot is explicitly trusted via trustRepoProviders
+// or via a canonical-path match against trustedRepos.
+func IsRepoTrusted(repoRoot string, trustRepoProviders bool, trustedRepos []string) bool {
+	if trustRepoProviders {
+		return true
+	}
+	targetRoot := CanonicalPath(repoRoot)
+	if targetRoot == "" {
+		return false
+	}
+	for _, allowed := range trustedRepos {
+		if targetRoot == CanonicalPath(allowed) {
+			return true
+		}
+	}
+	return false
+}

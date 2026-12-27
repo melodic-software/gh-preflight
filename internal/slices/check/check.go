@@ -7,24 +7,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/melodic-software/gh-preflight/internal/app/checkrunner"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
 const (
-	minParallelChecks = 8
-	maxParallelChecks = 16
-	maxSlowestToList  = 3
-	envBudgetMs       = "GH_PREFLIGHT_BUDGET_MS"
-	budgetCheckID     = "preflight-budget"
-	usageText         = `Usage: gh preflight check [-C <dir>] [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--budget-ms <ms>] [--trust-repo-providers] [--json]
+	envBudgetMs = "GH_PREFLIGHT_BUDGET_MS"
+	usageText   = `Usage: gh preflight check [-C <dir>] [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--budget-ms <ms>] [--trust-repo-providers] [--json]
 
 Run change-scoped or full repository preflight checks in parallel.
 
@@ -36,14 +29,11 @@ Flags:
   --only <id1,id2>         Comma-separated allowlist of check IDs to run
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip
   --budget-ms <ms>         Advisory latency budget in milliseconds (or GH_PREFLIGHT_BUDGET_MS)
-  --trust-repo-providers   Allow execution of external providers declared in repository .preflight.json
+  --trust-repo-providers   Allow execution of external providers declared in repository .preflight.json (or GH_PREFLIGHT_TRUST_REPO_PROVIDERS)
   --json                   Emit machine-readable JSON output
   -h, --help               Show this help message
 `
 )
-
-// ProviderBuilder constructs all built-in and external CheckProviders for a loaded config.
-type ProviderBuilder func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider
 
 // Options holds normalized parameters for executing preflight checks.
 type Options struct {
@@ -60,13 +50,14 @@ type Options struct {
 
 // CommandDeps bundles the ports required by the `check` vertical slice.
 type CommandDeps struct {
-	Describer     domain.ContractDescriber
-	Detector      domain.ChangeDetector
-	BuildProvider ProviderBuilder
-	Renderer      domain.DiagnosticRenderer
-	Stdout        io.Writer
-	Stderr        io.Writer
-	WorkDir       string
+	Describer          domain.ContractDescriber
+	Detector           domain.ChangeDetector
+	BuildProvider      domain.ProviderBuilder
+	Renderer           domain.DiagnosticRenderer
+	Stdout             io.Writer
+	Stderr             io.Writer
+	WorkDir            string
+	TrustRepoProviders bool
 }
 
 // RunCLI executes the `gh preflight check` CLI command.
@@ -146,7 +137,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Only:               splitCSV(onlyRaw),
 		Skip:               splitCSV(skipRaw),
 		BudgetMs:           budgetMs,
-		TrustRepoProviders: trustRepoProviders,
+		TrustRepoProviders: trustRepoProviders || deps.TrustRepoProviders,
 	}, deps)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", err)
@@ -163,125 +154,26 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	return domain.ExitOK
 }
 
-// Execute runs the change-scoped parallel check dispatcher and returns a deterministic RunSummary.
+// Execute loads repository configuration and runs the parallel check dispatcher.
 func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSummary, error) {
-	profile := opts.Profile
-	if profile == "" {
-		profile = domain.ProfileFast
-	}
-
 	cfg, err := deps.Describer.Load(opts.RepoDir)
 	if err != nil {
 		return domain.RunSummary{}, err
 	}
 
-	var files []string
-	var resolvedBase string
-	if opts.ChangedOnly {
-		files, resolvedBase, err = deps.Detector.ChangedFiles(ctx, cfg.RepoRoot, opts.BaseRef)
-	} else {
-		files, err = deps.Detector.AllTrackedFiles(ctx, cfg.RepoRoot)
-	}
-	if err != nil {
-		return domain.RunSummary{}, err
-	}
-
-	repoCtx := domain.RepoContext{
-		RepoRoot:           cfg.RepoRoot,
-		Profile:            profile,
-		TrustRepoProviders: opts.TrustRepoProviders,
-		TrustedRepos:       cfg.TrustedRepos,
+	return checkrunner.Execute(ctx, cfg, checkrunner.Options{
+		ChangedOnly:        opts.ChangedOnly,
+		BaseRef:            opts.BaseRef,
+		Profile:            opts.Profile,
+		Only:               opts.Only,
+		Skip:               opts.Skip,
+		BudgetMs:           opts.BudgetMs,
+		TrustRepoProviders: opts.TrustRepoProviders || deps.TrustRepoProviders,
 		Env:                opts.Env,
-		Checks:             cfg.Automation.Checks,
-	}
-
-	providers := deps.BuildProvider(cfg, repoCtx)
-	onlySet := toSet(opts.Only)
-	skipSet := toSet(opts.Skip)
-	disabledSet := toSet(cfg.DefaultDisabled)
-
-	selected := make([]domain.CheckProvider, 0, len(providers))
-	for _, provider := range providers {
-		desc := provider.Descriptor()
-		if len(onlySet) > 0 {
-			if _, ok := onlySet[desc.ID]; !ok {
-				continue
-			}
-		} else {
-			if _, disabled := disabledSet[desc.ID]; disabled {
-				continue
-			}
-			if !supportsProfile(desc.Profiles, profile) {
-				continue
-			}
-		}
-		if _, skipped := skipSet[desc.ID]; skipped {
-			continue
-		}
-		selected = append(selected, provider)
-	}
-
-	runStarted := time.Now()
-	results := make([]domain.CheckResult, len(selected))
-	sem := make(chan struct{}, resolveParallelism())
-	var wg sync.WaitGroup
-
-	for i, provider := range selected {
-		wg.Add(1)
-		go func(idx int, p domain.CheckProvider) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			results[idx] = executeProvider(ctx, p, files, repoCtx)
-		}(i, provider)
-	}
-	wg.Wait()
-	totalDurationMs := time.Since(runStarted).Milliseconds()
-
-	sort.SliceStable(results, func(i, j int) bool {
-		return results[i].CheckID < results[j].CheckID
+	}, checkrunner.Deps{
+		Detector:      deps.Detector,
+		BuildProvider: deps.BuildProvider,
 	})
-
-	allDiags := make([]domain.Diagnostic, 0)
-	for i := range results {
-		if results[i].Diagnostics == nil {
-			results[i].Diagnostics = []domain.Diagnostic{}
-		}
-		domain.SortDiagnostics(results[i].Diagnostics)
-		allDiags = append(allDiags, results[i].Diagnostics...)
-	}
-
-	budgetExceeded := opts.BudgetMs > 0 && totalDurationMs > opts.BudgetMs
-	if budgetExceeded {
-		allDiags = append(allDiags, buildBudgetDiagnostic(totalDurationMs, opts.BudgetMs, results))
-	}
-	domain.SortDiagnostics(allDiags)
-
-	return domain.RunSummary{
-		SchemaVersion:  domain.SchemaVersionOutput,
-		OK:             !domain.HasBlockingDiagnostics(allDiags),
-		RepoRoot:       cfg.RepoRoot,
-		Profile:        profile,
-		ChangedOnly:    opts.ChangedOnly,
-		BaseRef:        resolvedBase,
-		FileCount:      len(files),
-		DurationMs:     totalDurationMs,
-		BudgetMs:       opts.BudgetMs,
-		BudgetExceeded: budgetExceeded,
-		Results:        results,
-		Diagnostics:    allDiags,
-	}, nil
-}
-
-func resolveParallelism() int {
-	cpus := runtime.NumCPU()
-	if cpus < minParallelChecks {
-		return minParallelChecks
-	}
-	if cpus > maxParallelChecks {
-		return maxParallelChecks
-	}
-	return cpus
 }
 
 func resolveEnvBudgetMs() int64 {
@@ -296,118 +188,6 @@ func resolveEnvBudgetMs() int64 {
 	return parsed
 }
 
-func buildBudgetDiagnostic(totalMs int64, budgetMs int64, results []domain.CheckResult) domain.Diagnostic {
-	ranked := make([]domain.CheckResult, 0, len(results))
-	for _, r := range results {
-		if r.Status != domain.StatusSkipped && r.DurationMs > 0 {
-			ranked = append(ranked, r)
-		}
-	}
-	sort.SliceStable(ranked, func(i, j int) bool {
-		return ranked[i].DurationMs > ranked[j].DurationMs
-	})
-	limit := len(ranked)
-	if limit > maxSlowestToList {
-		limit = maxSlowestToList
-	}
-	slowest := make([]string, 0, limit)
-	for i := 0; i < limit; i++ {
-		slowest = append(slowest, fmt.Sprintf("%s (%dms)", ranked[i].CheckID, ranked[i].DurationMs))
-	}
-	detail := ""
-	if len(slowest) > 0 {
-		detail = fmt.Sprintf(" Slowest: %s.", strings.Join(slowest, ", "))
-	}
-	return domain.Diagnostic{
-		CheckID:     budgetCheckID,
-		Rule:        domain.RuleLatencyBudgetExceeded,
-		Severity:    domain.SeverityWarning,
-		Message:     fmt.Sprintf("Preflight checks took %dms, exceeding the %dms latency budget.%s", totalMs, budgetMs, detail),
-		Remediation: "Move slow checks to the 'full' profile or narrow their matchGlobs to keep local hooks within budget.",
-	}
-}
-
-func executeProvider(ctx context.Context, provider domain.CheckProvider, files []string, repoCtx domain.RepoContext) domain.CheckResult {
-	desc := provider.Descriptor()
-	matched := provider.MatchFiles(files)
-	if len(matched) == 0 {
-		return domain.CheckResult{
-			CheckID:      desc.ID,
-			Status:       domain.StatusSkipped,
-			Reason:       "no matching files",
-			MatchedFiles: 0,
-			Diagnostics:  []domain.Diagnostic{},
-		}
-	}
-
-	probe := provider.Probe(ctx, repoCtx)
-	if !probe.Available {
-		return domain.CheckResult{
-			CheckID:      desc.ID,
-			Status:       domain.StatusSkipped,
-			Reason:       probe.Reason,
-			Remediation:  probe.Remediation,
-			MatchedFiles: len(matched),
-			Diagnostics:  []domain.Diagnostic{},
-		}
-	}
-
-	started := time.Now()
-	diags, err := provider.Run(ctx, matched, repoCtx)
-	elapsedMs := time.Since(started).Milliseconds()
-
-	if err != nil {
-		var capErr *domain.CapabilityUnavailableError
-		if errors.As(err, &capErr) {
-			return domain.CheckResult{
-				CheckID:      desc.ID,
-				Status:       domain.StatusSkipped,
-				Reason:       capErr.Reason,
-				Remediation:  capErr.Remediation,
-				MatchedFiles: len(matched),
-				DurationMs:   elapsedMs,
-				Diagnostics:  []domain.Diagnostic{},
-			}
-		}
-		errDiag := domain.Diagnostic{
-			CheckID:  desc.ID,
-			Severity: domain.SeverityError,
-			Message:  fmt.Sprintf("check execution error: %v", err),
-		}
-		return domain.CheckResult{
-			CheckID:      desc.ID,
-			Status:       domain.StatusFailed,
-			MatchedFiles: len(matched),
-			DurationMs:   elapsedMs,
-			Diagnostics:  []domain.Diagnostic{errDiag},
-		}
-	}
-
-	status := domain.StatusPassed
-	if domain.HasBlockingDiagnostics(diags) {
-		status = domain.StatusFailed
-	}
-	if diags == nil {
-		diags = []domain.Diagnostic{}
-	}
-	return domain.CheckResult{
-		CheckID:      desc.ID,
-		Status:       status,
-		MatchedFiles: len(matched),
-		DurationMs:   elapsedMs,
-		Diagnostics:  diags,
-	}
-}
-
-func supportsProfile(profiles []domain.Profile, target domain.Profile) bool {
-	for _, p := range profiles {
-		if p == target {
-			return true
-		}
-	}
-	return false
-}
-
 func splitCSV(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -420,15 +200,4 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
-}
-
-func toSet(items []string) map[string]struct{} {
-	if len(items) == 0 {
-		return nil
-	}
-	set := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		set[item] = struct{}{}
-	}
-	return set
 }

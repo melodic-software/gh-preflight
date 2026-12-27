@@ -150,6 +150,52 @@ func TestDescribeProjectsAutomationAndBindings(t *testing.T) {
 	}
 }
 
+func TestDescribeRendersAcceptsRevertDisallowedAndHonorsDepsTrust(t *testing.T) {
+	repo := t.TempDir()
+	preflightJSON := `{
+  "schemaVersion": "preflight.provider.v1",
+  "prContract": {
+    "types": ["feat", "fix"],
+    "acceptsRevert": false
+  },
+  "providers": [
+    { "id": "repo-custom", "command": ["true"], "matchGlobs": ["**/*"] }
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(repo, ".preflight.json"), []byte(preflightJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(repo, "nonexistent-user.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	var capturedTrust bool
+	builder := func(_ domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider {
+		capturedTrust = repoCtx.TrustRepoProviders
+		return nil
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := describe.RunCLI([]string{"--repo", repo}, describe.CommandDeps{
+		Describer:          loader,
+		BuildProvider:      builder,
+		Renderer:           renderer.New(),
+		Stdout:             &stdout,
+		Stderr:             &stderr,
+		WorkDir:            repo,
+		TrustRepoProviders: true,
+	})
+	if code != domain.ExitOK {
+		t.Fatalf("describe exit=%d stderr=%s", code, stderr.String())
+	}
+	if !capturedTrust {
+		t.Fatalf("expected TrustRepoProviders=true from CommandDeps propagated to RepoContext")
+	}
+	if !strings.Contains(stdout.String(), `Revert "..." disallowed`) {
+		t.Fatalf("expected Revert disallowed in describe output:\n%s", stdout.String())
+	}
+}
+
 func BenchmarkDescribe(b *testing.B) {
 	repo := b.TempDir()
 	_ = os.MkdirAll(filepath.Join(repo, ".github"), 0o755)

@@ -1,16 +1,14 @@
-package prcontract
+package domain
 
 import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 // Diagnostic check and rule identifiers for PR contract validation.
 const (
-	CheckID = "pr-contract"
+	PRContractCheckID = "pr-contract"
 
 	RuleTitleEmpty            = "title-empty"
 	RuleTitleNotConventional  = "title-not-conventional"
@@ -29,6 +27,7 @@ var (
 	sectionBoundaryRegex  = regexp.MustCompile(`^#{1,2}\s+\S`)
 	stemESEndingRegex     = regexp.MustCompile(`(?:x|ch|sh|ss|zz)$`)
 	spaceRunRegex         = regexp.MustCompile(` +`)
+	htmlCommentBlockRegex = regexp.MustCompile(`(?s)<!--.*?-->`)
 )
 
 // NegatedCloserMatch captures a closing keyword negated in the same clause.
@@ -45,41 +44,41 @@ type LinkageAnalysis struct {
 	NegatedMatches []NegatedCloserMatch
 }
 
-// Input holds the PR title and body to validate.
-type Input struct {
+// PullRequestInput holds the PR title and body to validate.
+type PullRequestInput struct {
 	Title string
 	Body  string
 }
 
-// Validate checks PR title and body against the effective PullRequestContract.
-func Validate(input Input, contract domain.PullRequestContract) ([]domain.Diagnostic, error) {
-	titleDiags, err := ValidateTitle(input.Title, contract.Title)
+// ValidatePullRequest checks PR title and body against the effective PullRequestContract.
+func ValidatePullRequest(input PullRequestInput, contract PullRequestContract) ([]Diagnostic, error) {
+	titleDiags, err := ValidatePRTitle(input.Title, contract.Title)
 	if err != nil {
 		return nil, err
 	}
-	bodyDiags, err := ValidateBody(input.Body, contract.Body)
+	bodyDiags, err := ValidatePRBody(input.Body, contract.Body)
 	if err != nil {
 		return nil, err
 	}
-	all := make([]domain.Diagnostic, 0, len(titleDiags)+len(bodyDiags))
+	all := make([]Diagnostic, 0, len(titleDiags)+len(bodyDiags))
 	all = append(all, titleDiags...)
 	all = append(all, bodyDiags...)
-	domain.SortDiagnostics(all)
+	SortDiagnostics(all)
 	return all, nil
 }
 
-// ValidateTitle validates a PR title against TitleContract.
-func ValidateTitle(title string, contract domain.TitleContract) ([]domain.Diagnostic, error) {
-	if contract.Mode == domain.TitleModeOff {
+// ValidatePRTitle validates a PR title against TitleContract.
+func ValidatePRTitle(title string, contract TitleContract) ([]Diagnostic, error) {
+	if contract.Mode == TitleModeOff {
 		return nil, nil
 	}
 	trimmed := strings.TrimSpace(title)
 	if trimmed == "" {
-		return []domain.Diagnostic{
+		return []Diagnostic{
 			{
-				CheckID:     CheckID,
+				CheckID:     PRContractCheckID,
 				Rule:        RuleTitleEmpty,
-				Severity:    domain.SeverityError,
+				Severity:    SeverityError,
 				Message:     "PR title must not be empty.",
 				Remediation: "Provide a descriptive Conventional Commits title (e.g. feat: add preflight check).",
 			},
@@ -95,11 +94,11 @@ func ValidateTitle(title string, contract domain.TitleContract) ([]domain.Diagno
 	}
 
 	if contract.CustomPattern != "" {
-		return []domain.Diagnostic{
+		return []Diagnostic{
 			{
-				CheckID:     CheckID,
+				CheckID:     PRContractCheckID,
 				Rule:        RuleTitleNotConventional,
-				Severity:    domain.SeverityError,
+				Severity:    SeverityError,
 				Message:     fmt.Sprintf("PR title must match repository title pattern: %s.", contract.CustomPattern),
 				Remediation: "Update the PR title to match the configured repository pattern.",
 			},
@@ -107,35 +106,39 @@ func ValidateTitle(title string, contract domain.TitleContract) ([]domain.Diagno
 	}
 
 	allowed := strings.Join(contract.AllowedTypes, ", ")
-	return []domain.Diagnostic{
+	msg := fmt.Sprintf(`PR title must follow Conventional Commits with an allowed type (%s).`, allowed)
+	if contract.AcceptsRevert {
+		msg = fmt.Sprintf(`PR title must follow Conventional Commits with an allowed type (%s) or Revert "...".`, allowed)
+	}
+	return []Diagnostic{
 		{
-			CheckID:     CheckID,
+			CheckID:     PRContractCheckID,
 			Rule:        RuleTitleNotConventional,
-			Severity:    domain.SeverityError,
-			Message:     fmt.Sprintf(`PR title must follow Conventional Commits with an allowed type (%s) or Revert "...".`, allowed),
+			Severity:    SeverityError,
+			Message:     msg,
 			Remediation: fmt.Sprintf("Use `<type>(<scope>): <summary>` with one of: %s.", allowed),
 		},
 	}, nil
 }
 
-// ValidateBody validates PR body sections, issue linkage, and negated closing keywords.
-func ValidateBody(body string, contract domain.BodyContract) ([]domain.Diagnostic, error) {
-	rendered := domain.MaskNonRendered(body)
-	var diags []domain.Diagnostic
+// ValidatePRBody validates PR body sections, issue linkage, and negated closing keywords.
+func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
+	rendered := MaskNonRendered(body)
+	var diags []Diagnostic
 
 	diags = append(diags, validateSections(rendered, body, contract)...)
 
-	if contract.LinkageMode != domain.LinkModeOff {
+	if contract.LinkageMode != LinkModeOff {
 		analysis, err := AnalyzeRenderedBodyLinkage(rendered, contract)
 		if err != nil {
 			return nil, err
 		}
 
 		for _, neg := range analysis.NegatedMatches {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
+			diags = append(diags, Diagnostic{
+				CheckID:     PRContractCheckID,
 				Rule:        RuleNegatedClosingKeyword,
-				Severity:    domain.SeverityError,
+				Severity:    SeverityError,
 				Message:     fmt.Sprintf(`Negated closing reference "%s" (trigger "%s"); use a non-closing marker (Refs: #N) instead.`, neg.Reference, neg.Trigger),
 				Remediation: "Replace the negated closing keyword with `Refs: #N` or `Relates to: #N`.",
 			})
@@ -155,12 +158,12 @@ func ValidateBody(body string, contract domain.BodyContract) ([]domain.Diagnosti
 			if len(contract.NoIssueMarkers) > 0 {
 				escapeMarker = contract.NoIssueMarkers[0]
 			}
-			missingSeverity := domain.SeverityError
-			if contract.LinkageMode == domain.LinkModeAdvisory {
-				missingSeverity = domain.SeverityWarning
+			missingSeverity := SeverityError
+			if contract.LinkageMode == LinkModeAdvisory {
+				missingSeverity = SeverityWarning
 			}
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
+			diags = append(diags, Diagnostic{
+				CheckID:     PRContractCheckID,
 				Rule:        RuleClosingKeywordMissing,
 				Severity:    missingSeverity,
 				Message:     fmt.Sprintf(`Missing a native closing keyword (%s #N)%s. If this PR closes no GitHub issue, state "%s" in the body instead.`, keywords, nonClosingHint, escapeMarker),
@@ -173,7 +176,7 @@ func ValidateBody(body string, contract domain.BodyContract) ([]domain.Diagnosti
 }
 
 // AnalyzeRenderedBodyLinkage inspects already-masked PR body text for linkage signals.
-func AnalyzeRenderedBodyLinkage(rendered string, contract domain.BodyContract) (LinkageAnalysis, error) {
+func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (LinkageAnalysis, error) {
 	issueRef := defaultIssueRefPattern
 	if strings.TrimSpace(contract.IssueRefPattern) != "" {
 		issueRef = strings.TrimSpace(contract.IssueRefPattern)
@@ -235,7 +238,71 @@ func AnalyzeRenderedBodyLinkage(rendered string, contract domain.BodyContract) (
 	return result, nil
 }
 
-func buildTitlePattern(contract domain.TitleContract) (*regexp.Regexp, error) {
+// ScaffoldPRBody builds a contract-compliant Markdown PR body skeleton from BodyContract.
+// Guidance comments are rendered as HTML comments so an unfilled scaffold still fails
+// empty-section validation until concrete content is added.
+func ScaffoldPRBody(contract BodyContract) string {
+	var b strings.Builder
+
+	if contract.LinkageMode != LinkModeOff {
+		b.WriteString(formatLinkageHint(contract))
+		b.WriteString("\n")
+		if len(contract.RequiredSections) > 0 {
+			b.WriteByte('\n')
+		}
+	}
+
+	for i, section := range contract.RequiredSections {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "## %s\n", section)
+		if guidance := strings.TrimSpace(contract.SectionGuidance[section]); guidance != "" {
+			b.WriteByte('\n')
+			writeGuidanceComment(&b, guidance)
+		}
+		b.WriteByte('\n')
+	}
+
+	return b.String()
+}
+
+func formatLinkageHint(contract BodyContract) string {
+	var parts []string
+	if len(contract.ClosingKeywords) > 0 {
+		parts = append(parts, fmt.Sprintf("%s #N", contract.ClosingKeywords[0]))
+	}
+	if len(contract.NonClosingMarkers) > 0 {
+		parts = append(parts, fmt.Sprintf("%s: #N", contract.NonClosingMarkers[0]))
+	}
+	if len(contract.NoIssueMarkers) > 0 {
+		parts = append(parts, fmt.Sprintf("%q", contract.NoIssueMarkers[0]))
+	}
+	if len(parts) == 0 {
+		return "<!-- Link an issue on the first line. -->"
+	}
+	return fmt.Sprintf("<!-- First line: %s -->", strings.Join(parts, ", "))
+}
+
+func writeGuidanceComment(b *strings.Builder, guidance string) {
+	lines := strings.Split(strings.ReplaceAll(guidance, "\r\n", "\n"), "\n")
+	if len(lines) == 1 {
+		fmt.Fprintf(b, "<!-- %s -->\n", strings.TrimSpace(lines[0]))
+		return
+	}
+	b.WriteString("<!--\n")
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			b.WriteByte('\n')
+			continue
+		}
+		fmt.Fprintf(b, "%s\n", trimmed)
+	}
+	b.WriteString("-->\n")
+}
+
+func buildTitlePattern(contract TitleContract) (*regexp.Regexp, error) {
 	if contract.CustomPattern != "" {
 		compiled, err := regexp.Compile(contract.CustomPattern)
 		if err != nil {
@@ -251,7 +318,12 @@ func buildTitlePattern(contract domain.TitleContract) (*regexp.Regexp, error) {
 	if contract.RequireScope {
 		scope = `\([^)]+\)`
 	}
-	expr := fmt.Sprintf(`^(?:(?:%s)%s!?: +\S.*|Revert "[^\s"].*)$`, strings.Join(types, "|"), scope)
+	var expr string
+	if contract.AcceptsRevert {
+		expr = fmt.Sprintf(`^(?:(?:%s)%s!?: +\S.*|Revert "[^\s"].*)$`, strings.Join(types, "|"), scope)
+	} else {
+		expr = fmt.Sprintf(`^(?:%s)%s!?: +\S.*$`, strings.Join(types, "|"), scope)
+	}
 	compiled, err := regexp.Compile(expr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile title pattern: %w", err)
@@ -259,23 +331,23 @@ func buildTitlePattern(contract domain.TitleContract) (*regexp.Regexp, error) {
 	return compiled, nil
 }
 
-func validateSections(rendered string, rawBody string, contract domain.BodyContract) []domain.Diagnostic {
-	var diags []domain.Diagnostic
+func validateSections(rendered string, rawBody string, contract BodyContract) []Diagnostic {
+	var diags []Diagnostic
 	for _, section := range contract.RequiredSections {
 		content, found := extractSection(rendered, rawBody, section)
 		if !found {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
+			diags = append(diags, Diagnostic{
+				CheckID:     PRContractCheckID,
 				Rule:        RuleSectionMissing,
-				Severity:    domain.SeverityError,
+				Severity:    SeverityError,
 				Message:     fmt.Sprintf(`Missing a "## %s" section.`, section),
 				Remediation: fmt.Sprintf(`Add a non-empty "## %s" section to the PR body.`, section),
 			})
 		} else if content == "" {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
+			diags = append(diags, Diagnostic{
+				CheckID:     PRContractCheckID,
 				Rule:        RuleSectionEmpty,
-				Severity:    domain.SeverityError,
+				Severity:    SeverityError,
 				Message:     fmt.Sprintf(`The "## %s" section is empty.`, section),
 				Remediation: fmt.Sprintf(`Fill in the "## %s" section before opening the PR.`, section),
 			})
@@ -284,10 +356,10 @@ func validateSections(rendered string, rawBody string, contract domain.BodyContr
 	for _, section := range contract.OptionalSections {
 		content, found := extractSection(rendered, rawBody, section)
 		if found && content == "" {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
+			diags = append(diags, Diagnostic{
+				CheckID:     PRContractCheckID,
 				Rule:        RuleSectionEmpty,
-				Severity:    domain.SeverityError,
+				Severity:    SeverityError,
 				Message:     fmt.Sprintf(`The "## %s" section is empty.`, section),
 				Remediation: fmt.Sprintf(`Either populate "## %s" or omit the optional section.`, section),
 			})
@@ -295,8 +367,6 @@ func validateSections(rendered string, rawBody string, contract domain.BodyContr
 	}
 	return diags
 }
-
-var htmlCommentBlockRegex = regexp.MustCompile(`(?s)<!--.*?-->`)
 
 func extractSection(rendered string, rawBody string, heading string) (string, bool) {
 	headingRe := regexp.MustCompile(`(?i)^##\s+` + regexp.QuoteMeta(heading) + `$`)
@@ -406,7 +476,7 @@ type normalizedNegation struct {
 	wordWindow      int
 }
 
-func normalizeNegationConfig(cfg domain.NegatedCloserContract) normalizedNegation {
+func normalizeNegationConfig(cfg NegatedCloserContract) normalizedNegation {
 	words := make(map[string]struct{}, len(cfg.TriggerWords))
 	for _, w := range cfg.TriggerWords {
 		words[strings.ToLower(w)] = struct{}{}
@@ -421,7 +491,7 @@ func normalizeNegationConfig(cfg domain.NegatedCloserContract) normalizedNegatio
 	}
 	window := cfg.WordWindow
 	if window <= 0 {
-		window = domain.DefaultNegatedWordWindow
+		window = DefaultNegatedWordWindow
 	}
 	return normalizedNegation{
 		triggerWords:    words,

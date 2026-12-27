@@ -57,24 +57,26 @@ func NewLoader() *Loader {
 }
 
 type prContractOverride struct {
-	TitleMode         string   `json:"titleMode,omitempty"`
-	Types             []string `json:"types,omitempty"`
-	RequireScope      *bool    `json:"requireScope,omitempty"`
-	CustomPattern     string   `json:"customPattern,omitempty"`
-	RequiredSections  []string `json:"requiredSections,omitempty"`
-	OptionalSections  []string `json:"optionalSections,omitempty"`
-	BriefingMaxLines  *int     `json:"briefingMaxLines,omitempty"`
-	ClosingKeywords   []string `json:"closingKeywords,omitempty"`
-	NonClosingMarkers []string `json:"nonClosingMarkers,omitempty"`
-	NoIssueMarkers    []string `json:"noIssueMarkers,omitempty"`
-	IssueRefPattern   string   `json:"issueRefPattern,omitempty"`
-	LinkageMode       string   `json:"linkageMode,omitempty"`
-	Draft             string   `json:"draft,omitempty"`
-	HoldLabel         string   `json:"holdLabel,omitempty"`
-	EnforceHoldLabel  *bool    `json:"enforceHoldLabel,omitempty"`
-	DoNotMergeLabel   string   `json:"doNotMergeLabel,omitempty"`
-	AllowForks        *bool    `json:"allowForks,omitempty"`
-	ExemptAuthors     []string `json:"exemptAuthors,omitempty"`
+	TitleMode         string                  `json:"titleMode,omitempty"`
+	Types             []string                `json:"types,omitempty"`
+	RequireScope      *bool                   `json:"requireScope,omitempty"`
+	CustomPattern     string                  `json:"customPattern,omitempty"`
+	AcceptsRevert     *bool                   `json:"acceptsRevert,omitempty"`
+	RequiredSections  []string                `json:"requiredSections,omitempty"`
+	OptionalSections  []string                `json:"optionalSections,omitempty"`
+	BriefingMaxLines  *int                    `json:"briefingMaxLines,omitempty"`
+	ClosingKeywords   []string                `json:"closingKeywords,omitempty"`
+	NonClosingMarkers []string                `json:"nonClosingMarkers,omitempty"`
+	NoIssueMarkers    []string                `json:"noIssueMarkers,omitempty"`
+	NegatedClosers    *prPolicyNegatedClosers `json:"negatedClosers,omitempty"`
+	IssueRefPattern   string                  `json:"issueRefPattern,omitempty"`
+	LinkageMode       string                  `json:"linkageMode,omitempty"`
+	Draft             string                  `json:"draft,omitempty"`
+	HoldLabel         string                  `json:"holdLabel,omitempty"`
+	EnforceHoldLabel  *bool                   `json:"enforceHoldLabel,omitempty"`
+	DoNotMergeLabel   string                  `json:"doNotMergeLabel,omitempty"`
+	AllowForks        *bool                   `json:"allowForks,omitempty"`
+	ExemptAuthors     []string                `json:"exemptAuthors,omitempty"`
 }
 
 type repoPreflightFile struct {
@@ -164,6 +166,9 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 	}
 
 	mergeEnvironment(&cfg, envCfg)
+	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
+		return domain.PreflightConfig{}, err
+	}
 	return cfg, nil
 }
 
@@ -235,6 +240,7 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 		cfg.DefaultDisabled = append(cfg.DefaultDisabled, repoFile.DisabledChecks...)
 	}
 	for _, spec := range repoFile.Providers {
+		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceRepo
 		spec.ProviderDir = repoRoot
 		spec.ManifestPath = preflightPath
@@ -321,6 +327,7 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 
 	configDir := filepath.Dir(configPath)
 	for _, spec := range userCfg.Providers {
+		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceUser
 		if spec.ProviderDir == "" {
 			spec.ProviderDir = configDir
@@ -442,6 +449,7 @@ func loadProviderManifest(manifestPath string, source domain.ExternalProviderSou
 	dir := filepath.Dir(manifestPath)
 	specs := make([]domain.ExternalProviderSpec, 0, len(manifest.Providers))
 	for _, spec := range manifest.Providers {
+		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = source
 		if spec.ProviderDir == "" {
 			spec.ProviderDir = dir
@@ -479,6 +487,9 @@ func applyPRContractOverride(contract *domain.PullRequestContract, ov *prContrac
 	if strings.TrimSpace(ov.CustomPattern) != "" {
 		applyTitlePattern(&contract.Title, strings.TrimSpace(ov.CustomPattern), source+".customPattern")
 	}
+	if ov.AcceptsRevert != nil {
+		contract.Title.AcceptsRevert = *ov.AcceptsRevert
+	}
 
 	if ov.RequiredSections != nil {
 		contract.Body.RequiredSections = cleanStringSlice(ov.RequiredSections)
@@ -499,6 +510,7 @@ func applyPRContractOverride(contract *domain.PullRequestContract, ov *prContrac
 	if ni := cleanStringSlice(ov.NoIssueMarkers); len(ni) > 0 {
 		contract.Body.NoIssueMarkers = ni
 	}
+	applyNegatedClosers(&contract.Body.NegatedClosers, ov.NegatedClosers)
 	if strings.TrimSpace(ov.IssueRefPattern) != "" {
 		contract.Body.IssueRefPattern = strings.TrimSpace(ov.IssueRefPattern)
 	}
@@ -654,7 +666,29 @@ func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader
 		return domain.PreflightConfig{}, err
 	}
 	mergeEnvironment(&cfg, envCfg)
+	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
+		return domain.PreflightConfig{}, err
+	}
 	return cfg, nil
+}
+
+func validateExternalProviders(specs []domain.ExternalProviderSpec) error {
+	seen := make(map[string]string, len(specs))
+	for i, spec := range specs {
+		id := strings.TrimSpace(spec.ID)
+		manifest := spec.ManifestPath
+		if manifest == "" {
+			manifest = string(spec.Source)
+		}
+		if id == "" {
+			return fmt.Errorf("external provider at index %d in %s has empty id", i, manifest)
+		}
+		if prev, exists := seen[id]; exists {
+			return fmt.Errorf("duplicate external provider id %q declared in %s and %s", id, prev, manifest)
+		}
+		seen[id] = manifest
+	}
+	return nil
 }
 
 // LoadRemoteConfig layers PR contract and automation configuration for a remote owner/repo

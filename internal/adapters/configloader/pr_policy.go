@@ -10,14 +10,15 @@ import (
 )
 
 type prContractPolicyFile struct {
-	SchemaVersion int                    `json:"schemaVersion,omitempty"`
-	Title         *prPolicyTitleSection  `json:"title,omitempty"`
-	Body          *prPolicyBodySection   `json:"body,omitempty"`
+	SchemaVersion int                   `json:"schemaVersion,omitempty"`
+	Title         *prPolicyTitleSection `json:"title,omitempty"`
+	Body          *prPolicyBodySection  `json:"body,omitempty"`
 }
 
 type prPolicyTitleSection struct {
-	AllowedTypes []string `json:"allowedTypes,omitempty"`
-	RequireScope *bool    `json:"requireScope,omitempty"`
+	AllowedTypes  []string `json:"allowedTypes,omitempty"`
+	RequireScope  *bool    `json:"requireScope,omitempty"`
+	AcceptsRevert *bool    `json:"acceptsRevert,omitempty"`
 }
 
 type prPolicyNegatedClosers struct {
@@ -62,6 +63,9 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 		if policy.Title.RequireScope != nil {
 			contract.Title.RequireScope = *policy.Title.RequireScope
 		}
+		if policy.Title.AcceptsRevert != nil {
+			contract.Title.AcceptsRevert = *policy.Title.AcceptsRevert
+		}
 	}
 
 	if policy.Body == nil {
@@ -96,19 +100,24 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 	if ni := cleanStringSlice(policy.Body.NoIssueMarkers); len(ni) > 0 {
 		contract.Body.NoIssueMarkers = ni
 	}
-	if nc := policy.Body.NegatedClosers; nc != nil {
-		if tw := cleanStringSlice(nc.TriggerWords); len(tw) > 0 {
-			contract.Body.NegatedClosers.TriggerWords = tw
-		}
-		if ts := cleanStringSlice(nc.TriggerSuffixes); len(ts) > 0 {
-			contract.Body.NegatedClosers.TriggerSuffixes = ts
-		}
-		if ap := cleanStringSlice(nc.AffirmativePhrases); len(ap) > 0 {
-			contract.Body.NegatedClosers.AffirmativePhrases = ap
-		}
-		if nc.WordWindow != nil && *nc.WordWindow > 0 {
-			contract.Body.NegatedClosers.WordWindow = *nc.WordWindow
-		}
+	applyNegatedClosers(&contract.Body.NegatedClosers, policy.Body.NegatedClosers)
+}
+
+func applyNegatedClosers(dst *domain.NegatedCloserContract, src *prPolicyNegatedClosers) {
+	if src == nil {
+		return
+	}
+	if src.TriggerWords != nil {
+		dst.TriggerWords = cleanStringSlice(src.TriggerWords)
+	}
+	if src.TriggerSuffixes != nil {
+		dst.TriggerSuffixes = cleanStringSlice(src.TriggerSuffixes)
+	}
+	if src.AffirmativePhrases != nil {
+		dst.AffirmativePhrases = cleanStringSlice(src.AffirmativePhrases)
+	}
+	if src.WordWindow != nil && *src.WordWindow > 0 {
+		dst.WordWindow = *src.WordWindow
 	}
 }
 

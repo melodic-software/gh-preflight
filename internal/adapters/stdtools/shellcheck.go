@@ -46,7 +46,7 @@ func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters shell script files.
 func (p *ShellCheckProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, shellcheckGlobs)
+	return domain.MatchGlobs(files, shellcheckGlobs)
 }
 
 // Probe checks whether `shellcheck` is installed on PATH.

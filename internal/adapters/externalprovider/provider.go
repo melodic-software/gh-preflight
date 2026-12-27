@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/melodic-software/gh-preflight/internal/adapters/stdtools"
 	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
 const (
@@ -23,6 +24,9 @@ const (
 
 	tokenProviderDir = "${PROVIDER_DIR}"
 	tokenRepoRoot    = "${REPO_ROOT}"
+	tokenBaseRef     = "${BASE_REF}"
+
+	envBaseRef = "GH_PREFLIGHT_BASE_REF"
 )
 
 type wireResponse struct {
@@ -77,7 +81,7 @@ func (p *Provider) MatchFiles(files []string) []string {
 		copy(out, files)
 		return out
 	}
-	return stdtools.MatchGlobs(files, p.spec.MatchGlobs)
+	return domain.MatchGlobs(files, p.spec.MatchGlobs)
 }
 
 // Probe verifies command availability for trusted providers; untrusted providers
@@ -93,8 +97,9 @@ func (p *Provider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.C
 			Remediation: fmt.Sprintf("Configure a non-empty `command` array for external provider %q.", p.spec.ID),
 		}
 	}
-	executable := expandTokens(p.spec.Command[0], p.spec.ProviderDir, repoCtx.RepoRoot)
-	if _, err := exec.LookPath(executable); err != nil {
+	executable := expandTokens(p.spec.Command[0], p.spec.ProviderDir, repoCtx.RepoRoot, repoCtx.BaseRef)
+	resolved := resolveExecutable(executable, repoCtx.RepoRoot)
+	if _, err := exec.LookPath(resolved); err != nil {
 		return domain.CapabilityProbe{
 			Available:   false,
 			Reason:      fmt.Sprintf("%s: executable %q for provider %q not found", domain.CapabilityReasonUnavailable, executable, p.spec.ID),
@@ -130,9 +135,9 @@ func (p *Provider) Run(ctx context.Context, matchedFiles []string, repoCtx domai
 		}, nil
 	}
 
-	expandedCmd := expandSlice(p.spec.Command, p.spec.ProviderDir, repoCtx.RepoRoot)
-	expandedArgs := expandSlice(p.spec.CheckArgs, p.spec.ProviderDir, repoCtx.RepoRoot)
-	bin := expandedCmd[0]
+	expandedCmd := expandSlice(p.spec.Command, p.spec.ProviderDir, repoCtx.RepoRoot, repoCtx.BaseRef)
+	expandedArgs := expandSlice(p.spec.CheckArgs, p.spec.ProviderDir, repoCtx.RepoRoot, repoCtx.BaseRef)
+	bin := resolveExecutable(expandedCmd[0], repoCtx.RepoRoot)
 	args := append(append([]string(nil), expandedCmd[1:]...), expandedArgs...)
 
 	timeout := time.Duration(p.spec.EffectiveTimeoutSeconds()) * time.Second
@@ -143,8 +148,8 @@ func (p *Provider) Run(ctx context.Context, matchedFiles []string, repoCtx domai
 	if repoCtx.RepoRoot != "" {
 		cmd.Dir = repoCtx.RepoRoot
 	}
-	if len(repoCtx.Env) > 0 {
-		cmd.Env = repoCtx.Env
+	if env := buildSubprocessEnv(repoCtx.Env, repoCtx.BaseRef); len(env) > 0 {
+		cmd.Env = env
 	}
 
 	var stdinBuf bytes.Buffer
@@ -277,44 +282,68 @@ func evaluateTrust(spec domain.ExternalProviderSpec, repoCtx domain.RepoContext)
 	if spec.Source == domain.ExternalSourceUser || spec.Source == domain.ExternalSourceEnv {
 		return true, ""
 	}
-	if repoCtx.TrustRepoProviders {
+	if workdir.IsRepoTrusted(repoCtx.RepoRoot, repoCtx.TrustRepoProviders, repoCtx.TrustedRepos) {
 		return true, ""
-	}
-	targetRoot := canonicalPath(repoCtx.RepoRoot)
-	for _, allowed := range repoCtx.TrustedRepos {
-		if targetRoot != "" && targetRoot == canonicalPath(allowed) {
-			return true, ""
-		}
 	}
 	return false, fmt.Sprintf("Refused to execute untrusted repo-local external provider %q from %s (not in trustedRepos and --trust-repo-providers not set).", spec.ID, spec.ManifestPath)
 }
 
-func canonicalPath(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+func isRelativePathCommand(cmd string) bool {
+	if cmd == "" || filepath.IsAbs(cmd) {
+		return false
 	}
-	abs, err := filepath.Abs(trimmed)
-	if err != nil {
-		return filepath.Clean(trimmed)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return filepath.Clean(abs)
+	return strings.HasPrefix(cmd, ".") || strings.ContainsRune(cmd, '/') || strings.ContainsRune(cmd, '\\')
 }
 
-func expandSlice(items []string, providerDir string, repoRoot string) []string {
+func resolveExecutable(executable string, repoRoot string) string {
+	if repoRoot != "" && isRelativePathCommand(executable) {
+		joined := filepath.Join(repoRoot, filepath.FromSlash(executable))
+		if abs, err := filepath.Abs(joined); err == nil {
+			return abs
+		}
+		return joined
+	}
+	return executable
+}
+
+func buildSubprocessEnv(baseEnv []string, baseRef string) []string {
+	trimmedRef := strings.TrimSpace(baseRef)
+	if trimmedRef == "" {
+		if len(baseEnv) == 0 {
+			return nil
+		}
+		out := make([]string, len(baseEnv))
+		copy(out, baseEnv)
+		return out
+	}
+	source := baseEnv
+	if len(source) == 0 {
+		source = os.Environ()
+	}
+	prefix := envBaseRef + "="
+	out := make([]string, 0, len(source)+1)
+	for _, kv := range source {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, prefix+trimmedRef)
+	return out
+}
+
+func expandSlice(items []string, providerDir string, repoRoot string, baseRef string) []string {
 	out := make([]string, len(items))
 	for i, item := range items {
-		out[i] = expandTokens(item, providerDir, repoRoot)
+		out[i] = expandTokens(item, providerDir, repoRoot, baseRef)
 	}
 	return out
 }
 
-func expandTokens(value string, providerDir string, repoRoot string) string {
+func expandTokens(value string, providerDir string, repoRoot string, baseRef string) string {
 	expanded := strings.ReplaceAll(value, tokenProviderDir, providerDir)
-	return strings.ReplaceAll(expanded, tokenRepoRoot, repoRoot)
+	expanded = strings.ReplaceAll(expanded, tokenRepoRoot, repoRoot)
+	return strings.ReplaceAll(expanded, tokenBaseRef, baseRef)
 }
 
 func normalizeSeverity(raw domain.Severity) domain.Severity {

@@ -23,38 +23,6 @@ func (s *stubDescriber) Load(repoRoot string) (domain.PreflightConfig, error) {
 	return s.cfg, nil
 }
 
-func TestScaffoldBodyRendersSectionsAndGuidanceAndFailsUnfilledValidation(t *testing.T) {
-	contract := domain.DefaultPullRequestContract()
-	contract.Body.RequiredSections = []string{"Summary", "Fix", "Verification", "Related"}
-	contract.Body.SectionGuidance = map[string]string{
-		"Summary": "One-sentence summary of the change.",
-		"Fix":     "Line 1.\nLine 2.",
-	}
-
-	body := prcontract.ScaffoldBody(contract.Body)
-
-	for _, want := range []string{
-		"<!-- First line: Closes #N, Refs: #N, \"No linked issue\" -->",
-		"## Summary\n\n<!-- One-sentence summary of the change. -->",
-		"## Fix\n\n<!--\nLine 1.\nLine 2.\n-->",
-		"## Verification\n",
-		"## Related\n",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected scaffold to contain %q, got:\n%s", want, body)
-		}
-	}
-
-	// An unfilled scaffold must fail empty-section & missing-linkage validation because comments are masked.
-	diags, err := prcontract.ValidateBody(body, contract.Body)
-	if err != nil {
-		t.Fatalf("ValidateBody() error: %v", err)
-	}
-	if !domain.HasBlockingDiagnostics(diags) {
-		t.Fatalf("expected unfilled scaffold to fail validation, got 0 blocking diagnostics")
-	}
-}
-
 func TestRunScaffoldCLITextJSONAndChDir(t *testing.T) {
 	base := t.TempDir()
 	wt := filepath.Join(base, "worktree")

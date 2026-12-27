@@ -43,7 +43,11 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 		if c.Title.RequireScope {
 			scopeLabel = "required"
 		}
-		fmt.Fprintf(&b, "  types: %s (scope: %s, Revert \"...\" allowed)\n", strings.Join(c.Title.AllowedTypes, ", "), scopeLabel)
+		revertLabel := `Revert "..." allowed`
+		if !c.Title.AcceptsRevert {
+			revertLabel = `Revert "..." disallowed`
+		}
+		fmt.Fprintf(&b, "  types: %s (scope: %s, %s)\n", strings.Join(c.Title.AllowedTypes, ", "), scopeLabel, revertLabel)
 	}
 
 	fmt.Fprintf(&b, "Body (linkage: %s, template: %s):\n", c.Body.LinkageMode, c.Body.TemplateSource)

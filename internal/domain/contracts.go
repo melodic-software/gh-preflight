@@ -8,12 +8,16 @@ import (
 // RepoContext carries immutable execution context passed to check providers.
 type RepoContext struct {
 	RepoRoot           string
+	BaseRef            string
 	Profile            Profile
 	TrustRepoProviders bool
 	TrustedRepos       []string
 	Env                []string
 	Checks             *AutomationChecksPolicy
 }
+
+// ProviderBuilder constructs all built-in and external CheckProviders for a loaded config.
+type ProviderBuilder func(cfg PreflightConfig, repoCtx RepoContext) []CheckProvider
 
 // CheckProvider is the core capability port for built-in and external check providers.
 type CheckProvider interface {
