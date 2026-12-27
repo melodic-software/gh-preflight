@@ -61,7 +61,6 @@ func TestRenderDescribeTextAndJSON(t *testing.T) {
 				Project:     "org/1",
 			},
 			WorkAdmission: &domain.WorkAdmissionPolicy{
-				Enabled:    true,
 				LowWater:   &lowWater,
 				HighWater:  &highWater,
 				BypassTags: []string{"urgent"},

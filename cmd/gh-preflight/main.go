@@ -18,6 +18,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/slices/check"
 	"github.com/melodic-software/gh-preflight/internal/slices/describe"
 	"github.com/melodic-software/gh-preflight/internal/slices/dispatch"
+	"github.com/melodic-software/gh-preflight/internal/slices/facts"
 	"github.com/melodic-software/gh-preflight/internal/slices/issue"
 	"github.com/melodic-software/gh-preflight/internal/slices/peers"
 	"github.com/melodic-software/gh-preflight/internal/slices/prcontract"
@@ -35,6 +36,7 @@ Global Flags:
 
 Commands:
   describe     Project effective PR contract, automation readiness, and check providers
+  facts        Print a remote repository's declared automation facts as JSON
   check        Run change-scoped or full repository preflight checks
   pr           Validate a PR title and body against the repository PR contract
   pr scaffold  Generate a contract-compliant PR body skeleton for the repository
@@ -144,6 +146,14 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			Stderr:             env.stderr,
 			WorkDir:            env.workDir,
 			TrustRepoProviders: trustRepoProviders,
+		})
+	case "facts":
+		return facts.RunCLI(ctx, args[1:], facts.CommandDeps{
+			Metadata:   dispatcher,
+			Automation: loader,
+			Files:      dispatcher,
+			Stdout:     env.stdout,
+			Stderr:     env.stderr,
 		})
 	case "check":
 		return check.RunCLI(ctx, args[1:], check.CommandDeps{

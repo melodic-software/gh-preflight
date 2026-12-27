@@ -41,7 +41,7 @@ Flags:
       --input <key=value>        Additional explicit workflow_dispatch input (repeatable)
       --watch                     Watch the dispatched run until completion via 'gh run watch --exit-status'
       --watch-timeout <duration>  Maximum duration to wait when --watch is enabled (default: 15m)
-      --watch-interval <duration> Polling interval forwarded via 'gh run watch -i' (default: 30s, or watchInterval in config.json)
+      --watch-interval <duration> Polling interval forwarded via 'gh run watch -i' (default: 90s, or watchInterval in config.json)
       --dry-run                   Validate and print dispatch payload without triggering workflow
       --json                     Emit machine-readable JSON output
   -h, --help                     Show this help message
