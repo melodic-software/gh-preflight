@@ -71,7 +71,7 @@ type shellcheckReport struct {
 	} `json:"comments"`
 }
 
-// Run executes `shellcheck --format=json1` on matched shell files.
+// Run executes `shellcheck --format=json1` on matched shell files and resolves the files they source.
 func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -92,7 +92,7 @@ func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, rep
 		FailRemediation: "Fix the reported shellcheck error or verify .shellcheckrc.",
 		SkipOnExitZero:  true,
 		BuildArgs: func(batch []string) []string {
-			return append([]string{"--format=json1", "--"}, batch...)
+			return append([]string{"--format=json1", "--external-sources", "--source-path=SCRIPTDIR", "--"}, batch...)
 		},
 		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
 			return ParseShellCheckJSON1(out.Stdout)
