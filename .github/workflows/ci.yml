@@ -5,8 +5,9 @@ on:
     types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
-  push:
-    branches: [main]
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -39,15 +40,7 @@ jobs:
         run: go test -race -count=1 ./...
 
       - name: Cross-compile matrix
-        run: |
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-            os="${target%/*}"
-            arch="${target#*/}"
-            ext=""
-            if [ "$os" = "windows" ]; then ext=".exe"; fi
-            echo "Building ${os}/${arch}..."
-            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "dist/gh-preflight-${os}-${arch}${ext}" ./cmd/gh-preflight
-          done
+        run: bash scripts/build-cross-compile.sh
 
   ci-status:
     name: CI Status
@@ -57,10 +50,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Verify test status
+        if: ${{ needs.test.result != 'success' }}
         env:
           TEST_RESULT: ${{ needs.test.result }}
         run: |
-          if [ "$TEST_RESULT" != "success" ]; then
-            echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
-            exit 1
-          fi
+          echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
+          exit 1
