@@ -162,7 +162,7 @@ func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
 		}
 	}
 	if auto.WorkAdmission != nil {
-		parts := []string{fmt.Sprintf("enabled=%t", auto.WorkAdmission.Enabled)}
+		parts := []string{fmt.Sprintf("enabled=%t", auto.WorkAdmission.IsEnabled())}
 		if auto.WorkAdmission.LowWater != nil {
 			parts = append(parts, fmt.Sprintf("lowWater=%d", *auto.WorkAdmission.LowWater))
 		}

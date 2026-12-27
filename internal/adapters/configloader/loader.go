@@ -1,7 +1,6 @@
 package configloader
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -104,6 +103,7 @@ type automationFile struct {
 	} `json:"conventions"`
 	WorkTracking  *domain.WorkTrackingPolicy         `json:"workTracking,omitempty"`
 	WorkAdmission *domain.WorkAdmissionPolicy        `json:"workAdmission,omitempty"`
+	Discovery     *domain.DiscoveryPolicy            `json:"discovery,omitempty"`
 	Stages        map[string]domain.StagePolicy      `json:"stages,omitempty"`
 	Capabilities  map[string]domain.CapabilityPolicy `json:"capabilities,omitempty"`
 }
@@ -748,32 +748,6 @@ func ParseAutomationJSON(raw []byte, source string) (domain.AutomationConfig, er
 	return buildAutomationConfig(&auto, source), nil
 }
 
-// LoadRemote implements domain.RemoteContractDescriber by loading PR contract and automation
-// configuration from a remote repository and layering local user config (without remote providers).
-func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
-	envCfg, err := l.loadEnvironment(false)
-	if err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	cfg := domain.PreflightConfig{
-		Contract: domain.DefaultPullRequestContract(),
-	}
-	if err := applyBaselinePRPolicy(&cfg, envCfg.PRContractPolicy); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	if err := layerRemoteRepositoryConfig(ctx, repo, ref, reader, &cfg); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	mergeEnvironment(&cfg, envCfg)
-	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	if err := validateWorkspaceProbeProviders(cfg.WorkspaceProbeProviders); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	return cfg, nil
-}
-
 func validateExternalProviders(specs []domain.ExternalProviderSpec) error {
 	seen := make(map[string]string, len(specs))
 	for i, spec := range specs {
@@ -812,87 +786,6 @@ func validateWorkspaceProbeProviders(specs []domain.WorkspaceProbeSpec) error {
 	return nil
 }
 
-// LoadRemoteConfig layers PR contract and automation configuration for a remote owner/repo
-// using a RemoteFileReader without touching local cwd repository files.
-// Remote .preflight.json external providers are intentionally never loaded or executed.
-func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
-	cfg := domain.PreflightConfig{
-		Contract: domain.DefaultPullRequestContract(),
-	}
-	if err := layerRemoteRepositoryConfig(ctx, repo, ref, reader, &cfg); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	return cfg, nil
-}
-
-func layerRemoteRepositoryConfig(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader, cfg *domain.PreflightConfig) error {
-	if reader == nil {
-		return nil
-	}
-
-	// 1. Optional docs/conventions/source-control.yaml.
-	if raw, found, err := reader.ReadRepoFile(ctx, repo, sourceControlYAMLPath, ref); err != nil {
-		return fmt.Errorf("read remote %s:%s: %w", repo, sourceControlYAMLPath, err)
-	} else if found {
-		if yamlPattern := parseSourceControlYAMLPattern(raw); yamlPattern != "" {
-			applyTitlePattern(&cfg.Contract.Title, yamlPattern, repo+":"+sourceControlYAMLPath)
-			cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+sourceControlYAMLPath)
-		}
-	}
-
-	// 2. Optional automation.json or .github/automation.json.
-	for _, candidate := range automationCandidates {
-		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
-		if err != nil {
-			return fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
-		}
-		if !found {
-			continue
-		}
-		if err := applyAutomationBytes(raw, repo+":"+candidate, cfg); err != nil {
-			return err
-		}
-		break
-	}
-
-	// 3. Standard GitHub PR template locations.
-	for _, candidate := range templateCandidates {
-		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
-		if err != nil {
-			return fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
-		}
-		if !found {
-			continue
-		}
-		sections := domain.ExtractTemplateSections(string(raw))
-		if len(sections) > 0 {
-			cfg.Contract.Body.RequiredSections = sections
-			cfg.Contract.Body.TemplateSource = repo + ":" + candidate
-			cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+candidate)
-		}
-		break
-	}
-
-	// 4. Optional .preflight.json PR contract override (never trusting/executing remote providers).
-	if raw, found, err := reader.ReadRepoFile(ctx, repo, repoPreflightFilename, ref); err != nil {
-		return fmt.Errorf("read remote %s:%s: %w", repo, repoPreflightFilename, err)
-	} else if found {
-		var repoFile repoPreflightFile
-		if err := json.Unmarshal(raw, &repoFile); err != nil {
-			return fmt.Errorf("parse remote %s:%s: %w", repo, repoPreflightFilename, err)
-		}
-		if repoFile.SchemaVersion != "" && repoFile.SchemaVersion != domain.SchemaVersionExternalProvider {
-			return fmt.Errorf("remote %s:%s has unsupported schemaVersion %q", repo, repoPreflightFilename, repoFile.SchemaVersion)
-		}
-		cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+repoPreflightFilename)
-		if repoFile.PRContract != nil {
-			applyPRContractOverride(&cfg.Contract, repoFile.PRContract, repo+":"+repoPreflightFilename)
-		}
-	}
-
-	return nil
-}
-
 func applyAutomationBytes(raw []byte, source string, cfg *domain.PreflightConfig) error {
 	var auto automationFile
 	if err := json.Unmarshal(raw, &auto); err != nil {
@@ -911,8 +804,9 @@ func applyAutomationBytes(raw []byte, source string, cfg *domain.PreflightConfig
 
 func buildAutomationConfig(auto *automationFile, source string) domain.AutomationConfig {
 	result := domain.AutomationConfig{
-		Present: true,
-		Source:  source,
+		Present:   true,
+		Source:    source,
+		Discovery: auto.Discovery,
 	}
 	langs := cleanStringSlice(auto.Checks.Languages)
 	prePrCmd := strings.TrimSpace(auto.Checks.PrePrCommand)

@@ -32,6 +32,29 @@ Project the effective PR contract, `automation.json` capability/stage/admission/
 gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--json]
 ```
 
+### `gh preflight facts`
+
+Print what a remote repository declares about automated work, so other tools can decide without knowing which file declares it:
+
+```bash
+gh preflight facts -R [HOST/]OWNER/REPO
+```
+
+```json
+{
+  "schemaVersion": "repository-facts.v1",
+  "repository": "acme/widget",
+  "visibility": "public",
+  "changeLimit": 2,
+  "crossRepositoryRead": false
+}
+```
+
+- `changeLimit`: the declared ceiling on open pull requests. `null` means the repository declares none or has turned the limit off, so the automation's own default applies. It never means unlimited.
+- `crossRepositoryRead`: whether automated runs may read other repositories. `false` when undeclared.
+
+A missing or unreadable repository, or a malformed policy, exits non-zero with no output.
+
 ### `gh preflight pr` & `gh preflight pr scaffold`
 
 Validate a PR title and body locally against the repository PR contract, or generate a contract-compliant Markdown body skeleton:

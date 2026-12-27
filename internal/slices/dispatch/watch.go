@@ -12,7 +12,7 @@ import (
 
 const (
 	defaultWatchTimeout  = 15 * time.Minute
-	defaultWatchInterval = 30 * time.Second
+	defaultWatchInterval = 90 * time.Second
 )
 
 func parseWatchTimeout(raw string) (time.Duration, error) {

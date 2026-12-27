@@ -61,10 +61,18 @@ func (c CapabilityPolicy) HasEffect(effect string) bool {
 
 // WorkAdmissionPolicy represents workAdmission settings in automation.json.
 type WorkAdmissionPolicy struct {
-	Enabled    bool     `json:"enabled"`
+	Enabled    *bool    `json:"enabled,omitempty"`
 	LowWater   *int     `json:"lowWater,omitempty"`
 	HighWater  *int     `json:"highWater,omitempty"`
 	BypassTags []string `json:"bypassTags,omitempty"`
+}
+
+func (w WorkAdmissionPolicy) IsEnabled() bool {
+	return w.Enabled == nil || *w.Enabled
+}
+
+type DiscoveryPolicy struct {
+	CrossRepoRead bool `json:"crossRepoRead"`
 }
 
 // WorkTrackingPolicy represents workTracking settings in automation.json.
@@ -101,6 +109,7 @@ type AutomationConfig struct {
 	Checks        *AutomationChecksPolicy     `json:"checks,omitempty"`
 	WorkTracking  *WorkTrackingPolicy         `json:"workTracking,omitempty"`
 	WorkAdmission *WorkAdmissionPolicy        `json:"workAdmission,omitempty"`
+	Discovery     *DiscoveryPolicy            `json:"discovery,omitempty"`
 	Stages        map[string]StagePolicy      `json:"stages,omitempty"`
 	Capabilities  map[string]CapabilityPolicy `json:"capabilities,omitempty"`
 }

@@ -276,7 +276,7 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	if cfg.Automation.WorkTracking == nil || cfg.Automation.WorkTracking.Provider != "github-issues" || cfg.Automation.WorkTracking.StatusField != "Work status" {
 		t.Fatalf("unexpected WorkTracking: %+v", cfg.Automation.WorkTracking)
 	}
-	if cfg.Automation.WorkAdmission == nil || !cfg.Automation.WorkAdmission.Enabled || *cfg.Automation.WorkAdmission.LowWater != 3 || *cfg.Automation.WorkAdmission.HighWater != 12 {
+	if cfg.Automation.WorkAdmission == nil || !cfg.Automation.WorkAdmission.IsEnabled() || *cfg.Automation.WorkAdmission.LowWater != 3 || *cfg.Automation.WorkAdmission.HighWater != 12 {
 		t.Fatalf("unexpected WorkAdmission: %+v", cfg.Automation.WorkAdmission)
 	}
 	if !reflect.DeepEqual(cfg.Automation.WorkAdmission.BypassTags, []string{"urgent", "security"}) {

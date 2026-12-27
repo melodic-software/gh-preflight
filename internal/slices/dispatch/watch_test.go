@@ -51,7 +51,7 @@ func TestDispatchWatchIntervalAndDuration(t *testing.T) {
 		}
 	}
 
-	t.Run("defaults interval to 30s and records DurationMs on completion", func(t *testing.T) {
+	t.Run("defaults interval to 90s and records DurationMs on completion", func(t *testing.T) {
 		disp := &fakeDispatcher{
 			runURL: "https://github.com/acme/widget/actions/runs/556680",
 			watchResult: domain.WatchRunResult{
@@ -79,15 +79,15 @@ func TestDispatchWatchIntervalAndDuration(t *testing.T) {
 		if code != domain.ExitOK {
 			t.Fatalf("default watch interval exit=%d stderr=%s", code, stderr.String())
 		}
-		if len(disp.watched) != 1 || disp.watched[0].Interval != 30*time.Second {
-			t.Fatalf("expected default 30s interval, got %+v", disp.watched)
+		if len(disp.watched) != 1 || disp.watched[0].Interval != 90*time.Second {
+			t.Fatalf("expected default 90s interval, got %+v", disp.watched)
 		}
 		var rep domain.DispatchReport
 		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
 			t.Fatalf("invalid JSON: %v", err)
 		}
-		if rep.WatchInterval != "30s" || rep.DurationMs != 1500 {
-			t.Fatalf("expected WatchInterval=30s DurationMs=1500, got %+v", rep)
+		if rep.WatchInterval != "1m30s" || rep.DurationMs != 1500 {
+			t.Fatalf("expected WatchInterval=1m30s DurationMs=1500, got %+v", rep)
 		}
 	})
 
