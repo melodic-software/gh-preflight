@@ -227,6 +227,51 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 		}
 	})
 
+	t.Run("raw --input context_repo_ids is always rejected to prevent ID spoofing", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{
+				name: "standalone raw context_repo_ids without context_repos",
+				args: []string{"--capability", "audit", "--input", "context_repo_ids=99999"},
+			},
+			{
+				name: "raw context_repo_ids paired with raw context_repos",
+				args: []string{"--capability", "audit", "--input", "context_repos=acme/public-docs", "--input", "context_repo_ids=99999"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				disp := &fakeDispatcher{
+					repoMeta: map[string]domain.RepositoryMetadata{
+						"acme/app":         {ID: 100, Visibility: "private", Private: true},
+						"acme/public-docs": {ID: 300, Visibility: "public", Private: false},
+					},
+				}
+				var stdout, stderr bytes.Buffer
+				code := dispatch.RunCLI(context.Background(), tc.args, dispatch.CommandDeps{
+					Describer:    loader,
+					SlugResolver: fakeSlugResolver{slug: "acme/app"},
+					Dispatcher:   disp,
+					Renderer:     renderer.New(),
+					Stdin:        strings.NewReader(""),
+					Stdout:       &stdout,
+					Stderr:       &stderr,
+					WorkDir:      repoDir,
+				})
+				if code != domain.ExitConfigError {
+					t.Fatalf("expected ExitConfigError for %s, got %d; stderr=%s", tc.name, code, stderr.String())
+				}
+				if !strings.Contains(stderr.String(), "cannot be set via --input") {
+					t.Fatalf("expected clear refusal message, got: %s", stderr.String())
+				}
+				if len(disp.dispatched) != 0 {
+					t.Fatalf("DispatchWorkflow must not be called on spoofed context_repo_ids")
+				}
+			})
+		}
+	})
+
 	t.Run("raw --input context_repos cannot bypass public->private guard", func(t *testing.T) {
 		disp := &fakeDispatcher{
 			repoMeta: map[string]domain.RepositoryMetadata{
@@ -460,6 +505,9 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 			"http://docs.github.com/en/actions",
 			"https://docs.github.com/a,https://docs.github.com/b",
 			"https://user:pass@docs.github.com/en",
+			"https://docs.github.com/en\tactions",
+			"https://docs.github.com/en actions",
+			"https:opaque.example/path",
 			"not-a-url",
 		}
 		for _, bad := range badURLs {
@@ -483,6 +531,35 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 			if code != domain.ExitConfigError {
 				t.Fatalf("bad prefetch URL %q exit=%d, want ExitConfigError", bad, code)
 			}
+		}
+
+		// Raw --input prefetch_urls is validated and normalized to clean \n.
+		stdout.Reset()
+		stderr.Reset()
+		code = dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml",
+			"--capability", "code-audit",
+			"--input", "prefetch_urls=  https://docs.github.com/en/actions \r\n https://developer.mozilla.org/en-US/docs/Web  ",
+			"--dry-run", "--json",
+		}, dispatch.CommandDeps{
+			Describer:    loader,
+			SlugResolver: fakeSlugResolver{slug: "acme/app"},
+			Dispatcher:   &fakeDispatcher{},
+			Renderer:     renderer.New(),
+			Stdin:        strings.NewReader(""),
+			Stdout:       &stdout,
+			Stderr:       &stderr,
+			WorkDir:      repoDir,
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("raw --input prefetch_urls normalization exit=%d stderr=%s", code, stderr.String())
+		}
+		var rawRep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rawRep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if rawRep.Inputs["prefetch_urls"] != want {
+			t.Fatalf("normalized raw prefetch_urls = %q, want %q", rawRep.Inputs["prefetch_urls"], want)
 		}
 	})
 }

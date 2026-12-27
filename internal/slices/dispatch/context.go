@@ -76,6 +76,15 @@ func normalizeContextRepos(rawItems []string, targetRepo string) ([]string, erro
 	return out, nil
 }
 
+func containsASCIIControlOrSpace(s string) bool {
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 	if len(rawItems) == 0 {
 		return nil, nil
@@ -91,14 +100,14 @@ func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 			if trimmed == "" {
 				continue
 			}
-			if strings.ContainsAny(trimmed, "\r\n\x00") {
-				return nil, fmt.Errorf("invalid --prefetch-url %q: must not contain control or newline characters", trimmed)
+			if containsASCIIControlOrSpace(trimmed) {
+				return nil, fmt.Errorf("invalid --prefetch-url %q: must not contain control characters or whitespace", trimmed)
 			}
 			if strings.Contains(trimmed, ",") {
 				return nil, fmt.Errorf("invalid --prefetch-url %q: pass one HTTPS URL per --prefetch-url flag (commas are not allowed)", trimmed)
 			}
 			parsed, err := url.Parse(trimmed)
-			if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+			if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Hostname() == "" || parsed.Opaque != "" {
 				return nil, fmt.Errorf("invalid --prefetch-url %q: expected an HTTPS URL", trimmed)
 			}
 			if !strings.EqualFold(parsed.Scheme, "https") {
