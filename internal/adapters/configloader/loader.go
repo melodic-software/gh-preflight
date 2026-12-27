@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -112,6 +113,7 @@ type userConfigFile struct {
 	Providers           []domain.ExternalProviderSpec     `json:"providers,omitempty"`
 	ProviderManifests   []string                          `json:"providerManifests,omitempty"`
 	PRContractPolicy    string                            `json:"prContractPolicy,omitempty"`
+	CheckPolicies       map[string]string                 `json:"checkPolicies,omitempty"`
 	IssueBodyContract   string                            `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                            `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
@@ -120,6 +122,7 @@ type userConfigFile struct {
 type providerManifestFile struct {
 	SchemaVersion    string                        `json:"schemaVersion"`
 	PRContractPolicy string                        `json:"prContractPolicy,omitempty"`
+	CheckPolicies    map[string]string             `json:"checkPolicies,omitempty"`
 	Providers        []domain.ExternalProviderSpec `json:"providers"`
 }
 
@@ -128,6 +131,7 @@ type loadedEnvironment struct {
 	TrustedRepos        []string
 	ExternalProviders   []domain.ExternalProviderSpec
 	PRContractPolicy    string
+	CheckPolicies       map[string]string
 	IssueBodyContract   string
 	IssueFieldsContract string
 	DispatchBindings    map[string]domain.DispatchBinding
@@ -280,6 +284,7 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 	cfg.ConfigSources = append(cfg.ConfigSources, envCfg.ConfigSources...)
 	cfg.TrustedRepos = append(cfg.TrustedRepos, envCfg.TrustedRepos...)
 	cfg.ExternalProviders = append(cfg.ExternalProviders, envCfg.ExternalProviders...)
+	cfg.CheckPolicies = envCfg.CheckPolicies
 	if envCfg.PRContractPolicy != "" {
 		cfg.PRContractPolicy = envCfg.PRContractPolicy
 	}
@@ -349,7 +354,9 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 		if loaded.PRContractPolicy != "" {
 			envCfg.PRContractPolicy = loaded.PRContractPolicy
 		}
+		envCfg.CheckPolicies = layerCheckPolicies(envCfg.CheckPolicies, loaded.CheckPolicies)
 	}
+	envCfg.CheckPolicies = layerCheckPolicies(envCfg.CheckPolicies, resolveCheckPolicies(configDir, userCfg.CheckPolicies))
 
 	if trimmed := strings.TrimSpace(userCfg.PRContractPolicy); trimmed != "" {
 		envCfg.PRContractPolicy = resolveRelativePath(configDir, trimmed)
@@ -396,8 +403,31 @@ func (l *Loader) readEnvProviders(envCfg *loadedEnvironment) error {
 		if envCfg.PRContractPolicy == "" && loaded.PRContractPolicy != "" {
 			envCfg.PRContractPolicy = loaded.PRContractPolicy
 		}
+		envCfg.CheckPolicies = layerCheckPolicies(loaded.CheckPolicies, envCfg.CheckPolicies)
 	}
 	return nil
+}
+
+// resolveCheckPolicies resolves the policy file of each check ID against baseDir.
+func resolveCheckPolicies(baseDir string, policies map[string]string) map[string]string {
+	resolved := make(map[string]string, len(policies))
+	for checkID, policyPath := range policies {
+		if trimmed := strings.TrimSpace(policyPath); trimmed != "" {
+			resolved[checkID] = resolveRelativePath(baseDir, trimmed)
+		}
+	}
+	return resolved
+}
+
+// layerCheckPolicies returns lower with every entry of higher on top.
+func layerCheckPolicies(lower map[string]string, higher map[string]string) map[string]string {
+	if len(lower) == 0 && len(higher) == 0 {
+		return nil
+	}
+	layered := make(map[string]string, len(lower)+len(higher))
+	maps.Copy(layered, lower)
+	maps.Copy(layered, higher)
+	return layered
 }
 
 func resolveRelativePath(baseDir string, rawPath string) string {
@@ -432,6 +462,7 @@ func (l *Loader) lookupEnv(key string) string {
 type loadedProviderManifest struct {
 	Providers        []domain.ExternalProviderSpec
 	PRContractPolicy string
+	CheckPolicies    map[string]string
 }
 
 func loadProviderManifest(manifestPath string, source domain.ExternalProviderSource) (loadedProviderManifest, error) {
@@ -466,6 +497,7 @@ func loadProviderManifest(manifestPath string, source domain.ExternalProviderSou
 	return loadedProviderManifest{
 		Providers:        specs,
 		PRContractPolicy: policyPath,
+		CheckPolicies:    resolveCheckPolicies(dir, manifest.CheckPolicies),
 	}, nil
 }
 

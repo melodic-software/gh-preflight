@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestPrepareZizmorConfigNormalizesSelectorIgnores(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	effectivePath, cleanup, err := prepareZizmorConfig(cfgPath)
+	effectivePath, cleanup, err := prepareZizmorConfig("", cfgPath)
 	if err != nil {
 		t.Fatalf("prepareZizmorConfig() error: %v", err)
 	}
@@ -88,7 +89,7 @@ func TestPrepareZizmorConfigNoOpForStandardOrInvalidYAML(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	effectivePath, cleanup, err := prepareZizmorConfig(standardPath)
+	effectivePath, cleanup, err := prepareZizmorConfig("", standardPath)
 	if err != nil {
 		t.Fatalf("prepareZizmorConfig(standard) error: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestPrepareZizmorConfigNoOpForStandardOrInvalidYAML(t *testing.T) {
 	if err := os.WriteFile(invalidPath, []byte("rules: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	effectiveInvalid, cleanupInvalid, err := prepareZizmorConfig(invalidPath)
+	effectiveInvalid, cleanupInvalid, err := prepareZizmorConfig("", invalidPath)
 	if err != nil {
 		t.Fatalf("prepareZizmorConfig(invalid) error: %v", err)
 	}
@@ -196,5 +197,125 @@ exit 0
 
 	if _, statErr := os.Stat(usedPath); !os.IsNotExist(statErr) {
 		t.Fatalf("expected temp config %q to be removed after Run(), statErr=%v", usedPath, statErr)
+	}
+}
+
+func TestPrepareZizmorConfigLaysRepositoryConfigOverBaseline(t *testing.T) {
+	tmp := t.TempDir()
+	write := func(name string, body string) string {
+		t.Helper()
+		path := filepath.Join(tmp, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	baseline := write("baseline.yaml", `rules:
+  pinned-refs:
+    config:
+      policies:
+        "acme/*": ref-pin
+        "*": hash-pin
+  risky-triggers:
+    ignore:
+      - shared.yml
+  noisy-rule:
+    disable: true
+`)
+	adding := write("adding.yaml", `rules:
+  risky-triggers:
+    ignore:
+      - own.yml#job.step
+`)
+	aliased := write("aliased.yaml", `rules:
+  another-rule:
+    ignore: &common
+      - own.yml
+  risky-triggers:
+    ignore: *common
+`)
+	stricter := write("stricter.yaml", `rules:
+  pinned-refs:
+    config:
+      policies:
+        "acme/*": hash-pin
+`)
+	const empty = ""
+
+	type rule struct {
+		Ignore  []string `yaml:"ignore"`
+		Disable bool     `yaml:"disable"`
+		Config  struct {
+			Policies map[string]string `yaml:"policies"`
+		} `yaml:"config"`
+	}
+	for _, tc := range []struct {
+		name        string
+		repoConfig  string
+		wantAcme    string
+		wantIgnored []string
+	}{
+		{"no repository config", empty, "ref-pin", []string{"shared.yml"}},
+		{"empty repository config", write("empty.yaml", empty), "ref-pin", []string{"shared.yml"}},
+		{"repository adds an ignore", adding, "ref-pin", []string{"shared.yml", "own.yml"}},
+		{"repository reuses a list by its anchor", aliased, "ref-pin", []string{"shared.yml", "own.yml"}},
+		{"repository is stricter", stricter, "hash-pin", []string{"shared.yml"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			effective, cleanup, err := prepareZizmorConfig(baseline, tc.repoConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			raw, err := os.ReadFile(effective)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Rules map[string]rule `yaml:"rules"`
+			}
+			if err := yaml.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			policies := got.Rules["pinned-refs"].Config.Policies
+			if policies["acme/*"] != tc.wantAcme || policies["*"] != "hash-pin" {
+				t.Errorf("policies = %v, want acme/* %s and * hash-pin", policies, tc.wantAcme)
+			}
+			if ignored := got.Rules["risky-triggers"].Ignore; !slices.Equal(ignored, tc.wantIgnored) {
+				t.Errorf("ignored = %v, want %v", ignored, tc.wantIgnored)
+			}
+			if !got.Rules["noisy-rule"].Disable {
+				t.Error("the baseline's disabled rule was lost")
+			}
+		})
+	}
+}
+
+func TestZizmorProviderFailsClosedWithoutItsBaseline(t *testing.T) {
+	tmp := t.TempDir()
+	workflow := filepath.Join(".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Join(tmp, filepath.Dir(workflow)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, workflow), []byte("name: ci\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(tmp, "broken.yaml")
+	if err := os.WriteFile(broken, []byte("rules: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	anyProgram, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, baseline := range []string{filepath.Join(tmp, "missing.yaml"), broken} {
+		provider := &ZizmorProvider{Binary: anyProgram, BaselineConfig: baseline}
+		diags, err := provider.Run(context.Background(), []string{filepath.ToSlash(workflow)}, domain.RepoContext{RepoRoot: tmp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(diags) != 1 || diags[0].Severity != domain.SeverityError || !strings.Contains(diags[0].Message, "baseline policy") {
+			t.Errorf("baseline %s: got %+v, want one error about the baseline policy", filepath.Base(baseline), diags)
+		}
 	}
 }

@@ -151,7 +151,7 @@ func TestNonzeroToolExitWithEmptyStdoutFailsClosed(t *testing.T) {
 }
 
 func TestParseFastBuiltInLintersAndZizmorFastProfile(t *testing.T) {
-	zDesc := stdtools.NewZizmorProvider().Descriptor()
+	zDesc := stdtools.NewZizmorProvider("").Descriptor()
 	hasFast := false
 	for _, p := range zDesc.Profiles {
 		if p == domain.ProfileFast {

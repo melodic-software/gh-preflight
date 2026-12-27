@@ -141,6 +141,7 @@ type PreflightConfig struct {
 	TrustedRepos        []string                   `json:"trustedRepos,omitempty"`
 	DefaultDisabled     []string                   `json:"defaultDisabled,omitempty"`
 	PRContractPolicy    string                     `json:"prContractPolicy,omitempty"`
+	CheckPolicies       map[string]string          `json:"checkPolicies,omitempty"`
 	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
@@ -154,6 +155,7 @@ type DescribeReport struct {
 	Contract            PullRequestContract        `json:"contract"`
 	Automation          *AutomationConfig          `json:"automation,omitempty"`
 	PRContractPolicy    string                     `json:"prContractPolicy,omitempty"`
+	CheckPolicies       map[string]string          `json:"checkPolicies,omitempty"`
 	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`

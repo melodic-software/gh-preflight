@@ -113,6 +113,7 @@ Fails fast locally if the capability or stage is disabled, required `allowedEffe
   "trustedRepos": ["/path/to/trusted/repo"],
   "providerManifests": ["/path/to/custom-providers/manifest.json"],
   "prContractPolicy": "/path/to/pr-contract-policy.json",
+  "checkPolicies": { "zizmor": "/path/to/zizmor.yaml" },
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "dispatchBindings": {
@@ -129,12 +130,19 @@ Fails fast locally if the capability or stage is disabled, required `allowedEffe
 
 Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
 
+`checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository. Only `zizmor` takes one today.
+
+- A repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
+- User config and provider manifests can set it. A repository's `.preflight.json` cannot.
+- If the named file is missing or not valid YAML, the check fails.
+
 ### External Provider Manifest (`preflight.provider.v1`)
 
 ```json
 {
   "schemaVersion": "preflight.provider.v1",
   "prContractPolicy": "../pr-policy/policy.json",
+  "checkPolicies": { "zizmor": "../zizmor/zizmor.yaml" },
   "providers": [
     {
       "id": "custom-policy",

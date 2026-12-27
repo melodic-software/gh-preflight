@@ -109,6 +109,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		ConfigSources:       cfg.ConfigSources,
 		Contract:            cfg.Contract,
 		PRContractPolicy:    cfg.PRContractPolicy,
+		CheckPolicies:       cfg.CheckPolicies,
 		IssueBodyContract:   cfg.IssueBodyContract,
 		IssueFieldsContract: cfg.IssueFieldsContract,
 		DispatchBindings:    cfg.DispatchBindings,
