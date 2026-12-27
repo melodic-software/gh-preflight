@@ -46,6 +46,7 @@ type runChecksFile struct {
 	Editorconfig        *checkSwitch `json:"editorconfig,omitempty"`
 	EditorconfigExclude string       `json:"editorconfigExclude,omitempty"`
 	Shellcheck          *checkSwitch `json:"shellcheck,omitempty"`
+	Shfmt               *checkSwitch `json:"shfmt,omitempty"`
 }
 
 func (r *runChecksFile) toDomain() *domain.AutomationRunChecksPolicy {
@@ -66,5 +67,6 @@ func (r *runChecksFile) toDomain() *domain.AutomationRunChecksPolicy {
 		Editorconfig:        boolPtr(r.Editorconfig),
 		EditorconfigExclude: strings.TrimSpace(r.EditorconfigExclude),
 		Shellcheck:          boolPtr(r.Shellcheck),
+		Shfmt:               boolPtr(r.Shfmt),
 	}
 }

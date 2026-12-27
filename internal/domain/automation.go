@@ -83,6 +83,7 @@ type AutomationRunChecksPolicy struct {
 	Editorconfig        *bool  `json:"editorconfig,omitempty"`
 	EditorconfigExclude string `json:"editorconfigExclude,omitempty"`
 	Shellcheck          *bool  `json:"shellcheck,omitempty"`
+	Shfmt               *bool  `json:"shfmt,omitempty"`
 }
 
 // AutomationChecksPolicy captures local repo-parity check metadata from automation.json.
