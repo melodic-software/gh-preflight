@@ -61,7 +61,7 @@ func TestNotApplicableWithoutRepoConfig(t *testing.T) {
 	}{
 		{name: "actions-lock", probe: stdtools.NewActionsLockProvider().Probe(ctx, repoCtx)},
 		{name: "ast-grep", probe: stdtools.NewAstGrepProvider().Probe(ctx, repoCtx)},
-		{name: "markdownlint", probe: stdtools.NewMarkdownlintProvider().Probe(ctx, repoCtx)},
+		{name: "markdownlint", probe: stdtools.NewMarkdownlintProvider("").Probe(ctx, repoCtx)},
 		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider().Probe(ctx, repoCtx)},
 	}
 	for _, tc := range probes {
@@ -230,7 +230,7 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 		},
 	}
 	ctx := context.Background()
-	if probe := stdtools.NewMarkdownlintProvider().Probe(ctx, disabledCtx); probe.Available {
+	if probe := stdtools.NewMarkdownlintProvider("").Probe(ctx, disabledCtx); probe.Available {
 		t.Fatalf("expected markdownlint disabled by automation config, got %+v", probe)
 	}
 	if probe := stdtools.NewTyposProvider("").Probe(ctx, disabledCtx); probe.Available {

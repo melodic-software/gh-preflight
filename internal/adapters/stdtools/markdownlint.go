@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	markdownlintCheckID     = "markdownlint"
 	markdownlintDefaultBin  = "markdownlint-cli2"
 	markdownlintRemediation = "Install markdownlint-cli2 on PATH to lint Markdown files."
 )
@@ -21,7 +20,7 @@ const (
 var (
 	markdownlintGlobs            = []string{"**/*.md"}
 	markdownlintConfigCandidates = []string{
-		".markdownlint-cli2.jsonc",
+		domain.MarkdownlintConfigFile,
 		".markdownlint-cli2.yaml",
 		".markdownlint-cli2.yml",
 		".markdownlint-cli2.cjs",
@@ -36,18 +35,19 @@ var (
 
 // MarkdownlintProvider lints Markdown files via `markdownlint-cli2`.
 type MarkdownlintProvider struct {
-	Binary string
+	BaselineConfig string
+	Binary         string
 }
 
-// NewMarkdownlintProvider returns a new MarkdownlintProvider.
-func NewMarkdownlintProvider() *MarkdownlintProvider {
-	return &MarkdownlintProvider{Binary: markdownlintDefaultBin}
+// NewMarkdownlintProvider applies an optional base configuration beneath repository settings.
+func NewMarkdownlintProvider(baselineConfig string) *MarkdownlintProvider {
+	return &MarkdownlintProvider{Binary: markdownlintDefaultBin, BaselineConfig: baselineConfig}
 }
 
 // Descriptor describes the markdownlint check.
 func (p *MarkdownlintProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        markdownlintCheckID,
+		ID:        domain.MarkdownlintCheckID,
 		Summary:   "Lints Markdown files using markdownlint-cli2",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
@@ -69,7 +69,7 @@ func (p *MarkdownlintProvider) Probe(_ context.Context, repoCtx domain.RepoConte
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Markdown) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
 	}
-	if !hasRepoMarkdownlintConfig(repoCtx.RepoRoot) {
+	if p.BaselineConfig == "" && !hasRepoMarkdownlintConfig(repoCtx.RepoRoot) {
 		return domain.CapabilityProbe{
 			Available: false,
 			Reason:    "not-applicable: repository has no markdownlint configuration",
@@ -108,13 +108,16 @@ func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, r
 	}
 
 	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
-		CheckID:         markdownlintCheckID,
+		CheckID:         domain.MarkdownlintCheckID,
 		ToolLabel:       "markdownlint-cli2",
 		ExecRemediation: markdownlintRemediation,
 		FailRemediation: "Fix the Markdown lint error or verify .markdownlint-cli2.jsonc.",
 		SkipOnExitZero:  true,
 		BuildArgs: func(batch []string) []string {
-			return batch
+			if p.BaselineConfig == "" {
+				return batch
+			}
+			return append([]string{"--config", p.BaselineConfig, "--no-globs"}, batch...)
 		},
 		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
 			parsed := ParseMarkdownlintOutput(out.Stderr + "\n" + out.Stdout)
@@ -135,7 +138,7 @@ func ParseMarkdownlintOutput(output string) []domain.Diagnostic {
 		lineNum, _ := strconv.Atoi(m[2])
 		rule := m[3]
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     markdownlintCheckID,
+			CheckID:     domain.MarkdownlintCheckID,
 			Rule:        rule,
 			Severity:    domain.SeverityError,
 			File:        filepath.ToSlash(strings.TrimPrefix(m[1], "./")),

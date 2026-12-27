@@ -180,6 +180,7 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 	}
 
 	mergeEnvironment(&cfg, envCfg)
+	discoverMarkdownlintBaseline(&cfg)
 	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
 		return domain.PreflightConfig{}, err
 	}
@@ -187,6 +188,26 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 		return domain.PreflightConfig{}, err
 	}
 	return cfg, nil
+}
+
+func discoverMarkdownlintBaseline(cfg *domain.PreflightConfig) {
+	if cfg.RepoRoot == "" || cfg.PRContractPolicy == "" || cfg.CheckPolicies[domain.MarkdownlintCheckID] != "" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(cfg.RepoRoot, domain.MarkdownlintConfigFile)); err != nil {
+		return
+	}
+	root, err := resolveEnclosingRepoRoot(filepath.Dir(cfg.PRContractPolicy))
+	if err != nil || root == cfg.RepoRoot {
+		return
+	}
+	base := filepath.Join(root, domain.MarkdownlintConfigFile)
+	if info, err := os.Lstat(base); err == nil && info.Mode().IsRegular() {
+		if cfg.CheckPolicies == nil {
+			cfg.CheckPolicies = make(map[string]string)
+		}
+		cfg.CheckPolicies[domain.MarkdownlintCheckID] = base
+	}
 }
 
 func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightConfig) error {
