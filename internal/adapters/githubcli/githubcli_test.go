@@ -250,3 +250,88 @@ func TestWorkItemClientCheckArtifactSupport(t *testing.T) {
 		t.Fatalf("expected unsupported artifact error, got %v", err)
 	}
 }
+
+func TestDispatcherWatchRun(t *testing.T) {
+	t.Run("success on default host", func(t *testing.T) {
+		var gotArgs []string
+		var gotEnv []string
+		d := &githubcli.Dispatcher{
+			EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, extraEnv []string) ([]byte, []byte, error) {
+				gotArgs = append([]string(nil), args...)
+				gotEnv = append([]string(nil), extraEnv...)
+				return []byte("✓ Run Task (12345) completed with 'success'\n"), nil, nil
+			},
+		}
+
+		res, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+			Repo:   "acme/widget",
+			RunID:  "12345",
+			RunURL: "https://github.com/acme/widget/actions/runs/12345",
+		})
+		if err != nil {
+			t.Fatalf("WatchRun error: %v", err)
+		}
+		wantArgs := []string{"run", "watch", "12345", "-R", "acme/widget", "--exit-status"}
+		if !reflect.DeepEqual(gotArgs, wantArgs) {
+			t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+		}
+		if len(gotEnv) != 0 {
+			t.Fatalf("expected empty extraEnv for default host, got %v", gotEnv)
+		}
+		if res.Status != "completed" || res.Conclusion != "success" || res.ExitCode != 0 {
+			t.Fatalf("unexpected WatchRunResult: %+v", res)
+		}
+	})
+
+	t.Run("propagates GH_HOST and host-qualified -R for enterprise host", func(t *testing.T) {
+		var gotArgs []string
+		var gotEnv []string
+		d := &githubcli.Dispatcher{
+			EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, extraEnv []string) ([]byte, []byte, error) {
+				gotArgs = append([]string(nil), args...)
+				gotEnv = append([]string(nil), extraEnv...)
+				return []byte("X Run Task (9988) completed with 'cancelled'\n"), nil, errors.New("exit status 1")
+			},
+		}
+
+		res, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+			Repo:   "ghe.example/team/project",
+			RunID:  "9988",
+			RunURL: "https://ghe.example/team/project/actions/runs/9988",
+		})
+		if err != nil {
+			t.Fatalf("WatchRun returned unexpected error for completed non-zero run: %v", err)
+		}
+		wantArgs := []string{"run", "watch", "9988", "-R", "ghe.example/team/project", "--exit-status"}
+		if !reflect.DeepEqual(gotArgs, wantArgs) {
+			t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+		}
+		wantEnv := []string{"GH_HOST=ghe.example"}
+		if !reflect.DeepEqual(gotEnv, wantEnv) {
+			t.Fatalf("extraEnv = %v, want %v", gotEnv, wantEnv)
+		}
+		if res.Status != "completed" || res.Conclusion != "cancelled" || res.ExitCode != 1 {
+			t.Fatalf("unexpected WatchRunResult: %+v", res)
+		}
+	})
+
+	t.Run("returns deadline exceeded on context timeout", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		d := &githubcli.Dispatcher{
+			EnvRunner: func(ctx context.Context, _ string, _ []string, _ []byte, _ []string) ([]byte, []byte, error) {
+				return nil, nil, ctx.Err()
+			},
+		}
+		res, err := d.WatchRun(ctx, domain.WatchRunRequest{
+			Repo:  "acme/widget",
+			RunID: "12345",
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if res.Status != "timed_out" || res.Conclusion != "timed_out" {
+			t.Fatalf("unexpected WatchRunResult on timeout: %+v", res)
+		}
+	})
+}

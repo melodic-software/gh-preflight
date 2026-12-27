@@ -21,6 +21,10 @@ const (
 	RuleInvalidInputChoice       = "invalid-input-choice"
 	RuleInvalidInputBoolean      = "invalid-input-boolean"
 	RuleRequiredInputMissing     = "required-input-missing"
+	RuleWatchRunIDMissing        = "watch-run-id-missing"
+	RuleWatchTimeout             = "watch-timeout"
+	RuleWatchFailed              = "watch-failed"
+	RuleWatchRunFailed           = "watch-run-failed"
 )
 
 // Supported dispatch execution modes.
@@ -32,15 +36,15 @@ const (
 
 // ValidationInput bundles all policy and workflow schema inputs for dispatch preflight validation.
 type ValidationInput struct {
-	Automation        domain.AutomationConfig
-	PolicyCapability  string
-	PolicyStage       string
-	Mode              string
-	Hold              bool
-	WorkflowFound     bool
-	WorkflowPath      string
-	WorkflowSchema    domain.WorkflowSchema
-	RequestedInputs   map[string]string
+	Automation       domain.AutomationConfig
+	PolicyCapability string
+	PolicyStage      string
+	Mode             string
+	Hold             bool
+	WorkflowFound    bool
+	WorkflowPath     string
+	WorkflowSchema   domain.WorkflowSchema
+	RequestedInputs  map[string]string
 }
 
 // RequiredEffects returns the automation.json allowedEffects required for mode and hold.
