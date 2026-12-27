@@ -50,6 +50,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Verify test status
+        if: ${{ needs.test.result != 'success' }}
         env:
           TEST_RESULT: ${{ needs.test.result }}
-        run: bash scripts/check-ci-status.sh
+        run: |
+          echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
+          exit 1
