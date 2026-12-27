@@ -86,6 +86,7 @@ exit 1
 	cmd := writeExecutableScript(t, providerDir, "provider", unixScript, winScript)
 	spec := domain.ExternalProviderSpec{
 		ID:             "mock-policy",
+		Surfaces:       []string{"workflows"},
 		MatchGlobs:     []string{"**/*.yml"},
 		Command:        cmd,
 		CheckArgs:      []string{"--repo", "${REPO_ROOT}"},
@@ -96,8 +97,15 @@ exit 1
 
 	repoCtx := domain.RepoContext{RepoRoot: repoDir}
 	provider := externalprovider.New(spec, repoCtx)
-	if !provider.Descriptor().Trusted {
+	desc := provider.Descriptor()
+	if !desc.Trusted {
 		t.Fatalf("expected user-config provider to be trusted")
+	}
+	if len(desc.Commands) != 2 || desc.Commands[0] != "describe" || desc.Commands[1] != "check" {
+		t.Fatalf("expected default CLI commands [describe check], got %+v", desc.Commands)
+	}
+	if len(desc.Surfaces) != 1 || desc.Surfaces[0] != "workflows" {
+		t.Fatalf("expected concern surfaces [workflows], got %+v", desc.Surfaces)
 	}
 
 	diags, err := provider.Run(context.Background(), []string{".github/workflows/ci.yml"}, repoCtx)

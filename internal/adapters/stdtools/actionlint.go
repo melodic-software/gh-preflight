@@ -35,7 +35,8 @@ func (p *ActionlintProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        actionlintCheckID,
 		Summary:   "Lints GitHub Actions workflow files with actionlint",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"workflows"},
 		FileGlobs: append([]string(nil), actionlintGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -78,57 +79,18 @@ func (p *ActionlintProvider) Run(ctx context.Context, matchedFiles []string, rep
 		return nil, nil
 	}
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		args := append([]string{"-format", "{{json .}}", "--"}, existing[start:end]...)
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": actionlint could not be executed",
-				Remediation: actionlintRemediation,
-			}
-		}
-		if strings.TrimSpace(out.Stdout) == "" {
-			if out.ExitCode != 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     actionlintCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("actionlint failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-					Remediation: "Run `actionlint` directly to inspect workflow syntax errors.",
-				})
-				return diags, nil
-			}
-			continue
-		}
-		parsed, okParsed := ParseActionlintJSON(out.Stdout)
-		if okParsed {
-			if out.ExitCode != 0 && len(parsed) == 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     actionlintCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("actionlint failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-					Remediation: "Run `actionlint` directly to inspect workflow syntax errors.",
-				})
-				return diags, nil
-			}
-			diags = append(diags, parsed...)
-			continue
-		}
-		if out.ExitCode != 0 {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     actionlintCheckID,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("actionlint failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-				Remediation: "Run `actionlint` directly to inspect workflow syntax errors.",
-			})
-			return diags, nil
-		}
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         actionlintCheckID,
+		ToolLabel:       "actionlint",
+		ExecRemediation: actionlintRemediation,
+		FailRemediation: "Run `actionlint` directly to inspect workflow syntax errors.",
+		BuildArgs: func(batch []string) []string {
+			return append([]string{"-format", "{{json .}}", "--"}, batch...)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			return ParseActionlintJSON(out.Stdout)
+		},
+	})
 }
 
 // ParseActionlintJSON parses `actionlint -format '{{json .}}'` JSON output.

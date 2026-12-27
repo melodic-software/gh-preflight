@@ -2,7 +2,6 @@ package stdtools
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,7 +43,8 @@ func (p *EditorConfigProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        editorconfigCheckID,
 		Summary:   "Verifies changed files conform to repository .editorconfig rules",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"formatting"},
 		FileGlobs: append([]string(nil), editorconfigGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -107,39 +107,21 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 		return nil, nil
 	}
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		args := append([]string{"-format", "gcc", "--"}, existing[start:end]...)
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": editorconfig-checker could not be executed",
-				Remediation: editorconfigRemediation,
-			}
-		}
-		if out.ExitCode == 0 {
-			continue
-		}
-		combined := out.Stdout + "\n" + out.Stderr
-		parsed := ParseEditorConfigGCC(combined)
-		if len(parsed) > 0 {
-			diags = append(diags, parsed...)
-			continue
-		}
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     editorconfigCheckID,
-			Rule:        editorconfigRule,
-			Severity:    domain.SeverityError,
-			Message:     fmt.Sprintf("editorconfig-checker failed (exit %d): %s", out.ExitCode, firstLine(out.Stdout, out.Stderr)),
-			Remediation: "Fix the reported .editorconfig formatting violation.",
-		})
-		return diags, nil
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         editorconfigCheckID,
+		ToolLabel:       "editorconfig-checker",
+		FailureRule:     editorconfigRule,
+		ExecRemediation: editorconfigRemediation,
+		FailRemediation: "Fix the reported .editorconfig formatting violation.",
+		SkipOnExitZero:  true,
+		BuildArgs: func(batch []string) []string {
+			return append([]string{"-format", "gcc", "--"}, batch...)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			parsed := ParseEditorConfigGCC(out.Stdout + "\n" + out.Stderr)
+			return parsed, len(parsed) > 0
+		},
+	})
 }
 
 // ParseEditorConfigGCC parses GCC-format output from `editorconfig-checker -format gcc`.

@@ -52,7 +52,8 @@ func (p *ZizmorProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        ZizmorCheckID,
 		Summary:   "Runs zizmor --offline security audits on GitHub Actions files",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"workflows", "security"},
 		FileGlobs: append([]string(nil), zizmorGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -124,63 +125,23 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 		}, nil
 	}
 	defer cleanup()
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		args := []string{"--offline", "--no-progress", "--quiet", "--format", "json"}
-		if configPath != "" {
-			args = append(args, "--config", configPath)
-		}
-		args = append(args, "--")
-		args = append(args, existing[start:end]...)
-
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": zizmor could not be executed",
-				Remediation: zizmorRemediation,
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         ZizmorCheckID,
+		ToolLabel:       "zizmor",
+		ExecRemediation: zizmorRemediation,
+		FailRemediation: "Verify zizmor installation and any repository zizmor config.",
+		BuildArgs: func(batch []string) []string {
+			args := []string{"--offline", "--no-progress", "--quiet", "--format", "json"}
+			if configPath != "" {
+				args = append(args, "--config", configPath)
 			}
-		}
-		if strings.TrimSpace(out.Stdout) == "" {
-			if out.ExitCode != 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     ZizmorCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("zizmor failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-					Remediation: "Verify zizmor installation and any repository zizmor config.",
-				})
-				return diags, nil
-			}
-			continue
-		}
-		parsed, okParsed := ParseZizmorJSON(out.Stdout)
-		if okParsed {
-			if out.ExitCode != 0 && len(parsed) == 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     ZizmorCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("zizmor failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-					Remediation: "Verify zizmor installation and any repository zizmor config.",
-				})
-				return diags, nil
-			}
-			diags = append(diags, parsed...)
-			continue
-		}
-		if out.ExitCode != 0 {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     ZizmorCheckID,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("zizmor failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-				Remediation: "Verify zizmor installation and any repository zizmor config.",
-			})
-			return diags, nil
-		}
-	}
-	return diags, nil
+			args = append(args, "--")
+			return append(args, batch...)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			return ParseZizmorJSON(out.Stdout)
+		},
+	})
 }
 
 // ParseZizmorJSON parses JSON output from `zizmor --format json`.

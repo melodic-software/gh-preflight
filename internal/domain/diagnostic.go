@@ -92,11 +92,14 @@ type CapabilityProbe struct {
 }
 
 // ProviderDescriptor summarizes a registered check provider for `describe` and dispatching.
+// Commands names the CLI subcommands the provider participates in (e.g. "describe", "check");
+// Surfaces names the repository concern areas the provider inspects (e.g. "workflows", "code", "docs").
 type ProviderDescriptor struct {
 	ID         string    `json:"id"`
 	Summary    string    `json:"summary"`
 	Profiles   []Profile `json:"profiles"`
-	Surfaces   []string  `json:"surfaces"`
+	Commands   []string  `json:"commands"`
+	Surfaces   []string  `json:"surfaces,omitempty"`
 	FileGlobs  []string  `json:"fileGlobs"`
 	External   bool      `json:"external"`
 	Trusted    bool      `json:"trusted"`

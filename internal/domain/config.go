@@ -97,6 +97,7 @@ type PullRequestContract struct {
 type ExternalProviderSpec struct {
 	ID             string                 `json:"id"`
 	Summary        string                 `json:"summary,omitempty"`
+	Commands       []string               `json:"commands,omitempty"`
 	Surfaces       []string               `json:"surfaces,omitempty"`
 	Profile        Profile                `json:"profile,omitempty"`
 	Profiles       []Profile              `json:"profiles,omitempty"`

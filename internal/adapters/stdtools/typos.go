@@ -40,7 +40,8 @@ func (p *TyposProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        TyposCheckID,
 		Summary:   "Spell-checks changed files using typos",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"docs", "code"},
 		FileGlobs: append([]string(nil), typosGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -97,37 +98,20 @@ func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 	}
 	options = append(options, "--")
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		args := slices.Concat(options, existing[start:end])
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": typos could not be executed",
-				Remediation: typosRemediation,
-			}
-		}
-		if out.ExitCode == 0 {
-			continue
-		}
-		parsed := ParseTyposJSON(out.Stdout)
-		if len(parsed) > 0 {
-			diags = append(diags, parsed...)
-			continue
-		}
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     TyposCheckID,
-			Severity:    domain.SeverityError,
-			Message:     fmt.Sprintf("typos failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-			Remediation: "Verify typos configuration and installation.",
-		})
-		return diags, nil
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         TyposCheckID,
+		ToolLabel:       "typos",
+		ExecRemediation: typosRemediation,
+		FailRemediation: "Verify typos configuration and installation.",
+		SkipOnExitZero:  true,
+		BuildArgs: func(batch []string) []string {
+			return slices.Concat(options, batch)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			parsed := ParseTyposJSON(out.Stdout)
+			return parsed, len(parsed) > 0
+		},
+	})
 }
 
 // ParseTyposJSON parses newline-delimited JSON records from `typos --format json`.

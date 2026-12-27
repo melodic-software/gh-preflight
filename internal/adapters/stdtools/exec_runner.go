@@ -4,96 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-const (
-	commandBatchSize         = 200
-	disabledByAutomationNote = "not-applicable: disabled by repository automation config"
-)
-
-func runChecksPolicy(repoCtx domain.RepoContext) *domain.AutomationRunChecksPolicy {
-	if repoCtx.Checks == nil {
-		return nil
-	}
-	return repoCtx.Checks.RunChecks
-}
-
-func isRunCheckDisabled(toggle *bool) bool {
-	return toggle != nil && !*toggle
-}
-
-// FilterExcludedGlobs removes repo-relative file paths matching any exclusion glob pattern.
-func FilterExcludedGlobs(files []string, patterns []string) []string {
-	if len(files) == 0 || len(patterns) == 0 {
-		return files
-	}
-	compiled := make([]*regexp.Regexp, 0, len(patterns))
-	for _, raw := range patterns {
-		pat := strings.TrimSpace(raw)
-		if pat == "" {
-			continue
-		}
-		if strings.HasSuffix(pat, "/") {
-			pat += "**"
-		}
-		if re, err := domain.CompileGlob(pat); err == nil {
-			compiled = append(compiled, re)
-		}
-	}
-	if len(compiled) == 0 {
-		return files
-	}
-	kept := make([]string, 0, len(files))
-	for _, f := range files {
-		norm := filepath.ToSlash(f)
-		excluded := false
-		for _, re := range compiled {
-			if re.MatchString(norm) {
-				excluded = true
-				break
-			}
-		}
-		if !excluded {
-			kept = append(kept, f)
-		}
-	}
-	return kept
-}
-
-func parseNegatedGlobs(raw string) []string {
-	var patterns []string
-	for _, token := range strings.Fields(raw) {
-		if strings.HasPrefix(token, "!") && len(token) > 1 {
-			patterns = append(patterns, strings.TrimPrefix(token, "!"))
-		}
-	}
-	return patterns
-}
-
-func filterExcludedRegex(files []string, rawPattern string) []string {
-	pattern := strings.TrimSpace(rawPattern)
-	if len(files) == 0 || pattern == "" {
-		return files
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return files
-	}
-	kept := make([]string, 0, len(files))
-	for _, f := range files {
-		if !re.MatchString(filepath.ToSlash(f)) {
-			kept = append(kept, f)
-		}
-	}
-	return kept
-}
+const commandBatchSize = 200
 
 type commandOutput struct {
 	Stdout   string
@@ -190,5 +110,63 @@ func capabilityUnavailable(tool string, remediation string) domain.CapabilityPro
 		Available:   false,
 		Reason:      domain.CapabilityReasonUnavailable + ": " + tool + " not found on PATH",
 		Remediation: remediation,
+	}
+}
+
+type batchToolSpec struct {
+	CheckID         string
+	ToolLabel       string
+	FailureRule     string
+	ExecRemediation string
+	FailRemediation string
+	SkipOnExitZero  bool
+	BuildArgs       func(batch []string) []string
+	ParseOutput     func(out commandOutput) ([]domain.Diagnostic, bool)
+}
+
+func runBatchedTool(
+	ctx context.Context,
+	repoCtx domain.RepoContext,
+	bin string,
+	files []string,
+	spec batchToolSpec,
+) ([]domain.Diagnostic, error) {
+	var diags []domain.Diagnostic
+	for start := 0; start < len(files); start += commandBatchSize {
+		end := min(start+commandBatchSize, len(files))
+		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, spec.BuildArgs(files[start:end])...)
+		if err != nil {
+			return nil, &domain.CapabilityUnavailableError{
+				Reason:      domain.CapabilityReasonUnavailable + ": " + spec.ToolLabel + " could not be executed",
+				Remediation: spec.ExecRemediation,
+			}
+		}
+		if spec.SkipOnExitZero && out.ExitCode == 0 {
+			continue
+		}
+		parsed, okParsed := spec.ParseOutput(out)
+		if okParsed {
+			if out.ExitCode != 0 && len(parsed) == 0 {
+				diags = append(diags, batchFailureDiagnostic(spec, out))
+				return diags, nil
+			}
+			diags = append(diags, parsed...)
+			continue
+		}
+		if out.ExitCode != 0 {
+			diags = append(diags, batchFailureDiagnostic(spec, out))
+			return diags, nil
+		}
+	}
+	return diags, nil
+}
+
+func batchFailureDiagnostic(spec batchToolSpec, out commandOutput) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     spec.CheckID,
+		Rule:        spec.FailureRule,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf("%s failed (exit %d): %s", spec.ToolLabel, out.ExitCode, firstLine(out.Stderr, out.Stdout)),
+		Remediation: spec.FailRemediation,
 	}
 }

@@ -53,10 +53,11 @@ func New(spec domain.ExternalProviderSpec, repoCtx domain.RepoContext) *Provider
 
 // Descriptor describes this external provider, including its trust state.
 func (p *Provider) Descriptor() domain.ProviderDescriptor {
-	surfaces := p.spec.Surfaces
-	if len(surfaces) == 0 {
-		surfaces = []string{"describe", "check"}
+	commands := p.spec.Commands
+	if len(commands) == 0 {
+		commands = []string{"describe", "check"}
 	}
+	surfaces := append([]string(nil), p.spec.Surfaces...)
 	summary := p.spec.Summary
 	if summary == "" {
 		summary = fmt.Sprintf("External %s provider (%s)", domain.SchemaVersionExternalProvider, p.spec.ID)
@@ -65,7 +66,8 @@ func (p *Provider) Descriptor() domain.ProviderDescriptor {
 		ID:         p.spec.ID,
 		Summary:    summary,
 		Profiles:   p.spec.EffectiveProfiles(),
-		Surfaces:   append([]string(nil), surfaces...),
+		Commands:   append([]string(nil), commands...),
+		Surfaces:   surfaces,
 		FileGlobs:  append([]string(nil), p.spec.MatchGlobs...),
 		External:   true,
 		Trusted:    p.trusted,

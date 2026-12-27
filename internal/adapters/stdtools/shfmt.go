@@ -42,7 +42,8 @@ func (p *ShfmtProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        shfmtCheckID,
 		Summary:   "Checks shell script formatting using shfmt (respecting .editorconfig)",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"formatting"},
 		FileGlobs: append([]string(nil), shfmtGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -80,39 +81,22 @@ func (p *ShfmtProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 		return nil, nil
 	}
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		// No -i/-ci/-bn flags: any printer flag makes shfmt ignore the repo's .editorconfig.
-		args := append([]string{"-d", "--"}, existing[start:end]...)
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": shfmt could not be executed",
-				Remediation: shfmtRemediation,
-			}
-		}
-		if out.ExitCode == 0 {
-			continue
-		}
-		parsed := ParseShfmtOutput(out.Stdout, out.Stderr)
-		if len(parsed) > 0 {
-			diags = append(diags, parsed...)
-			continue
-		}
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     shfmtCheckID,
-			Rule:        shfmtFormatRule,
-			Severity:    domain.SeverityError,
-			Message:     fmt.Sprintf("shfmt failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-			Remediation: "Run 'shfmt -w' to format shell scripts according to .editorconfig.",
-		})
-		return diags, nil
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         shfmtCheckID,
+		ToolLabel:       "shfmt",
+		FailureRule:     shfmtFormatRule,
+		ExecRemediation: shfmtRemediation,
+		FailRemediation: "Run 'shfmt -w' to format shell scripts according to .editorconfig.",
+		SkipOnExitZero:  true,
+		BuildArgs: func(batch []string) []string {
+			// No -i/-ci/-bn flags: any printer flag makes shfmt ignore the repo's .editorconfig.
+			return append([]string{"-d", "--"}, batch...)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			parsed := ParseShfmtOutput(out.Stdout, out.Stderr)
+			return parsed, len(parsed) > 0
+		},
+	})
 }
 
 // ParseShfmtOutput parses unified diffs from stdout and syntax errors from stderr
