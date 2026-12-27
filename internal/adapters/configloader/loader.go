@@ -123,6 +123,7 @@ type userConfigFile struct {
 	DispatchBindings        map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
 	WatchInterval           string                            `json:"watchInterval,omitempty"`
 	UsageAllowanceSignal    domain.UsageAllowanceSignal       `json:"usageAllowanceSignal"`
+	RunningServiceRules     *domain.RunningServiceRules       `json:"runningServiceRules,omitempty"`
 }
 
 type providerManifestFile struct {
@@ -145,6 +146,7 @@ type loadedEnvironment struct {
 	IssueFieldsContract     string
 	DispatchBindings        map[string]domain.DispatchBinding
 	WatchInterval           string
+	RunningServiceRules     *domain.RunningServiceRules
 }
 
 // Load resolves the effective PreflightConfig for repoRoot, walking upward to the
@@ -358,6 +360,7 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 	if envCfg.WatchInterval != "" {
 		cfg.WatchInterval = envCfg.WatchInterval
 	}
+	cfg.RunningServiceRules = envCfg.RunningServiceRules
 }
 
 func (l *Loader) parseUserConfig() (userCfg userConfigFile, source string, err error) {
@@ -470,6 +473,10 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
 		envCfg.WatchInterval = trimmed
 	}
+	if rules := userCfg.RunningServiceRules; rules != nil && !rules.IsComplete() {
+		return fmt.Errorf("user config %s sets no complete runningServiceRules", configPath)
+	}
+	envCfg.RunningServiceRules = userCfg.RunningServiceRules
 
 	return nil
 }
