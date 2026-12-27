@@ -63,7 +63,7 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `zizmor`: Runs `zizmor --offline` security audits on GitHub Actions workflow/action/dependabot files.
 - `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
 - `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer` to keep `fast` hooks within the 3-second local budget).
-- `typos`: Spell-checks changed files with `typos`.
+- `typos`: Spell-checks changed files with `typos`, skipping binary files and what the `typos` config excludes.
 - `shellcheck`: Lints changed `*.sh`/`*.bash` scripts with `shellcheck`.
 - `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
 - `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
@@ -124,7 +124,7 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
   "trustedRepos": ["/path/to/trusted/repo"],
   "providerManifests": ["/path/to/custom-providers/manifest.json"],
   "prContractPolicy": "/path/to/pr-contract-policy.json",
-  "checkPolicies": { "zizmor": "/path/to/zizmor.yaml" },
+  "checkPolicies": { "typos": "/path/to/_typos.toml", "zizmor": "/path/to/zizmor.yaml" },
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "peerClaimLabel": "session-owned",
@@ -153,11 +153,12 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
 
 Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
 
-`checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository. Only `zizmor` takes one today.
+`checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository. `typos` and `zizmor` take one today.
 
-- A repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
+- `zizmor`: a repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
+- `typos`: it is passed as [`typos --config`](https://github.com/crate-ci/typos/blob/master/docs/reference.md#sources), which `typos` lays over the repository's own config: the named file's values win, and words and `extend-exclude` entries of both apply.
 - User config and provider manifests can set it. A repository's `.preflight.json` cannot.
-- If the named file is missing or not valid YAML, the check fails.
+- If the named file is missing or not valid, the check fails.
 
 ### External Provider Manifest (`preflight.provider.v1`)
 
@@ -165,7 +166,7 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 {
   "schemaVersion": "preflight.provider.v1",
   "prContractPolicy": "../pr-policy/policy.json",
-  "checkPolicies": { "zizmor": "../zizmor/zizmor.yaml" },
+  "checkPolicies": { "typos": "../typos/_typos.toml", "zizmor": "../zizmor/zizmor.yaml" },
   "providers": [
     {
       "id": "custom-policy",

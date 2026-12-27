@@ -233,7 +233,7 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 	if probe := stdtools.NewMarkdownlintProvider().Probe(ctx, disabledCtx); probe.Available {
 		t.Fatalf("expected markdownlint disabled by automation config, got %+v", probe)
 	}
-	if probe := stdtools.NewTyposProvider().Probe(ctx, disabledCtx); probe.Available {
+	if probe := stdtools.NewTyposProvider("").Probe(ctx, disabledCtx); probe.Available {
 		t.Fatalf("expected typos disabled by automation config, got %+v", probe)
 	}
 	if probe := stdtools.NewEditorConfigProvider().Probe(ctx, disabledCtx); probe.Available {
