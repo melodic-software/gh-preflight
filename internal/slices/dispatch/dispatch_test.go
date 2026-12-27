@@ -814,3 +814,103 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 		}
 	})
 }
+
+func TestDispatchDefaultBindingFallback(t *testing.T) {
+	repoDir := t.TempDir()
+	userDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "worker.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "other.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(`{
+  "schemaVersion": 1,
+  "stages": {
+    "ad-hoc": { "enabled": true }
+  },
+  "capabilities": {
+    "task-worker": { "enabled": true, "allowedEffects": ["read-only"] }
+  }
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "config.json"), []byte(`{
+  "dispatchBindings": {
+    "default": {
+      "workflow": "worker.yml",
+      "capability": "task-worker",
+      "stage": "ad-hoc",
+      "defaultInputs": { "capability": "custom" },
+      "inputMap": { "instructions": "task_instructions" }
+    }
+  }
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	newLoader := func() *configloader.Loader {
+		return &configloader.Loader{
+			UserConfigPath: filepath.Join(userDir, "config.json"),
+			EnvLookup:      func(string) string { return "" },
+		}
+	}
+
+	t.Run("omitting workflow and capability resolves dispatchBindings.default", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--mode", "readonly", "--instructions", "audit repo", "--dry-run", "--json",
+		}, dispatch.CommandDeps{
+			Describer:    newLoader(),
+			SlugResolver: fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:   &fakeDispatcher{},
+			Renderer:     renderer.New(),
+			Stdin:        strings.NewReader(""),
+			Stdout:       &stdout,
+			Stderr:       &stderr,
+			WorkDir:      repoDir,
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("default binding exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if !rep.OK || !rep.DryRun || rep.Workflow != "worker.yml" || rep.Capability != "custom" || rep.Inputs["task_instructions"] != "audit repo" {
+			t.Fatalf("unexpected default-binding report: %+v", rep)
+		}
+	})
+
+	t.Run("explicit workflow without capability does not inherit dispatchBindings.default", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "other.yml", "--mode", "readonly", "--instructions", "custom run", "--dry-run", "--json",
+		}, dispatch.CommandDeps{
+			Describer:    newLoader(),
+			SlugResolver: fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:   &fakeDispatcher{},
+			Renderer:     renderer.New(),
+			Stdin:        strings.NewReader(""),
+			Stdout:       &stdout,
+			Stderr:       &stderr,
+			WorkDir:      repoDir,
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("explicit workflow exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if !rep.OK || rep.Workflow != "other.yml" || rep.Capability != "" {
+			t.Fatalf("expected explicit workflow without default binding inheritance, got %+v", rep)
+		}
+		if _, leaked := rep.Inputs["capability"]; leaked {
+			t.Fatalf("default binding defaultInputs leaked into explicit --workflow run: %+v", rep.Inputs)
+		}
+	})
+}
