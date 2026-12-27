@@ -95,6 +95,14 @@ func TestRootRouterCommands(t *testing.T) {
 		if !strings.Contains(out, "gh preflight dispatch") {
 			t.Fatalf("unexpected dispatch help: %s", out)
 		}
+
+		code, out, errOut = runCmd([]string{"peers", "--help"})
+		if code != domain.ExitOK {
+			t.Fatalf("peers --help exit = %d stderr=%s", code, errOut)
+		}
+		if !strings.Contains(out, "gh preflight peers") {
+			t.Fatalf("unexpected peers help: %s", out)
+		}
 	})
 
 	t.Run("root -C flag changes working directory for describe, pr scaffold, and rejects invalid dir", func(t *testing.T) {

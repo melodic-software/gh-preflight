@@ -19,6 +19,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/slices/describe"
 	"github.com/melodic-software/gh-preflight/internal/slices/dispatch"
 	"github.com/melodic-software/gh-preflight/internal/slices/issue"
+	"github.com/melodic-software/gh-preflight/internal/slices/peers"
 	"github.com/melodic-software/gh-preflight/internal/slices/prcontract"
 	"github.com/melodic-software/gh-preflight/internal/slices/prcreate"
 )
@@ -40,6 +41,7 @@ Commands:
   pr create    Run fast preflight + PR contract validation before 'gh pr create'
   issue        Validate and create contract-compliant issues and work-item trees
   dispatch     Validate capability policies and workflow schemas before 'gh workflow run'
+  peers        Inspect local worktrees, external workspace probes, and GitHub peer activity
   version      Print gh-preflight version
 
 Run 'gh preflight <command> --help' for command-specific flags.
@@ -95,7 +97,16 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 	gateway := githubcli.NewGateway()
 	workItems := githubcli.NewWorkItemClient()
 	dispatcher := githubcli.NewDispatcher()
+	peerClient := githubcli.NewPeerClient()
 	outRenderer := renderer.New()
+
+	buildWorkspaceProbes := func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.ExternalWorkspaceProbe {
+		probes := make([]domain.ExternalWorkspaceProbe, 0, len(cfg.WorkspaceProbeProviders))
+		for _, spec := range cfg.WorkspaceProbeProviders {
+			probes = append(probes, externalprovider.NewWorkspaceProbe(spec, repoCtx))
+		}
+		return probes
+	}
 
 	buildProviders := func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider {
 		providers := []domain.CheckProvider{
@@ -201,6 +212,19 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			Stdout:          env.stdout,
 			Stderr:          env.stderr,
 			WorkDir:         env.workDir,
+		})
+	case "peers":
+		return peers.RunCLI(ctx, args[1:], peers.CommandDeps{
+			Describer:          loader,
+			LocalInspector:     detector,
+			BuildProbes:        buildWorkspaceProbes,
+			RemoteReader:       peerClient,
+			SlugResolver:       detector,
+			Renderer:           outRenderer,
+			Stdout:             env.stdout,
+			Stderr:             env.stderr,
+			WorkDir:            env.workDir,
+			TrustRepoProviders: trustRepoProviders,
 		})
 	default:
 		_, _ = fmt.Fprintf(env.stderr, "gh-preflight: unknown command %q\n\n%s", args[0], rootUsage)

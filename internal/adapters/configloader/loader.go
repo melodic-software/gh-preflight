@@ -81,10 +81,11 @@ type prContractOverride struct {
 }
 
 type repoPreflightFile struct {
-	SchemaVersion  string                        `json:"schemaVersion,omitempty"`
-	PRContract     *prContractOverride           `json:"prContract,omitempty"`
-	Providers      []domain.ExternalProviderSpec `json:"providers,omitempty"`
-	DisabledChecks []string                      `json:"disabledChecks,omitempty"`
+	SchemaVersion           string                        `json:"schemaVersion,omitempty"`
+	PRContract              *prContractOverride           `json:"prContract,omitempty"`
+	Providers               []domain.ExternalProviderSpec `json:"providers,omitempty"`
+	WorkspaceProbeProviders []domain.WorkspaceProbeSpec   `json:"workspaceProbeProviders,omitempty"`
+	DisabledChecks          []string                      `json:"disabledChecks,omitempty"`
 }
 
 type automationFile struct {
@@ -108,15 +109,18 @@ type automationFile struct {
 }
 
 type userConfigFile struct {
-	SchemaVersion       string                            `json:"schemaVersion,omitempty"`
-	TrustedRepos        []string                          `json:"trustedRepos,omitempty"`
-	Providers           []domain.ExternalProviderSpec     `json:"providers,omitempty"`
-	ProviderManifests   []string                          `json:"providerManifests,omitempty"`
-	PRContractPolicy    string                            `json:"prContractPolicy,omitempty"`
-	CheckPolicies       map[string]string                 `json:"checkPolicies,omitempty"`
-	IssueBodyContract   string                            `json:"issueBodyContract,omitempty"`
-	IssueFieldsContract string                            `json:"issueFieldsContract,omitempty"`
-	DispatchBindings    map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
+	SchemaVersion           string                            `json:"schemaVersion,omitempty"`
+	TrustedRepos            []string                          `json:"trustedRepos,omitempty"`
+	Providers               []domain.ExternalProviderSpec     `json:"providers,omitempty"`
+	ProviderManifests       []string                          `json:"providerManifests,omitempty"`
+	WorkspaceProbeProviders []domain.WorkspaceProbeSpec       `json:"workspaceProbeProviders,omitempty"`
+	RelatedRepos            map[string][]string               `json:"relatedRepos,omitempty"`
+	PeerClaimLabel          string                            `json:"peerClaimLabel,omitempty"`
+	PRContractPolicy        string                            `json:"prContractPolicy,omitempty"`
+	CheckPolicies           map[string]string                 `json:"checkPolicies,omitempty"`
+	IssueBodyContract       string                            `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract     string                            `json:"issueFieldsContract,omitempty"`
+	DispatchBindings        map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
 }
 
 type providerManifestFile struct {
@@ -127,14 +131,17 @@ type providerManifestFile struct {
 }
 
 type loadedEnvironment struct {
-	ConfigSources       []string
-	TrustedRepos        []string
-	ExternalProviders   []domain.ExternalProviderSpec
-	PRContractPolicy    string
-	CheckPolicies       map[string]string
-	IssueBodyContract   string
-	IssueFieldsContract string
-	DispatchBindings    map[string]domain.DispatchBinding
+	ConfigSources           []string
+	TrustedRepos            []string
+	ExternalProviders       []domain.ExternalProviderSpec
+	WorkspaceProbeProviders []domain.WorkspaceProbeSpec
+	RelatedRepos            map[string][]string
+	PeerClaimLabel          string
+	PRContractPolicy        string
+	CheckPolicies           map[string]string
+	IssueBodyContract       string
+	IssueFieldsContract     string
+	DispatchBindings        map[string]domain.DispatchBinding
 }
 
 // Load resolves the effective PreflightConfig for repoRoot, walking upward to the
@@ -171,6 +178,9 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 
 	mergeEnvironment(&cfg, envCfg)
 	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
+		return domain.PreflightConfig{}, err
+	}
+	if err := validateWorkspaceProbeProviders(cfg.WorkspaceProbeProviders); err != nil {
 		return domain.PreflightConfig{}, err
 	}
 	return cfg, nil
@@ -250,6 +260,13 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 		spec.ManifestPath = preflightPath
 		cfg.ExternalProviders = append(cfg.ExternalProviders, spec)
 	}
+	for _, spec := range repoFile.WorkspaceProbeProviders {
+		spec.ID = strings.TrimSpace(spec.ID)
+		spec.Source = domain.ExternalSourceRepo
+		spec.ProviderDir = repoRoot
+		spec.ManifestPath = preflightPath
+		cfg.WorkspaceProbeProviders = append(cfg.WorkspaceProbeProviders, spec)
+	}
 	return nil
 }
 
@@ -284,6 +301,18 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 	cfg.ConfigSources = append(cfg.ConfigSources, envCfg.ConfigSources...)
 	cfg.TrustedRepos = append(cfg.TrustedRepos, envCfg.TrustedRepos...)
 	cfg.ExternalProviders = append(cfg.ExternalProviders, envCfg.ExternalProviders...)
+	cfg.WorkspaceProbeProviders = append(cfg.WorkspaceProbeProviders, envCfg.WorkspaceProbeProviders...)
+	if envCfg.PeerClaimLabel != "" {
+		cfg.PeerClaimLabel = envCfg.PeerClaimLabel
+	}
+	if len(envCfg.RelatedRepos) > 0 {
+		if cfg.RelatedRepos == nil {
+			cfg.RelatedRepos = make(map[string][]string, len(envCfg.RelatedRepos))
+		}
+		for k, v := range envCfg.RelatedRepos {
+			cfg.RelatedRepos[k] = append([]string(nil), v...)
+		}
+	}
 	cfg.CheckPolicies = envCfg.CheckPolicies
 	if envCfg.PRContractPolicy != "" {
 		cfg.PRContractPolicy = envCfg.PRContractPolicy
@@ -341,6 +370,36 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 		}
 		spec.ManifestPath = configPath
 		envCfg.ExternalProviders = append(envCfg.ExternalProviders, spec)
+	}
+
+	for _, spec := range userCfg.WorkspaceProbeProviders {
+		spec.ID = strings.TrimSpace(spec.ID)
+		spec.Source = domain.ExternalSourceUser
+		if spec.ProviderDir == "" {
+			spec.ProviderDir = configDir
+		} else {
+			spec.ProviderDir = expandHomePath(spec.ProviderDir)
+		}
+		spec.ManifestPath = configPath
+		envCfg.WorkspaceProbeProviders = append(envCfg.WorkspaceProbeProviders, spec)
+	}
+	if trimmed := strings.TrimSpace(userCfg.PeerClaimLabel); trimmed != "" {
+		envCfg.PeerClaimLabel = trimmed
+	}
+	if len(userCfg.RelatedRepos) > 0 {
+		if envCfg.RelatedRepos == nil {
+			envCfg.RelatedRepos = make(map[string][]string, len(userCfg.RelatedRepos))
+		}
+		for repoKey, targets := range userCfg.RelatedRepos {
+			normKey := strings.TrimSpace(repoKey)
+			if normKey == "" {
+				continue
+			}
+			cleaned := cleanStringSlice(targets)
+			if len(cleaned) > 0 {
+				envCfg.RelatedRepos[normKey] = cleaned
+			}
+		}
 	}
 
 	for _, manifestPath := range userCfg.ProviderManifests {
@@ -701,6 +760,9 @@ func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader
 	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
 		return domain.PreflightConfig{}, err
 	}
+	if err := validateWorkspaceProbeProviders(cfg.WorkspaceProbeProviders); err != nil {
+		return domain.PreflightConfig{}, err
+	}
 	return cfg, nil
 }
 
@@ -717,6 +779,25 @@ func validateExternalProviders(specs []domain.ExternalProviderSpec) error {
 		}
 		if prev, exists := seen[id]; exists {
 			return fmt.Errorf("duplicate external provider id %q declared in %s and %s", id, prev, manifest)
+		}
+		seen[id] = manifest
+	}
+	return nil
+}
+
+func validateWorkspaceProbeProviders(specs []domain.WorkspaceProbeSpec) error {
+	seen := make(map[string]string, len(specs))
+	for i, spec := range specs {
+		id := strings.TrimSpace(spec.ID)
+		manifest := spec.ManifestPath
+		if manifest == "" {
+			manifest = string(spec.Source)
+		}
+		if id == "" {
+			return fmt.Errorf("workspace probe provider at index %d in %s has empty id", i, manifest)
+		}
+		if prev, exists := seen[id]; exists {
+			return fmt.Errorf("duplicate workspace probe provider id %q declared in %s and %s", id, prev, manifest)
 		}
 		seen[id] = manifest
 	}

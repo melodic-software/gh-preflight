@@ -98,3 +98,24 @@ type DiagnosticRenderer interface {
 	RenderPRCheck(w io.Writer, report PullRequestCheckReport, asJSON bool) error
 	RenderCheckSummary(w io.Writer, summary RunSummary, asJSON bool) error
 }
+
+// LocalWorkspaceInspector inspects local Git worktrees and origin/HEAD freshness for a checkout.
+type LocalWorkspaceInspector interface {
+	InspectLocalWorktrees(ctx context.Context, repoRoot string) ([]WorkspaceEntry, *FreshnessStatus, error)
+}
+
+// ExternalWorkspaceProbe queries an optional trusted external provider for cross-host
+// or extra-root Git workspaces.
+type ExternalWorkspaceProbe interface {
+	ID() string
+	ProbeWorkspaces(ctx context.Context, req WorkspaceProbeRequest) (WorkspaceProbeResult, error)
+}
+
+// WorkspaceProbeBuilder constructs all configured ExternalWorkspaceProbes for a loaded config.
+type WorkspaceProbeBuilder func(cfg PreflightConfig, repoCtx RepoContext) []ExternalWorkspaceProbe
+
+// RemotePeerReader fetches open PRs, claimed issues, default-branch OID, and recent branches
+// for one or more GitHub repositories in a single batched GraphQL call.
+type RemotePeerReader interface {
+	ReadPeerSnapshots(ctx context.Context, repos []string, claimLabel string, recentWindowMinutes int) (RemotePeerBatch, error)
+}

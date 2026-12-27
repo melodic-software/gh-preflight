@@ -413,6 +413,82 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 	return err
 }
 
+// RenderPeers formats the output of `gh preflight peers`, placing the canonical
+// one-line `Peer overlap:` gate summary on line 1 followed by concise details.
+func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bool) error {
+	if asJSON {
+		return writeJSON(w, report)
+	}
+
+	var b strings.Builder
+	b.WriteString(report.SummaryLine)
+	b.WriteByte('\n')
+
+	if len(report.Workspaces) > 0 {
+		b.WriteString("Worktrees:\n")
+		for _, ws := range report.Workspaces {
+			tag := ""
+			if ws.CurrentTarget {
+				tag = " (current)"
+			}
+			state := fmt.Sprintf("branch=%s, dirty=%d", ws.Branch, ws.DirtyCount)
+			if ws.Ahead > 0 || ws.Behind > 0 {
+				state += fmt.Sprintf(", ahead=%d, behind=%d", ws.Ahead, ws.Behind)
+			}
+			if ws.Error != "" {
+				state += fmt.Sprintf(", error=%s", ws.Error)
+			}
+			fmt.Fprintf(&b, "  - [%s] %s%s (%s)\n", ws.Host, ws.Path, tag, state)
+		}
+	}
+
+	if len(report.OpenPRs) > 0 {
+		b.WriteString("Open PRs:\n")
+		for _, pr := range report.OpenPRs {
+			draft := ""
+			if pr.IsDraft {
+				draft = " [draft]"
+			}
+			fmt.Fprintf(&b, "  - %s#%d%s %s (branch: %s) %s\n", pr.Repo, pr.Number, draft, pr.Title, pr.HeadRefName, pr.URL)
+		}
+	}
+
+	if len(report.ClaimedIssues) > 0 {
+		fmt.Fprintf(&b, "Claimed Issues (%s):\n", report.ClaimLabel)
+		for _, iss := range report.ClaimedIssues {
+			fmt.Fprintf(&b, "  - %s#%d %s %s\n", iss.Repo, iss.Number, iss.Title, iss.URL)
+		}
+	}
+
+	if len(report.RecentBranches) > 0 {
+		fmt.Fprintf(&b, "Recent Branches (<%dm):\n", report.RecentWindowMinutes)
+		for _, br := range report.RecentBranches {
+			author := ""
+			if br.Author != "" {
+				author = " by " + br.Author
+			}
+			fmt.Fprintf(&b, "  - %s:%s%s (%s)\n", br.Repo, br.Name, author, br.CommittedDate)
+		}
+	}
+
+	if len(report.Unverified) > 0 {
+		b.WriteString("Unverified:\n")
+		for _, uv := range report.Unverified {
+			fmt.Fprintf(&b, "  - %s: %s\n", uv.Source, uv.Reason)
+		}
+	}
+
+	if len(report.Remediations) > 0 {
+		b.WriteString("Remediation:\n")
+		for _, fix := range report.Remediations {
+			fmt.Fprintf(&b, "  - fix: %s\n", fix)
+		}
+	}
+
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 func writeDiagnostics(b *strings.Builder, diags []domain.Diagnostic) {
 	for _, d := range diags {
 		location := ""
