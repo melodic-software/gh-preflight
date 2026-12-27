@@ -36,7 +36,8 @@ func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        shellcheckCheckID,
 		Summary:   "Lints shell scripts using shellcheck",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"code"},
 		FileGlobs: append([]string(nil), shellcheckGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -84,37 +85,19 @@ func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, rep
 		return nil, nil
 	}
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		args := append([]string{"--format=json1", "--"}, existing[start:end]...)
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": shellcheck could not be executed",
-				Remediation: shellcheckRemediation,
-			}
-		}
-		if out.ExitCode == 0 {
-			continue
-		}
-		parsed, okParsed := ParseShellCheckJSON1(out.Stdout)
-		if okParsed && len(parsed) > 0 {
-			diags = append(diags, parsed...)
-			continue
-		}
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     shellcheckCheckID,
-			Severity:    domain.SeverityError,
-			Message:     fmt.Sprintf("shellcheck failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-			Remediation: "Fix the reported shellcheck error or verify .shellcheckrc.",
-		})
-		return diags, nil
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         shellcheckCheckID,
+		ToolLabel:       "shellcheck",
+		ExecRemediation: shellcheckRemediation,
+		FailRemediation: "Fix the reported shellcheck error or verify .shellcheckrc.",
+		SkipOnExitZero:  true,
+		BuildArgs: func(batch []string) []string {
+			return append([]string{"--format=json1", "--"}, batch...)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			return ParseShellCheckJSON1(out.Stdout)
+		},
+	})
 }
 
 // ParseShellCheckJSON1 parses JSON output from `shellcheck --format=json1`.

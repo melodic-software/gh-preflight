@@ -42,7 +42,8 @@ func (p *AstGrepProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        astGrepCheckID,
 		Summary:   "Runs ast-grep scan when the repository provides sgconfig.yml",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"code"},
 		FileGlobs: append([]string(nil), astGrepGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -99,57 +100,18 @@ func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCt
 		return nil, nil
 	}
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		args := append([]string{"scan", "--config", configPath, "--json=compact"}, existing[start:end]...)
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": ast-grep could not be executed",
-				Remediation: astGrepRemediation,
-			}
-		}
-		if strings.TrimSpace(out.Stdout) == "" {
-			if out.ExitCode != 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     astGrepCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("ast-grep scan failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-					Remediation: "Verify ast-grep installation and sgconfig.yml configuration.",
-				})
-				return diags, nil
-			}
-			continue
-		}
-		parsed, okParsed := ParseAstGrepJSON(out.Stdout)
-		if okParsed {
-			if out.ExitCode != 0 && len(parsed) == 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     astGrepCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("ast-grep scan failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-					Remediation: "Verify ast-grep installation and sgconfig.yml configuration.",
-				})
-				return diags, nil
-			}
-			diags = append(diags, parsed...)
-			continue
-		}
-		if out.ExitCode != 0 {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     astGrepCheckID,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("ast-grep scan failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-				Remediation: "Verify ast-grep installation and sgconfig.yml configuration.",
-			})
-			return diags, nil
-		}
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         astGrepCheckID,
+		ToolLabel:       "ast-grep scan",
+		ExecRemediation: astGrepRemediation,
+		FailRemediation: "Verify ast-grep installation and sgconfig.yml configuration.",
+		BuildArgs: func(batch []string) []string {
+			return append([]string{"scan", "--config", configPath, "--json=compact"}, batch...)
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			return ParseAstGrepJSON(out.Stdout)
+		},
+	})
 }
 
 // findVerifiedBinary resolves an ast-grep binary and verifies `--version` identifies ast-grep,

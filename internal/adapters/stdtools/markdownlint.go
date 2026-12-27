@@ -50,7 +50,8 @@ func (p *MarkdownlintProvider) Descriptor() domain.ProviderDescriptor {
 		ID:        markdownlintCheckID,
 		Summary:   "Lints Markdown files using markdownlint-cli2",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Surfaces:  []string{"describe", "check"},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"docs"},
 		FileGlobs: append([]string(nil), markdownlintGlobs...),
 		External:  false,
 		Trusted:   true,
@@ -106,37 +107,20 @@ func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, r
 		return nil, nil
 	}
 
-	var diags []domain.Diagnostic
-	for start := 0; start < len(existing); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(existing) {
-			end = len(existing)
-		}
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, existing[start:end]...)
-		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": markdownlint-cli2 could not be executed",
-				Remediation: markdownlintRemediation,
-			}
-		}
-		if out.ExitCode == 0 {
-			continue
-		}
-		combined := out.Stderr + "\n" + out.Stdout
-		parsed := ParseMarkdownlintOutput(combined)
-		if len(parsed) > 0 {
-			diags = append(diags, parsed...)
-			continue
-		}
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     markdownlintCheckID,
-			Severity:    domain.SeverityError,
-			Message:     fmt.Sprintf("markdownlint-cli2 failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-			Remediation: "Fix the Markdown lint error or verify .markdownlint-cli2.jsonc.",
-		})
-		return diags, nil
-	}
-	return diags, nil
+	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
+		CheckID:         markdownlintCheckID,
+		ToolLabel:       "markdownlint-cli2",
+		ExecRemediation: markdownlintRemediation,
+		FailRemediation: "Fix the Markdown lint error or verify .markdownlint-cli2.jsonc.",
+		SkipOnExitZero:  true,
+		BuildArgs: func(batch []string) []string {
+			return batch
+		},
+		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
+			parsed := ParseMarkdownlintOutput(out.Stderr + "\n" + out.Stdout)
+			return parsed, len(parsed) > 0
+		},
+	})
 }
 
 // ParseMarkdownlintOutput parses finding lines emitted by `markdownlint-cli2`.
