@@ -57,7 +57,7 @@ func (p *ZizmorProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters workflow, action, and dependabot YAML files.
 func (p *ZizmorProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, zizmorGlobs)
+	return domain.MatchGlobs(files, zizmorGlobs)
 }
 
 // Probe checks whether `zizmor` is installed on PATH.

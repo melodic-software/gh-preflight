@@ -46,7 +46,7 @@ func (p *TyposProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters all files for typos (typos applies repository _typos.toml ignores natively).
 func (p *TyposProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, typosGlobs)
+	return domain.MatchGlobs(files, typosGlobs)
 }
 
 // Probe checks whether `typos` is available on PATH.

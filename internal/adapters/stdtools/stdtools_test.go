@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -12,36 +11,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/adapters/stdtools"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
-
-func TestMatchGlobs(t *testing.T) {
-	files := []string{
-		".github/workflows/ci.yml",
-		".github/workflows/release.yaml",
-		".github/workflows/actions.lock",
-		".github/actions/setup/action.yml",
-		"scripts/build.ps1",
-		"internal/app/main.go",
-		"README.md",
-	}
-
-	got := stdtools.MatchGlobs(files, []string{
-		".github/workflows/*.{yml,yaml}",
-		".github/actions/**/action.{yml,yaml}",
-	})
-	want := []string{
-		".github/workflows/ci.yml",
-		".github/workflows/release.yaml",
-		".github/actions/setup/action.yml",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("MatchGlobs() = %v, want %v", got, want)
-	}
-
-	psGot := stdtools.MatchGlobs(files, []string{"**/*.{ps1,psm1,psd1}"})
-	if !reflect.DeepEqual(psGot, []string{"scripts/build.ps1"}) {
-		t.Fatalf("pssa glob = %v, want [scripts/build.ps1]", psGot)
-	}
-}
 
 func TestCapabilityUnavailableDegradation(t *testing.T) {
 	tmp := t.TempDir()

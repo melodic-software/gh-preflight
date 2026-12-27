@@ -59,6 +59,10 @@ const CapabilityReasonUnavailable = "capability-unavailable"
 // RuleLatencyBudgetExceeded is emitted as an advisory warning when total check wall time exceeds budget.
 const RuleLatencyBudgetExceeded = "latency-budget-exceeded"
 
+// RuleUntrustedDisabledCheck is emitted when an untrusted repo-local .preflight.json
+// attempts to disable a user-config or env-registered external provider.
+const RuleUntrustedDisabledCheck = "untrusted-disabled-check"
+
 // CapabilityUnavailableError signals during Run that a runtime dependency is absent.
 type CapabilityUnavailableError struct {
 	Reason      string

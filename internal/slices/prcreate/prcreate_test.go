@@ -326,6 +326,9 @@ func TestPRCreateRepoOverrideMismatchUsesRemoteContractAndSkipsCwdChecks(t *test
 	if detector.called {
 		t.Fatalf("local cwd git ChangeDetector MUST NOT run when -R targets a different repository")
 	}
+	if !strings.Contains(stderr.String(), "skipped local git diff checks") {
+		t.Fatalf("expected stderr notice explaining local checks were skipped, got: %s", stderr.String())
+	}
 	if remoteDesc.calledRepo != "acme/target-app" {
 		t.Fatalf("expected RemoteDescriber called with acme/target-app, got %q", remoteDesc.calledRepo)
 	}
@@ -587,4 +590,64 @@ func TestPRCreateScaffoldPrintsBodyAndSupportsEditorMode(t *testing.T) {
 			}
 		}
 	})
+}
+
+type countingDescriber struct {
+	cfg   domain.PreflightConfig
+	calls int
+}
+
+func (c *countingDescriber) Load(_ string) (domain.PreflightConfig, error) {
+	c.calls++
+	return c.cfg, nil
+}
+
+func TestPRCreateLoadsConfigExactlyOnceAndPropagatesDepsTrust(t *testing.T) {
+	repoDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	desc := &countingDescriber{
+		cfg: domain.PreflightConfig{
+			RepoRoot: repoDir,
+			Contract: domain.DefaultPullRequestContract(),
+		},
+	}
+	detector := &trackingDetector{}
+	var capturedTrust bool
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"--title", "feat: load config once", "--body", "Closes #1"},
+		prcreate.CommandDeps{
+			Describer: desc,
+			Detector:  detector,
+			BuildProvider: func(_ domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider {
+				capturedTrust = repoCtx.TrustRepoProviders
+				return nil
+			},
+			Gateway:            gw,
+			Renderer:           renderer.New(),
+			Stdin:              strings.NewReader(""),
+			Stdout:             &stdout,
+			Stderr:             &stderr,
+			WorkDir:            repoDir,
+			TrustRepoProviders: true,
+		},
+	)
+	if code != domain.ExitOK || !gw.called {
+		t.Fatalf("expected ExitOK and gateway call; code=%d called=%t stderr=%s", code, gw.called, stderr.String())
+	}
+	if !detector.called {
+		t.Fatalf("expected local ChangeDetector to run when .git directory is present")
+	}
+	if desc.calls != 1 {
+		t.Fatalf("Describer.Load called %d times, want exactly 1", desc.calls)
+	}
+	if !capturedTrust {
+		t.Fatalf("expected TrustRepoProviders=true from CommandDeps propagated to checkrunner")
+	}
 }

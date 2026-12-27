@@ -54,7 +54,7 @@ func (p *EditorConfigProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles matches all changed files when .editorconfig is present.
 func (p *EditorConfigProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, editorconfigGlobs)
+	return domain.MatchGlobs(files, editorconfigGlobs)
 }
 
 // Probe checks whether the repo defines .editorconfig + checker config and editorconfig-checker is installed.

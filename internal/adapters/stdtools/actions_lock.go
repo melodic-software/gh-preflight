@@ -49,7 +49,7 @@ func (p *ActionsLockProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters workflow, composite action, and actions.lock paths.
 func (p *ActionsLockProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, actionsLockGlobs)
+	return domain.MatchGlobs(files, actionsLockGlobs)
 }
 
 // Probe checks whether the repo uses actions.lock and `gh actions-lock` is installed.

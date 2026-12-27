@@ -13,13 +13,26 @@ import (
 
 func TestRootRouterCommands(t *testing.T) {
 	tmp := t.TempDir()
+	isolatedXDG := filepath.Join(tmp, "empty-xdg")
+	isolatedEnv := func(overrides map[string]string) func(string) string {
+		return func(key string) string {
+			if v, ok := overrides[key]; ok {
+				return v
+			}
+			if key == "XDG_CONFIG_HOME" {
+				return isolatedXDG
+			}
+			return ""
+		}
+	}
 	runCmd := func(args []string) (int, string, string) {
 		var out, errBuf bytes.Buffer
 		code := run(context.Background(), args, cliEnv{
-			workDir: tmp,
-			stdin:   strings.NewReader(""),
-			stdout:  &out,
-			stderr:  &errBuf,
+			workDir:   tmp,
+			stdin:     strings.NewReader(""),
+			stdout:    &out,
+			stderr:    &errBuf,
+			envLookup: isolatedEnv(nil),
 		})
 		return code, out.String(), errBuf.String()
 	}
@@ -115,6 +128,46 @@ func TestRootRouterCommands(t *testing.T) {
 		code, _, errOut = runCmd([]string{"-C", filepath.Join(tmp, "does-not-exist"), "describe"})
 		if code != domain.ExitConfigError {
 			t.Fatalf("invalid -C exit = %d, want %d (stderr=%s)", code, domain.ExitConfigError, errOut)
+		}
+	})
+
+	t.Run("GH_PREFLIGHT_TRUST_REPO_PROVIDERS env honored consistently in describe", func(t *testing.T) {
+		repoDir := t.TempDir()
+		preflight := `{"schemaVersion":"preflight.provider.v1","providers":[{"id":"repo-demo","command":["true"],"matchGlobs":["**/*"]}]}`
+		if err := os.WriteFile(filepath.Join(repoDir, ".preflight.json"), []byte(preflight), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Without env var: repo-demo is untrusted.
+		var outUntrusted, errUntrusted bytes.Buffer
+		code := run(context.Background(), []string{"describe", "--repo", repoDir, "--json"}, cliEnv{
+			workDir:   repoDir,
+			stdin:     strings.NewReader(""),
+			stdout:    &outUntrusted,
+			stderr:    &errUntrusted,
+			envLookup: isolatedEnv(nil),
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("describe untrusted exit=%d stderr=%s", code, errUntrusted.String())
+		}
+		if !strings.Contains(outUntrusted.String(), `"trusted": false`) {
+			t.Fatalf("expected repo-demo trusted=false without env var:\n%s", outUntrusted.String())
+		}
+
+		// With GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1: repo-demo is trusted.
+		var outTrusted, errTrusted bytes.Buffer
+		code = run(context.Background(), []string{"describe", "--repo", repoDir, "--json"}, cliEnv{
+			workDir:   repoDir,
+			stdin:     strings.NewReader(""),
+			stdout:    &outTrusted,
+			stderr:    &errTrusted,
+			envLookup: isolatedEnv(map[string]string{"GH_PREFLIGHT_TRUST_REPO_PROVIDERS": "1"}),
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("describe trusted exit=%d stderr=%s", code, errTrusted.String())
+		}
+		if strings.Contains(outTrusted.String(), `"trusted": false`) {
+			t.Fatalf("expected repo-demo trusted=true with GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1:\n%s", outTrusted.String())
 		}
 	})
 }

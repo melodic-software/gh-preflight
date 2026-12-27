@@ -82,10 +82,15 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	titleSet := hasFlag(args, "--title")
-	titleFileSet := hasFlag(args, "--title-file")
-	bodySet := hasFlag(args, "--body")
-	bodyFileSet := hasFlag(args, "--body-file")
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	titleSet := visited["title"]
+	titleFileSet := visited["title-file"]
+	bodySet := visited["body"]
+	bodyFileSet := visited["body-file"]
 
 	if titleSet && titleFileSet {
 		_, _ = io.WriteString(deps.Stderr, "gh-preflight pr: pass at most one of --title or --title-file\n")
@@ -159,7 +164,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	diags, err := Validate(Input{Title: title, Body: body}, cfg.Contract)
+	diags, err := domain.ValidatePullRequest(domain.PullRequestInput{Title: title, Body: body}, cfg.Contract)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
 		return domain.ExitConfigError
@@ -183,17 +188,4 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitFindings
 	}
 	return domain.ExitOK
-}
-
-func hasFlag(args []string, name string) bool {
-	prefix := name + "="
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == name || strings.HasPrefix(arg, prefix) {
-			return true
-		}
-	}
-	return false
 }

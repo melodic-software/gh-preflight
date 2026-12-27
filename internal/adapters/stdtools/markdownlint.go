@@ -60,7 +60,7 @@ func (p *MarkdownlintProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters Markdown files.
 func (p *MarkdownlintProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, markdownlintGlobs)
+	return domain.MatchGlobs(files, markdownlintGlobs)
 }
 
 // Probe checks whether the repo configures markdownlint and `markdownlint-cli2` is installed.

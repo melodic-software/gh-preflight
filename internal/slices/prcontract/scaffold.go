@@ -35,70 +35,6 @@ type ScaffoldDeps struct {
 	WorkDir   string
 }
 
-// ScaffoldBody builds a contract-compliant Markdown PR body skeleton from BodyContract.
-// Guidance comments are rendered as HTML comments so an unfilled scaffold still fails
-// empty-section validation until concrete content is added.
-func ScaffoldBody(contract domain.BodyContract) string {
-	var b strings.Builder
-
-	if contract.LinkageMode != domain.LinkModeOff {
-		b.WriteString(formatLinkageHint(contract))
-		b.WriteString("\n")
-		if len(contract.RequiredSections) > 0 {
-			b.WriteByte('\n')
-		}
-	}
-
-	for i, section := range contract.RequiredSections {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		fmt.Fprintf(&b, "## %s\n", section)
-		if guidance := strings.TrimSpace(contract.SectionGuidance[section]); guidance != "" {
-			b.WriteByte('\n')
-			writeGuidanceComment(&b, guidance)
-		}
-		b.WriteByte('\n')
-	}
-
-	return b.String()
-}
-
-func formatLinkageHint(contract domain.BodyContract) string {
-	var parts []string
-	if len(contract.ClosingKeywords) > 0 {
-		parts = append(parts, fmt.Sprintf("%s #N", contract.ClosingKeywords[0]))
-	}
-	if len(contract.NonClosingMarkers) > 0 {
-		parts = append(parts, fmt.Sprintf("%s: #N", contract.NonClosingMarkers[0]))
-	}
-	if len(contract.NoIssueMarkers) > 0 {
-		parts = append(parts, fmt.Sprintf("%q", contract.NoIssueMarkers[0]))
-	}
-	if len(parts) == 0 {
-		return "<!-- Link an issue on the first line. -->"
-	}
-	return fmt.Sprintf("<!-- First line: %s -->", strings.Join(parts, ", "))
-}
-
-func writeGuidanceComment(b *strings.Builder, guidance string) {
-	lines := strings.Split(strings.ReplaceAll(guidance, "\r\n", "\n"), "\n")
-	if len(lines) == 1 {
-		fmt.Fprintf(b, "<!-- %s -->\n", strings.TrimSpace(lines[0]))
-		return
-	}
-	b.WriteString("<!--\n")
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			b.WriteByte('\n')
-			continue
-		}
-		fmt.Fprintf(b, "%s\n", trimmed)
-	}
-	b.WriteString("-->\n")
-}
-
 // RunScaffoldCLI executes `gh preflight pr scaffold`.
 func RunScaffoldCLI(args []string, deps ScaffoldDeps) int {
 	fs := flag.NewFlagSet("pr scaffold", flag.ContinueOnError)
@@ -156,7 +92,7 @@ func RunScaffoldCLI(args []string, deps ScaffoldDeps) int {
 		TemplateSource:   cfg.Contract.Body.TemplateSource,
 		RequiredSections: required,
 		OptionalSections: append([]string(nil), cfg.Contract.Body.OptionalSections...),
-		Body:             ScaffoldBody(cfg.Contract.Body),
+		Body:             domain.ScaffoldPRBody(cfg.Contract.Body),
 	}
 
 	if err := deps.Renderer.RenderPRScaffold(deps.Stdout, report, asJSON); err != nil {

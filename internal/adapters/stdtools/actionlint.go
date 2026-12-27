@@ -45,7 +45,7 @@ func (p *ActionlintProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters `.github/workflows/*.{yml,yaml}` paths.
 func (p *ActionlintProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, actionlintGlobs)
+	return domain.MatchGlobs(files, actionlintGlobs)
 }
 
 // Probe checks whether `actionlint` is available on PATH.

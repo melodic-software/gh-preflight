@@ -19,22 +19,20 @@ for a repository without spawning external commands.
 
 Flags:
   -C, --repo <dir>         Repository root directory (default: current directory)
-  --trust-repo-providers   Mark repository-local external providers as trusted
+  --trust-repo-providers   Mark repository-local external providers as trusted (or GH_PREFLIGHT_TRUST_REPO_PROVIDERS)
   --json                   Emit machine-readable JSON output
   -h, --help               Show this help message
 `
 
-// ProviderBuilder constructs all built-in and external CheckProviders for a loaded config.
-type ProviderBuilder func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider
-
 // CommandDeps bundles the ports required by the `describe` command.
 type CommandDeps struct {
-	Describer     domain.ContractDescriber
-	BuildProvider ProviderBuilder
-	Renderer      domain.DiagnosticRenderer
-	Stdout        io.Writer
-	Stderr        io.Writer
-	WorkDir       string
+	Describer          domain.ContractDescriber
+	BuildProvider      domain.ProviderBuilder
+	Renderer           domain.DiagnosticRenderer
+	Stdout             io.Writer
+	Stderr             io.Writer
+	WorkDir            string
+	TrustRepoProviders bool
 }
 
 // RunCLI executes the `gh preflight describe` vertical slice.
@@ -89,7 +87,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 	repoCtx := domain.RepoContext{
 		RepoRoot:           cfg.RepoRoot,
 		Profile:            domain.ProfileFast,
-		TrustRepoProviders: trustRepoProviders,
+		TrustRepoProviders: trustRepoProviders || deps.TrustRepoProviders,
 		TrustedRepos:       cfg.TrustedRepos,
 	}
 

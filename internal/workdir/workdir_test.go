@@ -56,3 +56,21 @@ func TestResolveFlagHandlesPrecedenceAndConflicts(t *testing.T) {
 		t.Fatalf("expected conflict error when both -C and --repo are set")
 	}
 }
+
+func TestIsRepoTrusted(t *testing.T) {
+	repo := t.TempDir()
+	other := t.TempDir()
+
+	if workdir.IsRepoTrusted(repo, false, nil) {
+		t.Fatalf("expected untrusted when neither flag nor trustedRepos match")
+	}
+	if !workdir.IsRepoTrusted(repo, true, nil) {
+		t.Fatalf("expected trusted when trustRepoProviders=true")
+	}
+	if !workdir.IsRepoTrusted(repo, false, []string{other, repo}) {
+		t.Fatalf("expected trusted when repo is in trustedRepos")
+	}
+	if workdir.IsRepoTrusted(repo, false, []string{other}) {
+		t.Fatalf("expected untrusted when only other repo is in trustedRepos")
+	}
+}

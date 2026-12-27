@@ -78,7 +78,7 @@ func (p *PowerShellAnalyzerProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters PowerShell script and module files.
 func (p *PowerShellAnalyzerProvider) MatchFiles(files []string) []string {
-	return MatchGlobs(files, pssaGlobs)
+	return domain.MatchGlobs(files, pssaGlobs)
 }
 
 // Probe checks whether `pwsh` is installed on PATH.

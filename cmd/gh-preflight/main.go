@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/configloader"
 	"github.com/melodic-software/gh-preflight/internal/adapters/externalprovider"
@@ -44,11 +45,14 @@ Commands:
 Run 'gh preflight <command> --help' for command-specific flags.
 `
 
+const envTrustRepoProviders = "GH_PREFLIGHT_TRUST_REPO_PROVIDERS"
+
 type cliEnv struct {
-	workDir string
-	stdin   io.Reader
-	stdout  io.Writer
-	stderr  io.Writer
+	workDir   string
+	stdin     io.Reader
+	stdout    io.Writer
+	stderr    io.Writer
+	envLookup func(string) string
 }
 
 func main() {
@@ -57,10 +61,11 @@ func main() {
 		workDir = "."
 	}
 	os.Exit(run(context.Background(), os.Args[1:], cliEnv{
-		workDir: workDir,
-		stdin:   os.Stdin,
-		stdout:  os.Stdout,
-		stderr:  os.Stderr,
+		workDir:   workDir,
+		stdin:     os.Stdin,
+		stdout:    os.Stdout,
+		stderr:    os.Stderr,
+		envLookup: os.Getenv,
 	}))
 }
 
@@ -78,7 +83,14 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 		return domain.ExitOK
 	}
 
+	lookupEnv := env.envLookup
+	if lookupEnv == nil {
+		lookupEnv = os.Getenv
+	}
+	trustRepoProviders := isEnvTruthy(lookupEnv(envTrustRepoProviders))
+
 	loader := configloader.NewLoader()
+	loader.EnvLookup = lookupEnv
 	detector := gitdiff.NewGitChangeDetector()
 	gateway := githubcli.NewGateway()
 	workItems := githubcli.NewWorkItemClient()
@@ -113,38 +125,41 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 		return domain.ExitOK
 	case "describe":
 		return describe.RunCLI(args[1:], describe.CommandDeps{
-			Describer:     loader,
-			BuildProvider: buildProviders,
-			Renderer:      outRenderer,
-			Stdout:        env.stdout,
-			Stderr:        env.stderr,
-			WorkDir:       env.workDir,
+			Describer:          loader,
+			BuildProvider:      buildProviders,
+			Renderer:           outRenderer,
+			Stdout:             env.stdout,
+			Stderr:             env.stderr,
+			WorkDir:            env.workDir,
+			TrustRepoProviders: trustRepoProviders,
 		})
 	case "check":
 		return check.RunCLI(ctx, args[1:], check.CommandDeps{
-			Describer:     loader,
-			Detector:      detector,
-			BuildProvider: buildProviders,
-			Renderer:      outRenderer,
-			Stdout:        env.stdout,
-			Stderr:        env.stderr,
-			WorkDir:       env.workDir,
+			Describer:          loader,
+			Detector:           detector,
+			BuildProvider:      buildProviders,
+			Renderer:           outRenderer,
+			Stdout:             env.stdout,
+			Stderr:             env.stderr,
+			WorkDir:            env.workDir,
+			TrustRepoProviders: trustRepoProviders,
 		})
 	case "pr":
 		if len(args) >= 2 && args[1] == "create" {
 			return prcreate.RunCLI(ctx, args[2:], prcreate.CommandDeps{
-				Describer:       loader,
-				RemoteDescriber: loader,
-				RemoteReader:    dispatcher,
-				SlugResolver:    detector,
-				Detector:        detector,
-				BuildProvider:   buildProviders,
-				Gateway:         gateway,
-				Renderer:        outRenderer,
-				Stdin:           env.stdin,
-				Stdout:          env.stdout,
-				Stderr:          env.stderr,
-				WorkDir:         env.workDir,
+				Describer:          loader,
+				RemoteDescriber:    loader,
+				RemoteReader:       dispatcher,
+				SlugResolver:       detector,
+				Detector:           detector,
+				BuildProvider:      buildProviders,
+				Gateway:            gateway,
+				Renderer:           outRenderer,
+				Stdin:              env.stdin,
+				Stdout:             env.stdout,
+				Stderr:             env.stderr,
+				WorkDir:            env.workDir,
+				TrustRepoProviders: trustRepoProviders,
 			})
 		}
 		if len(args) >= 2 && args[1] == "scaffold" {
@@ -201,4 +216,13 @@ func resolvedVersion() string {
 		return buildInfo.Main.Version
 	}
 	return "dev"
+}
+
+func isEnvTruthy(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
 }

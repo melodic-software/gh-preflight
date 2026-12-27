@@ -201,3 +201,59 @@ func TestExternalProviderFailureModesAreFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalProviderBaseRefTokenAndEnvAndRelativeCommandProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture uses POSIX sh")
+	}
+
+	repoDir := t.TempDir()
+	subDir := filepath.Join(repoDir, "nested", "sub")
+	scriptsDir := filepath.Join(repoDir, "scripts")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	scriptPath := filepath.Join(scriptsDir, "check-base.sh")
+	scriptBody := `#!/bin/sh
+printf '{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"rel-check","rule":"base-seen","severity":"info","message":"arg=%s env=%s"}]}\n' "$2" "$GH_PREFLIGHT_BASE_REF"
+`
+	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change process working directory into a nested subdirectory so Probe and Run must
+	// resolve relative Command[0] against repoCtx.RepoRoot rather than process CWD.
+	t.Chdir(subDir)
+
+	spec := domain.ExternalProviderSpec{
+		ID:          "rel-check",
+		MatchGlobs:  []string{"**/*"},
+		Command:     []string{"./scripts/check-base.sh"},
+		CheckArgs:   []string{"--base", "${BASE_REF}"},
+		Source:      domain.ExternalSourceRepo,
+		ProviderDir: repoDir,
+	}
+	repoCtx := domain.RepoContext{
+		RepoRoot:           repoDir,
+		BaseRef:            "origin/main",
+		TrustRepoProviders: true,
+	}
+
+	p := externalprovider.New(spec, repoCtx)
+	probe := p.Probe(context.Background(), repoCtx)
+	if !probe.Available {
+		t.Fatalf("expected Probe to resolve relative Command[0] against RepoRoot from subdir, got %+v", probe)
+	}
+
+	diags, err := p.Run(context.Background(), []string{"README.md"}, repoCtx)
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	if len(diags) != 1 || diags[0].Message != "arg=origin/main env=origin/main" {
+		t.Fatalf("expected BASE_REF token and GH_PREFLIGHT_BASE_REF env var, got %+v", diags)
+	}
+}
