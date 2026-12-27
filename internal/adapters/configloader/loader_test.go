@@ -768,3 +768,45 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 		})
 	}
 }
+
+func TestLoaderDiscoversMarkdownlintInSharedPolicyCheckout(t *testing.T) {
+	shared := t.TempDir()
+	for _, dir := range []string{".git", "policies"} {
+		if err := os.Mkdir(filepath.Join(shared, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	user := filepath.Join(shared, "config.json")
+	base := filepath.Join(shared, ".markdownlint-cli2.jsonc")
+	for path, content := range map[string]string{
+		filepath.Join(shared, "policies", "pr.json"):    "{}",
+		filepath.Join(repo, ".preflight.json"):          `{"checkPolicies":{"markdownlint":"untrusted.jsonc"}}`,
+		filepath.Join(repo, ".markdownlint-cli2.jsonc"): "{}",
+		base: "{}",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loader := &configloader.Loader{UserConfigPath: user, EnvLookup: func(string) string { return "" }}
+	for _, tc := range []struct{ config, want string }{
+		{`{}`, ""},
+		{`{"prContractPolicy":"policies/pr.json"}`, base},
+		{`{"prContractPolicy":"policies/pr.json","checkPolicies":{"markdownlint":"explicit.jsonc"}}`, filepath.Join(shared, "explicit.jsonc")},
+	} {
+		if err := os.WriteFile(user, []byte(tc.config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loader.Load(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.CheckPolicies["markdownlint"]; got != tc.want {
+			t.Errorf("config %s: markdownlint = %q, want %q", tc.config, got, tc.want)
+		}
+	}
+}

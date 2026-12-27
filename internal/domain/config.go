@@ -132,6 +132,11 @@ func (s ExternalProviderSpec) EffectiveTimeoutSeconds() int {
 	return DefaultProviderTimeoutS
 }
 
+const (
+	MarkdownlintCheckID    = "markdownlint"
+	MarkdownlintConfigFile = ".markdownlint-cli2.jsonc"
+)
+
 // PreflightConfig is the complete loaded configuration for a repository and user environment.
 type PreflightConfig struct {
 	RepoRoot                string                     `json:"repoRoot"`

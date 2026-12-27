@@ -121,7 +121,7 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
 			stdtools.NewShellCheckProvider(),
 			stdtools.NewShfmtProvider(),
-			stdtools.NewMarkdownlintProvider(),
+			stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
 			stdtools.NewEditorConfigProvider(),
 		}
 		for _, spec := range cfg.ExternalProviders {

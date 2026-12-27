@@ -191,8 +191,9 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
 
 Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
 
-`checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository. `typos` and `zizmor` take one today.
+`checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository.
 
+- `markdownlint` uses `markdownlint-cli2 --config` to load a base before repository settings. Without an explicit policy, a repository with a `.markdownlint-cli2.jsonc` overlay inherits the file of the same name at the root of the configured `prContractPolicy` checkout. With a base, `--no-globs` keeps the check scoped to the selected files.
 - `zizmor`: a repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
 - `typos`: it is passed as [`typos --config`](https://github.com/crate-ci/typos/blob/master/docs/reference.md#sources), which `typos` lays over the repository's own config: the named file's values win, and words and `extend-exclude` entries of both apply.
 - User config and provider manifests can set it. A repository's `.preflight.json` cannot.
