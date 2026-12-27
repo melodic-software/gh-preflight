@@ -66,6 +66,9 @@ func TestAutomationPolicyHelpers(t *testing.T) {
 	if !capEnabled.HasEffect("BRANCH-PUSH") || capEnabled.HasEffect("label") {
 		t.Fatalf("unexpected HasEffect results")
 	}
+	if !(domain.CapabilityPolicy{}).HasEffect("label") || (domain.CapabilityPolicy{AllowedEffects: []string{}}).HasEffect("label") {
+		t.Fatalf("expected omitted effects to limit nothing and an empty list to permit nothing")
+	}
 
 	capOmitted := domain.CapabilityPolicy{AllowedEffects: []string{"read-only"}}
 	if capOmitted.IsEnabled() {

@@ -52,12 +52,12 @@ func RequiredEffects(mode string, hold bool) []string {
 	var effects []string
 	switch mode {
 	case ModeReadonly:
-		effects = append(effects, "read-only")
+		effects = append(effects, domain.EffectReadOnly)
 	case ModeDraftPR, ModePR:
-		effects = append(effects, "branch-push", "pull-request-write")
+		effects = append(effects, domain.ChangeEffects()...)
 	}
 	if hold {
-		effects = append(effects, "label")
+		effects = append(effects, domain.EffectLabel)
 	}
 	return effects
 }
@@ -109,7 +109,7 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 						allowed = strings.Join(capPolicy.AllowedEffects, ", ")
 					}
 					reason := fmt.Sprintf("mode=%s", in.Mode)
-					if reqEffect == "label" && in.Hold {
+					if reqEffect == domain.EffectLabel && in.Hold {
 						reason = "--hold"
 					}
 					diags = append(diags, domain.Diagnostic{

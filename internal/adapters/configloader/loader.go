@@ -122,6 +122,7 @@ type userConfigFile struct {
 	IssueFieldsContract     string                            `json:"issueFieldsContract,omitempty"`
 	DispatchBindings        map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
 	WatchInterval           string                            `json:"watchInterval,omitempty"`
+	UsageAllowanceSignal    domain.UsageAllowanceSignal       `json:"usageAllowanceSignal"`
 }
 
 type providerManifestFile struct {
@@ -338,22 +339,28 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 	}
 }
 
-func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
+func (l *Loader) parseUserConfig() (userCfg userConfigFile, source string, err error) {
 	configPath := l.resolveUserConfigPath()
 	if configPath == "" {
-		return nil
+		return userConfigFile{}, "", nil
 	}
 	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read user config %s: %w", configPath, err)
+	if os.IsNotExist(err) {
+		return userConfigFile{}, "", nil
 	}
-
-	var userCfg userConfigFile
+	if err != nil {
+		return userConfigFile{}, "", fmt.Errorf("read user config %s: %w", configPath, err)
+	}
 	if err := json.Unmarshal(raw, &userCfg); err != nil {
-		return fmt.Errorf("parse user config %s: %w", configPath, err)
+		return userConfigFile{}, "", fmt.Errorf("parse user config %s: %w", configPath, err)
+	}
+	return userCfg, configPath, nil
+}
+
+func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
+	userCfg, configPath, err := l.parseUserConfig()
+	if err != nil || configPath == "" {
+		return err
 	}
 	envCfg.ConfigSources = append(envCfg.ConfigSources, configPath)
 
@@ -842,7 +849,9 @@ func buildAutomationConfig(auto *automationFile, source string) domain.Automatio
 	if len(auto.Capabilities) > 0 {
 		result.Capabilities = make(map[string]domain.CapabilityPolicy, len(auto.Capabilities))
 		for name, capPolicy := range auto.Capabilities {
-			capPolicy.AllowedEffects = cleanStringSlice(capPolicy.AllowedEffects)
+			if capPolicy.AllowedEffects != nil {
+				capPolicy.AllowedEffects = cleanStringSlice(capPolicy.AllowedEffects)
+			}
 			result.Capabilities[name] = capPolicy
 		}
 	}

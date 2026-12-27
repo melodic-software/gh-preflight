@@ -82,12 +82,20 @@ func (d *Dispatcher) runWithEnv(ctx context.Context, args []string, stdin []byte
 	return defaultEnvCommandRunner(ctx, bin, args, stdin, extraEnv)
 }
 
+func repositoryEndpoint(repoSlug string) (host string, endpoint string, err error) {
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
+	if !ok {
+		return "", "", fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+	}
+	return host, fmt.Sprintf("repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo)), nil
+}
+
 // ReadRepoFile reads a file from a remote GitHub repository via the Contents API.
 // Returns found=false, err=nil when GitHub responds with 404 Not Found.
 func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath string, ref string) ([]byte, bool, error) {
-	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
-	if !ok {
-		return nil, false, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+	host, repoEndpoint, err := repositoryEndpoint(repoSlug)
+	if err != nil {
+		return nil, false, err
 	}
 	cleanPath := strings.TrimPrefix(strings.TrimSpace(filePath), "/")
 	if cleanPath == "" {
@@ -98,7 +106,7 @@ func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath
 	for i, seg := range segments {
 		segments[i] = url.PathEscape(seg)
 	}
-	endpoint := fmt.Sprintf("repos/%s/%s/contents/%s", url.PathEscape(owner), url.PathEscape(repo), strings.Join(segments, "/"))
+	endpoint := fmt.Sprintf("%s/contents/%s", repoEndpoint, strings.Join(segments, "/"))
 	if trimmedRef := strings.TrimSpace(ref); trimmedRef != "" {
 		endpoint += "?ref=" + url.QueryEscape(trimmedRef)
 	}
@@ -119,11 +127,10 @@ func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath
 
 // GetRepositoryMetadata fetches numeric repository ID and visibility metadata via `gh api repos/<owner>/<repo>`.
 func (d *Dispatcher) GetRepositoryMetadata(ctx context.Context, repoSlug string) (domain.RepositoryMetadata, error) {
-	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
-	if !ok {
-		return domain.RepositoryMetadata{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+	host, endpoint, err := repositoryEndpoint(repoSlug)
+	if err != nil {
+		return domain.RepositoryMetadata{}, err
 	}
-	endpoint := fmt.Sprintf("repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo))
 	args := appendHostnameFlag([]string{"api", endpoint}, host)
 	stdout, stderr, err := d.run(ctx, args, nil)
 	if err != nil {
