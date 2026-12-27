@@ -679,6 +679,7 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
       "typos": false,
       "editorconfig": true,
       "shellcheck": false,
+      "shfmt": false,
       "typosExclude": " vendor/** "
     }
   }
@@ -688,6 +689,7 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 				Typos:        boolVal(false),
 				Editorconfig: boolVal(true),
 				Shellcheck:   boolVal(false),
+				Shfmt:        boolVal(false),
 				TyposExclude: "vendor/**",
 			},
 		},
@@ -699,7 +701,8 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
       "markdown": { "enabled": false, "reason": "outside-limit: custom markdown linter" },
       "typos": { "enabled": false, "reason": "outside-limit: custom dictionary" },
       "editorconfig": true,
-      "shellcheck": { "enabled": false, "reason": "outside-limit: repo runs dedicated shellcheck job" }
+      "shellcheck": { "enabled": false, "reason": "outside-limit: repo runs dedicated shellcheck job" },
+      "shfmt": { "enabled": false, "reason": "outside-limit: repo runs dedicated shfmt job" }
     }
   }
 }`,
@@ -708,6 +711,7 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 				Typos:        boolVal(false),
 				Editorconfig: boolVal(true),
 				Shellcheck:   boolVal(false),
+				Shfmt:        boolVal(false),
 			},
 		},
 		{

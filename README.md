@@ -65,6 +65,7 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer` to keep `fast` hooks within the 3-second local budget).
 - `typos`: Spell-checks changed files with `typos`, skipping binary files and what the `typos` config excludes.
 - `shellcheck`: Lints changed `*.sh`/`*.bash` scripts with `shellcheck`.
+- `shfmt`: Checks changed `*.sh`/`*.bash` script formatting in read-only diff mode with `shfmt` (respecting `.editorconfig`).
 - `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
 - `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
 

@@ -118,6 +118,7 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			stdtools.NewPowerShellAnalyzerProvider(),
 			stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
 			stdtools.NewShellCheckProvider(),
+			stdtools.NewShfmtProvider(),
 			stdtools.NewMarkdownlintProvider(),
 			stdtools.NewEditorConfigProvider(),
 		}
