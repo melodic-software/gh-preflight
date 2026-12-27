@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -17,7 +18,7 @@ import (
 
 const (
 	envBudgetMs = "GH_PREFLIGHT_BUDGET_MS"
-	usageText   = `Usage: gh preflight check [-C <dir>] [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--budget-ms <ms>] [--trust-repo-providers] [--json]
+	usageText   = `Usage: gh preflight check [-C <dir>] [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--jobs <n>] [--budget-ms <ms>] [--trust-repo-providers] [--json]
 
 Run change-scoped or full repository preflight checks in parallel.
 
@@ -28,6 +29,7 @@ Flags:
   --profile fast|full      Check profile tier (default: fast)
   --only <id1,id2>         Comma-separated allowlist of check IDs to run
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip
+  --jobs <n>               Maximum concurrent checks (or GH_PREFLIGHT_JOBS; default: min(CPU, 6))
   --budget-ms <ms>         Advisory latency budget in milliseconds (or GH_PREFLIGHT_BUDGET_MS)
   --trust-repo-providers   Allow execution of external providers declared in repository .preflight.json (or GH_PREFLIGHT_TRUST_REPO_PROVIDERS)
   --json                   Emit machine-readable JSON output
@@ -43,6 +45,7 @@ type Options struct {
 	Profile            domain.Profile
 	Only               []string
 	Skip               []string
+	Jobs               int
 	BudgetMs           int64
 	TrustRepoProviders bool
 	Env                []string
@@ -58,6 +61,7 @@ type CommandDeps struct {
 	Stderr             io.Writer
 	WorkDir            string
 	TrustRepoProviders bool
+	EnvLookup          func(string) string
 }
 
 // RunCLI executes the `gh preflight check` CLI command.
@@ -73,6 +77,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		profileRaw         string
 		onlyRaw            string
 		skipRaw            string
+		jobsRaw            string
 		budgetMs           int64
 		trustRepoProviders bool
 		asJSON             bool
@@ -86,6 +91,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs.StringVar(&profileRaw, "profile", string(domain.ProfileFast), "")
 	fs.StringVar(&onlyRaw, "only", "", "")
 	fs.StringVar(&skipRaw, "skip", "", "")
+	fs.StringVar(&jobsRaw, "jobs", "", "")
 	fs.Int64Var(&budgetMs, "budget-ms", 0, "")
 	fs.BoolVar(&trustRepoProviders, "trust-repo-providers", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
@@ -123,6 +129,29 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		budgetMs = resolveEnvBudgetMs()
 	}
 
+	jobsSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "jobs" {
+			jobsSet = true
+		}
+	})
+	var jobs int
+	if jobsSet {
+		parsedJobs, parseErr := checkrunner.ParsePositiveJobs(jobsRaw, "--jobs")
+		if parseErr != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", parseErr)
+			return domain.ExitConfigError
+		}
+		jobs = parsedJobs
+	} else {
+		resolvedJobs, resolveErr := checkrunner.ResolveParallelism(0, deps.EnvLookup, runtime.NumCPU())
+		if resolveErr != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", resolveErr)
+			return domain.ExitConfigError
+		}
+		jobs = resolvedJobs
+	}
+
 	targetRepo, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo")
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", err)
@@ -136,6 +165,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Profile:            profile,
 		Only:               splitCSV(onlyRaw),
 		Skip:               splitCSV(skipRaw),
+		Jobs:               jobs,
 		BudgetMs:           budgetMs,
 		TrustRepoProviders: trustRepoProviders || deps.TrustRepoProviders,
 	}, deps)
@@ -167,9 +197,11 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		Profile:            opts.Profile,
 		Only:               opts.Only,
 		Skip:               opts.Skip,
+		Jobs:               opts.Jobs,
 		BudgetMs:           opts.BudgetMs,
 		TrustRepoProviders: opts.TrustRepoProviders || deps.TrustRepoProviders,
 		Env:                opts.Env,
+		EnvLookup:          deps.EnvLookup,
 	}, checkrunner.Deps{
 		Detector:      deps.Detector,
 		BuildProvider: deps.BuildProvider,

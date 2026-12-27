@@ -178,4 +178,34 @@ func TestRootRouterCommands(t *testing.T) {
 			t.Fatalf("expected repo-demo trusted=true with GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1:\n%s", outTrusted.String())
 		}
 	})
+
+	t.Run("GH_PREFLIGHT_JOBS env wired through root router and overridden by --jobs", func(t *testing.T) {
+		var outBad, errBad bytes.Buffer
+		code := run(context.Background(), []string{"check", "--repo", tmp}, cliEnv{
+			workDir:   tmp,
+			stdin:     strings.NewReader(""),
+			stdout:    &outBad,
+			stderr:    &errBad,
+			envLookup: isolatedEnv(map[string]string{"GH_PREFLIGHT_JOBS": "invalid"}),
+		})
+		if code != domain.ExitConfigError {
+			t.Fatalf("check with invalid GH_PREFLIGHT_JOBS exit=%d, want %d; stderr=%s", code, domain.ExitConfigError, errBad.String())
+		}
+		if !strings.Contains(errBad.String(), "GH_PREFLIGHT_JOBS") {
+			t.Fatalf("expected GH_PREFLIGHT_JOBS in stderr, got: %s", errBad.String())
+		}
+
+		// Explicit --jobs overrides invalid GH_PREFLIGHT_JOBS (passes flag/env validation).
+		var outOverride, errOverride bytes.Buffer
+		code = run(context.Background(), []string{"check", "--repo", tmp, "--jobs", "2"}, cliEnv{
+			workDir:   tmp,
+			stdin:     strings.NewReader(""),
+			stdout:    &outOverride,
+			stderr:    &errOverride,
+			envLookup: isolatedEnv(map[string]string{"GH_PREFLIGHT_JOBS": "invalid"}),
+		})
+		if strings.Contains(errOverride.String(), "GH_PREFLIGHT_JOBS") || strings.Contains(errOverride.String(), "--jobs") {
+			t.Fatalf("expected explicit --jobs 2 to override GH_PREFLIGHT_JOBS, got exit=%d stderr=%s", code, errOverride.String())
+		}
+	})
 }

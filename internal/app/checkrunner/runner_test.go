@@ -2,7 +2,11 @@ package checkrunner_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/app/checkrunner"
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -146,4 +150,226 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 		t.Fatalf("expected explicit --skip to skip user provider cleanly; OK=%t ran=%t diags=%+v",
 			summarySkipped.OK, userProv3.ran, summarySkipped.Diagnostics)
 	}
+}
+
+func TestDefaultParallelism(t *testing.T) {
+	tests := []struct {
+		name   string
+		numCPU int
+		want   int
+	}{
+		{name: "negative cpu clamps to 1", numCPU: -2, want: 1},
+		{name: "zero cpu clamps to 1", numCPU: 0, want: 1},
+		{name: "single cpu stays 1", numCPU: 1, want: 1},
+		{name: "below cap uses cpu count", numCPU: 4, want: 4},
+		{name: "at cap uses cap", numCPU: checkrunner.DefaultMaxParallelChecks, want: checkrunner.DefaultMaxParallelChecks},
+		{name: "above cap clamps to default max", numCPU: 24, want: checkrunner.DefaultMaxParallelChecks},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkrunner.DefaultParallelism(tc.numCPU)
+			if got != tc.want {
+				t.Fatalf("DefaultParallelism(%d) = %d, want %d", tc.numCPU, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveParallelism(t *testing.T) {
+	envWith := func(val string) func(string) string {
+		return func(key string) string {
+			if key == checkrunner.EnvJobs {
+				return val
+			}
+			return ""
+		}
+	}
+
+	t.Run("bounded default when flag and env unset", func(t *testing.T) {
+		got, err := checkrunner.ResolveParallelism(0, envWith(""), 24)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != checkrunner.DefaultMaxParallelChecks {
+			t.Fatalf("got %d, want %d", got, checkrunner.DefaultMaxParallelChecks)
+		}
+
+		gotSmall, err := checkrunner.ResolveParallelism(0, envWith("   "), 3)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotSmall != 3 {
+			t.Fatalf("got %d, want 3", gotSmall)
+		}
+	})
+
+	t.Run("env overrides bounded default", func(t *testing.T) {
+		got, err := checkrunner.ResolveParallelism(0, envWith(" 10 "), 24)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != 10 {
+			t.Fatalf("got %d, want 10", got)
+		}
+	})
+
+	t.Run("explicit jobs takes precedence over env", func(t *testing.T) {
+		got, err := checkrunner.ResolveParallelism(2, envWith("9"), 24)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != 2 {
+			t.Fatalf("got %d, want 2", got)
+		}
+
+		// Even if env contains an invalid value, explicit jobs wins.
+		gotOverride, err := checkrunner.ResolveParallelism(3, envWith("invalid"), 24)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotOverride != 3 {
+			t.Fatalf("got %d, want 3", gotOverride)
+		}
+	})
+
+	t.Run("invalid values return clear errors", func(t *testing.T) {
+		if _, err := checkrunner.ResolveParallelism(-1, envWith(""), 8); err == nil || !strings.Contains(err.Error(), "positive integer") {
+			t.Fatalf("expected positive integer error for negative explicit jobs, got %v", err)
+		}
+
+		for _, raw := range []string{"0", "-3", "abc", "2.5", "999999999999999999999999"} {
+			_, err := checkrunner.ResolveParallelism(0, envWith(raw), 8)
+			if err == nil {
+				t.Fatalf("expected error for %s=%q, got nil", checkrunner.EnvJobs, raw)
+			}
+			if !strings.Contains(err.Error(), checkrunner.EnvJobs) || !strings.Contains(err.Error(), "positive integer") {
+				t.Fatalf("expected error naming %s and positive integer requirement for %q, got %v", checkrunner.EnvJobs, raw, err)
+			}
+		}
+	})
+}
+
+type concurrencyTrackingProvider struct {
+	id        string
+	active    *atomic.Int32
+	maxActive *atomic.Int32
+	delay     time.Duration
+}
+
+func (p *concurrencyTrackingProvider) Descriptor() domain.ProviderDescriptor {
+	return domain.ProviderDescriptor{
+		ID:       p.id,
+		Profiles: []domain.Profile{domain.ProfileFast},
+	}
+}
+func (p *concurrencyTrackingProvider) MatchFiles(files []string) []string { return files }
+func (p *concurrencyTrackingProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
+	return domain.CapabilityProbe{Available: true}
+}
+func (p *concurrencyTrackingProvider) Run(_ context.Context, _ []string, _ domain.RepoContext) ([]domain.Diagnostic, error) {
+	cur := p.active.Add(1)
+	for {
+		prev := p.maxActive.Load()
+		if cur <= prev || p.maxActive.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	time.Sleep(p.delay)
+	p.active.Add(-1)
+	return nil, nil
+}
+
+func TestExecuteEnforcesConcurrencyCap(t *testing.T) {
+	runWith := func(opts checkrunner.Options, providerCount int) int32 {
+		t.Helper()
+		var active, maxActive atomic.Int32
+		providers := make([]domain.CheckProvider, providerCount)
+		for i := range providers {
+			providers[i] = &concurrencyTrackingProvider{
+				id:        fmt.Sprintf("check-%02d", i),
+				active:    &active,
+				maxActive: &maxActive,
+				delay:     15 * time.Millisecond,
+			}
+		}
+		summary, err := checkrunner.Execute(context.Background(), domain.PreflightConfig{
+			RepoRoot: t.TempDir(),
+		}, opts, checkrunner.Deps{
+			Detector: stubDetector{changed: []string{"main.go"}, resolvedBase: "origin/main"},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+				return providers
+			},
+		})
+		if err != nil {
+			t.Fatalf("Execute() error: %v", err)
+		}
+		if !summary.OK || len(summary.Results) != providerCount {
+			t.Fatalf("expected OK with %d results, got OK=%t len=%d", providerCount, summary.OK, len(summary.Results))
+		}
+		return maxActive.Load()
+	}
+
+	t.Run("explicit Jobs caps concurrent providers", func(t *testing.T) {
+		peak := runWith(checkrunner.Options{
+			ChangedOnly: true,
+			Profile:     domain.ProfileFast,
+			Jobs:        2,
+			EnvLookup:   func(string) string { return "6" },
+		}, 6)
+		if peak > 2 {
+			t.Fatalf("peak concurrent providers = %d, want <= 2", peak)
+		}
+		if peak < 2 {
+			t.Fatalf("expected parallel execution to reach 2, got peak=%d", peak)
+		}
+	})
+
+	t.Run("GH_PREFLIGHT_JOBS caps concurrent providers when Jobs unset", func(t *testing.T) {
+		peak := runWith(checkrunner.Options{
+			ChangedOnly: true,
+			Profile:     domain.ProfileFast,
+			EnvLookup: func(key string) string {
+				if key == checkrunner.EnvJobs {
+					return "2"
+				}
+				return ""
+			},
+		}, 6)
+		if peak > 2 {
+			t.Fatalf("peak concurrent providers = %d, want <= 2", peak)
+		}
+	})
+
+	t.Run("invalid GH_PREFLIGHT_JOBS fails fast before running providers", func(t *testing.T) {
+		prov := &spyProvider{
+			desc: domain.ProviderDescriptor{
+				ID:       "should-not-run",
+				Profiles: []domain.Profile{domain.ProfileFast},
+			},
+		}
+		_, err := checkrunner.Execute(context.Background(), domain.PreflightConfig{
+			RepoRoot: t.TempDir(),
+		}, checkrunner.Options{
+			ChangedOnly: true,
+			Profile:     domain.ProfileFast,
+			EnvLookup: func(key string) string {
+				if key == checkrunner.EnvJobs {
+					return "0"
+				}
+				return ""
+			},
+		}, checkrunner.Deps{
+			Detector: stubDetector{changed: []string{"main.go"}},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+				return []domain.CheckProvider{prov}
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), checkrunner.EnvJobs) {
+			t.Fatalf("expected error naming %s, got %v", checkrunner.EnvJobs, err)
+		}
+		if prov.ran {
+			t.Fatalf("provider should not run when %s is invalid", checkrunner.EnvJobs)
+		}
+	})
 }

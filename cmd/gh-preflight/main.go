@@ -155,6 +155,7 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			Stderr:             env.stderr,
 			WorkDir:            env.workDir,
 			TrustRepoProviders: trustRepoProviders,
+			EnvLookup:          lookupEnv,
 		})
 	case "pr":
 		if len(args) >= 2 && args[1] == "create" {
@@ -172,6 +173,7 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 				Stderr:             env.stderr,
 				WorkDir:            env.workDir,
 				TrustRepoProviders: trustRepoProviders,
+				EnvLookup:          lookupEnv,
 			})
 		}
 		if len(args) >= 2 && args[1] == "scaffold" {
