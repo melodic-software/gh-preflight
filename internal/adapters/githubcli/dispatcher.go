@@ -3,6 +3,7 @@ package githubcli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -168,11 +169,16 @@ func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (
 		return domain.WatchRunResult{}, fmt.Errorf("workflow run ID is required")
 	}
 
-	args := []string{"run", "watch", runID}
+	repoRef := ""
 	if canonical, ok := domain.FormatRepoRef(req.Repo); ok {
-		args = append(args, "-R", canonical)
+		repoRef = canonical
 	} else if trimmedRepo := strings.TrimSpace(req.Repo); trimmedRepo != "" {
-		args = append(args, "-R", trimmedRepo)
+		repoRef = trimmedRepo
+	}
+
+	args := []string{"run", "watch", runID}
+	if repoRef != "" {
+		args = append(args, "-R", repoRef)
 	}
 	args = append(args, "--exit-status")
 
@@ -212,25 +218,54 @@ func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (
 	}
 
 	if exitCode, isExit := extractProcessExitCode(err, parsedConclusion != ""); isExit {
-		conclusion := parsedConclusion
-		if conclusion == "" {
-			conclusion = "failure"
+		if viewStatus, viewConclusion, completed := d.inspectCompletedRun(ctx, runID, repoRef, extraEnv); completed {
+			conclusion := viewConclusion
+			if conclusion == "" {
+				conclusion = parsedConclusion
+			}
+			if conclusion == "" {
+				conclusion = "failure"
+			}
+			return domain.WatchRunResult{
+				RunID:      runID,
+				RunURL:     req.RunURL,
+				Status:     viewStatus,
+				Conclusion: conclusion,
+				ExitCode:   exitCode,
+				Output:     combined,
+			}, nil
 		}
-		return domain.WatchRunResult{
-			RunID:      runID,
-			RunURL:     req.RunURL,
-			Status:     "completed",
-			Conclusion: conclusion,
-			ExitCode:   exitCode,
-			Output:     combined,
-		}, nil
 	}
 
-	detail := strings.TrimSpace(string(stderr))
-	if detail != "" {
-		return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w: %s", runID, err, detail)
+	if combined != "" {
+		return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w: %s", runID, err, combined)
 	}
 	return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w", runID, err)
+}
+
+func (d *Dispatcher) inspectCompletedRun(ctx context.Context, runID string, repoRef string, extraEnv []string) (status string, conclusion string, completed bool) {
+	args := []string{"run", "view", runID}
+	if repoRef != "" {
+		args = append(args, "-R", repoRef)
+	}
+	args = append(args, "--json", "status,conclusion")
+
+	stdout, _, err := d.runWithEnv(ctx, args, nil, extraEnv)
+	if err != nil {
+		return "", "", false
+	}
+	var resp struct {
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+	}
+	if err := json.Unmarshal(stdout, &resp); err != nil {
+		return "", "", false
+	}
+	normalizedStatus := strings.ToLower(strings.TrimSpace(resp.Status))
+	if normalizedStatus != "completed" {
+		return "", "", false
+	}
+	return normalizedStatus, strings.ToLower(strings.TrimSpace(resp.Conclusion)), true
 }
 
 func resolveWatchHost(repoSlug string, runURL string) string {
