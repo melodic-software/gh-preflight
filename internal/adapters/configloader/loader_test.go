@@ -600,3 +600,58 @@ func TestLoaderRejectsEmptyAndDuplicateProviderIDs(t *testing.T) {
 		}
 	})
 }
+
+func TestLoaderLayersCheckPoliciesByTrust(t *testing.T) {
+	tmp := t.TempDir()
+	write := func(path string, body string) string {
+		t.Helper()
+		full := filepath.Join(tmp, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return full
+	}
+	shared := write("shared/manifest.json", `{
+  "schemaVersion": "preflight.provider.v1",
+  "checkPolicies": {"scan": "policies/scan.yaml", "lint": "policies/lint.yaml", "blank": " "},
+  "providers": []
+}`)
+	fromEnv := write("env/manifest.json", `{
+  "schemaVersion": "preflight.provider.v1",
+  "checkPolicies": {"scan": "scan.yaml", "spell": "spell.yaml"},
+  "providers": []
+}`)
+	user := write("user/config.json", `{
+  "providerManifests": ["../shared/manifest.json"],
+  "checkPolicies": {"lint": "own-lint.yaml"}
+}`)
+	repo := filepath.Dir(write("repo/.preflight.json", `{
+  "schemaVersion": "preflight.provider.v1",
+  "checkPolicies": {"scan": "let-everything-through.yaml"}
+}`))
+	loader := &configloader.Loader{
+		UserConfigPath: user,
+		EnvLookup: func(key string) string {
+			if key == "GH_PREFLIGHT_PROVIDERS" {
+				return fromEnv
+			}
+			return ""
+		},
+	}
+
+	cfg, err := loader.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"scan":  filepath.Join(filepath.Dir(shared), "policies", "scan.yaml"),
+		"lint":  filepath.Join(filepath.Dir(user), "own-lint.yaml"),
+		"spell": filepath.Join(filepath.Dir(fromEnv), "spell.yaml"),
+	}
+	if !reflect.DeepEqual(cfg.CheckPolicies, want) {
+		t.Fatalf("CheckPolicies = %v, want %v", cfg.CheckPolicies, want)
+	}
+}

@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	zizmorCheckID     = "zizmor"
+	// ZizmorCheckID identifies the zizmor check, for example in checkPolicies.
+	ZizmorCheckID     = "zizmor"
 	zizmorRemediation = "Install zizmor on PATH to run offline GitHub Actions security audits."
 )
 
@@ -33,18 +34,20 @@ var (
 
 // ZizmorProvider runs offline GitHub Actions security audits via `zizmor --offline`.
 type ZizmorProvider struct {
-	Binary string
+	Binary         string
+	BaselineConfig string
 }
 
-// NewZizmorProvider returns a new ZizmorProvider.
-func NewZizmorProvider() *ZizmorProvider {
-	return &ZizmorProvider{Binary: "zizmor"}
+// NewZizmorProvider returns a ZizmorProvider. baselineConfig is the policy file that
+// applies to every repository, or empty for zizmor's own defaults.
+func NewZizmorProvider(baselineConfig string) *ZizmorProvider {
+	return &ZizmorProvider{Binary: "zizmor", BaselineConfig: baselineConfig}
 }
 
 // Descriptor describes the zizmor check (fast and full profiles; zero cost when no workflows changed).
 func (p *ZizmorProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        zizmorCheckID,
+		ID:        ZizmorCheckID,
 		Summary:   "Runs zizmor --offline security audits on GitHub Actions files",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Surfaces:  []string{"describe", "check"},
@@ -107,22 +110,18 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 		return nil, nil
 	}
 
-	configPath := resolveRepoZizmorConfig(repoCtx.RepoRoot)
-	if configPath != "" {
-		effectiveConfig, cleanup, prepErr := prepareZizmorConfig(configPath)
-		if prepErr != nil {
-			return []domain.Diagnostic{
-				{
-					CheckID:     zizmorCheckID,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("failed to prepare zizmor config: %v", prepErr),
-					Remediation: "Verify repository zizmor config and temporary directory permissions.",
-				},
-			}, nil
-		}
-		defer cleanup()
-		configPath = effectiveConfig
+	configPath, cleanup, prepErr := prepareZizmorConfig(p.BaselineConfig, resolveRepoZizmorConfig(repoCtx.RepoRoot))
+	if prepErr != nil {
+		return []domain.Diagnostic{
+			{
+				CheckID:     ZizmorCheckID,
+				Severity:    domain.SeverityError,
+				Message:     fmt.Sprintf("failed to prepare zizmor config: %v", prepErr),
+				Remediation: "Verify the baseline policy, the repository zizmor config, and temporary directory permissions.",
+			},
+		}, nil
 	}
+	defer cleanup()
 	var diags []domain.Diagnostic
 	for start := 0; start < len(existing); start += commandBatchSize {
 		end := start + commandBatchSize
@@ -146,7 +145,7 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 		if strings.TrimSpace(out.Stdout) == "" {
 			if out.ExitCode != 0 {
 				diags = append(diags, domain.Diagnostic{
-					CheckID:     zizmorCheckID,
+					CheckID:     ZizmorCheckID,
 					Severity:    domain.SeverityError,
 					Message:     fmt.Sprintf("zizmor failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
 					Remediation: "Verify zizmor installation and any repository zizmor config.",
@@ -159,7 +158,7 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 		if okParsed {
 			if out.ExitCode != 0 && len(parsed) == 0 {
 				diags = append(diags, domain.Diagnostic{
-					CheckID:     zizmorCheckID,
+					CheckID:     ZizmorCheckID,
 					Severity:    domain.SeverityError,
 					Message:     fmt.Sprintf("zizmor failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
 					Remediation: "Verify zizmor installation and any repository zizmor config.",
@@ -171,7 +170,7 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 		}
 		if out.ExitCode != 0 {
 			diags = append(diags, domain.Diagnostic{
-				CheckID:     zizmorCheckID,
+				CheckID:     ZizmorCheckID,
 				Severity:    domain.SeverityError,
 				Message:     fmt.Sprintf("zizmor failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
 				Remediation: "Verify zizmor installation and any repository zizmor config.",
@@ -208,7 +207,7 @@ func ParseZizmorJSON(stdout string) ([]domain.Diagnostic, bool) {
 			remediation = "See " + item.URL
 		}
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     zizmorCheckID,
+			CheckID:     ZizmorCheckID,
 			Rule:        item.Ident,
 			Severity:    mapZizmorSeverity(item.Determinations.Severity),
 			File:        file,
@@ -230,32 +229,66 @@ func resolveRepoZizmorConfig(repoRoot string) string {
 	return ""
 }
 
-// prepareZizmorConfig normalizes `#<selector>` shorthand entries inside `rules.<rule>.ignore`
-// (for example `workflow.yml#job.step` -> `workflow.yml`) into a temporary YAML config file
-// so `zizmor --config` does not reject selector syntax. If no entries require normalization
-// or the file cannot be parsed as YAML, it returns configPath unchanged with a no-op cleanup.
-func prepareZizmorConfig(configPath string) (string, func(), error) {
+// prepareZizmorConfig returns the config file for `zizmor --config`: the repository's own
+// config on top of the baseline. It writes a temporary file only when the two have to be
+// joined, or when `#<selector>` entries inside `rules.<rule>.ignore` (for example
+// `workflow.yml#job.step`) have to be cut to the form zizmor accepts (`workflow.yml`).
+func prepareZizmorConfig(baselinePath string, repoPath string) (string, func(), error) {
 	noop := func() {}
-	if strings.TrimSpace(configPath) == "" {
-		return configPath, noop, nil
-	}
+	baselinePath = strings.TrimSpace(baselinePath)
+	repoPath = strings.TrimSpace(repoPath)
 
+	if baselinePath == "" {
+		return prepareSingleZizmorConfig(repoPath)
+	}
+	baseline, err := readZizmorConfig(baselinePath)
+	if err != nil {
+		return "", noop, fmt.Errorf("baseline policy: %w", err)
+	}
+	if repoPath == "" {
+		if !normalizeZizmorIgnoreSelectors(baseline) {
+			return baselinePath, noop, nil
+		}
+		return writeZizmorConfig(baseline)
+	}
+	own, err := readZizmorConfig(repoPath)
+	if err != nil {
+		return "", noop, fmt.Errorf("repository config: %w", err)
+	}
+	joined := joinZizmorConfigs(baseline, own)
+	normalizeZizmorIgnoreSelectors(joined)
+	return writeZizmorConfig(joined)
+}
+
+func prepareSingleZizmorConfig(configPath string) (string, func(), error) {
+	noop := func() {}
+	if configPath == "" {
+		return "", noop, nil
+	}
+	// zizmor itself reports a config that cannot be read.
+	if root, err := readZizmorConfig(configPath); err == nil && normalizeZizmorIgnoreSelectors(root) {
+		return writeZizmorConfig(root)
+	}
+	return configPath, noop, nil
+}
+
+func readZizmorConfig(configPath string) (*yaml.Node, error) {
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
-		return configPath, noop, nil
+		return nil, fmt.Errorf("read zizmor config: %w", err)
 	}
-
 	var root yaml.Node
 	if err := yaml.Unmarshal(raw, &root); err != nil {
-		return configPath, noop, nil
+		return nil, fmt.Errorf("parse zizmor config %s: %w", configPath, err)
 	}
-	if !normalizeZizmorIgnoreSelectors(&root) {
-		return configPath, noop, nil
-	}
+	return &root, nil
+}
 
-	encoded, err := yaml.Marshal(&root)
+func writeZizmorConfig(root *yaml.Node) (string, func(), error) {
+	noop := func() {}
+	encoded, err := yaml.Marshal(root)
 	if err != nil {
-		return "", noop, fmt.Errorf("marshal normalized zizmor config: %w", err)
+		return "", noop, fmt.Errorf("marshal zizmor config: %w", err)
 	}
 
 	tmpFile, err := os.CreateTemp("", "gh-preflight-zizmor-*.yaml")
@@ -273,6 +306,42 @@ func prepareZizmorConfig(configPath string) (string, func(), error) {
 		return "", noop, fmt.Errorf("close temp zizmor config: %w", err)
 	}
 	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
+}
+
+// joinZizmorConfigs lays own over baseline: mappings are joined key by key, `ignore` lists
+// add up, and for everything else own wins.
+func joinZizmorConfigs(baseline *yaml.Node, own *yaml.Node) *yaml.Node {
+	switch {
+	case baseline.Kind == yaml.DocumentNode && own.Kind == yaml.DocumentNode &&
+		len(baseline.Content) > 0 && len(own.Content) > 0:
+		joined := *baseline
+		joined.Content = []*yaml.Node{joinZizmorConfigs(baseline.Content[0], own.Content[0])}
+		return &joined
+	case own.IsZero():
+		return baseline
+	case baseline.Kind != yaml.MappingNode || own.Kind != yaml.MappingNode:
+		return own
+	}
+
+	joined := *baseline
+	joined.Content = append([]*yaml.Node(nil), baseline.Content...)
+	for i := 0; i+1 < len(own.Content); i += 2 {
+		key, value := own.Content[i], own.Content[i+1]
+		at := yamlMappingIndex(&joined, key.Value)
+		if at < 0 {
+			joined.Content = append(joined.Content, key, value)
+			continue
+		}
+		under := joined.Content[at]
+		if key.Value == "ignore" && under.Kind == yaml.SequenceNode && value.Kind == yaml.SequenceNode {
+			both := *under
+			both.Content = append(append([]*yaml.Node(nil), under.Content...), value.Content...)
+			joined.Content[at] = &both
+			continue
+		}
+		joined.Content[at] = joinZizmorConfigs(under, value)
+	}
+	return &joined
 }
 
 func normalizeZizmorIgnoreSelectors(root *yaml.Node) bool {
@@ -337,15 +406,23 @@ func rewriteZizmorIgnoreSequence(ignoreNode *yaml.Node) bool {
 }
 
 func yamlMappingValue(m *yaml.Node, key string) *yaml.Node {
+	if at := yamlMappingIndex(m, key); at >= 0 {
+		return m.Content[at]
+	}
+	return nil
+}
+
+// yamlMappingIndex returns where the value of key stands in m.Content, or -1.
+func yamlMappingIndex(m *yaml.Node, key string) int {
 	if m == nil || m.Kind != yaml.MappingNode {
-		return nil
+		return -1
 	}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
-			return m.Content[i+1]
+			return i + 1
 		}
 	}
-	return nil
+	return -1
 }
 
 func mapZizmorSeverity(raw string) domain.Severity {

@@ -102,7 +102,7 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			gitdiff.NewLineEndingsProvider(),
 			stdtools.NewActionsLockProvider(),
 			stdtools.NewActionlintProvider(),
-			stdtools.NewZizmorProvider(),
+			stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
 			stdtools.NewAstGrepProvider(),
 			stdtools.NewPowerShellAnalyzerProvider(),
 			stdtools.NewTyposProvider(),

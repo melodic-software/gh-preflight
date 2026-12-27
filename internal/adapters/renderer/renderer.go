@@ -80,6 +80,13 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 		fmt.Fprintf(&b, "PR contract policy: %s\n", report.PRContractPolicy)
 	}
 
+	if len(report.CheckPolicies) > 0 {
+		b.WriteString("Check policies:\n")
+		for _, checkID := range sortedMapKeys(report.CheckPolicies) {
+			fmt.Fprintf(&b, "  %s: %s\n", checkID, report.CheckPolicies[checkID])
+		}
+	}
+
 	if report.IssueBodyContract != "" || report.IssueFieldsContract != "" {
 		b.WriteString("Issue contracts:\n")
 		if report.IssueBodyContract != "" {
