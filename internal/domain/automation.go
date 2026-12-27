@@ -59,11 +59,14 @@ func (c CapabilityPolicy) IsEnabled() bool {
 	return c.Enabled != nil && *c.Enabled
 }
 
-// HasEffect reports whether effect is permitted in AllowedEffects (case-insensitive).
+// HasEffect reports whether effect is permitted (case-insensitive). Omitted AllowedEffects limit nothing; an empty list permits nothing.
 func (c CapabilityPolicy) HasEffect(effect string) bool {
 	target := strings.TrimSpace(effect)
 	if target == "" {
 		return false
+	}
+	if c.AllowedEffects == nil {
+		return true
 	}
 	for _, allowed := range c.AllowedEffects {
 		if strings.EqualFold(strings.TrimSpace(allowed), target) {
@@ -75,7 +78,7 @@ func (c CapabilityPolicy) HasEffect(effect string) bool {
 
 func (c CapabilityPolicy) AllowsChanges() *bool {
 	lacksEffect := func(effect string) bool { return !c.HasEffect(effect) }
-	if c.AllowedEffects != nil && slices.ContainsFunc(ChangeEffects(), lacksEffect) {
+	if slices.ContainsFunc(ChangeEffects(), lacksEffect) {
 		return new(bool)
 	}
 	return c.Enabled

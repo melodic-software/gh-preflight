@@ -2,6 +2,7 @@ package facts_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,9 +17,15 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/slices/facts"
 )
 
+const (
+	publicVisibility   = "public"
+	privateVisibility  = "private"
+	internalVisibility = "internal"
+)
+
 type fakeRepo struct {
 	files         map[string]string
-	private       bool
+	visibility    string
 	userConfig    string
 	variable      string
 	metaErr       error
@@ -29,10 +36,8 @@ type fakeRepo struct {
 }
 
 func (f *fakeRepo) GetRepositoryMetadata(context.Context, string) (domain.RepositoryMetadata, error) {
-	if f.private {
-		return domain.RepositoryMetadata{ID: 1, Visibility: "private", Private: true}, f.metaErr
-	}
-	return domain.RepositoryMetadata{ID: 1, Visibility: "public"}, f.metaErr
+	visibility := cmp.Or(f.visibility, publicVisibility)
+	return domain.RepositoryMetadata{ID: 1, Visibility: visibility, Private: visibility != publicVisibility}, f.metaErr
 }
 
 func (f *fakeRepo) ReadSharedVariable(_ context.Context, _ string, name string) (string, error) {
@@ -136,14 +141,15 @@ func TestFactsReportsUsageAllowance(t *testing.T) {
 		reads  []string
 		stderr string
 	}{
-		"public repository needs no signal": {&fakeRepo{userConfig: "{"}, domain.UsageAllowanceAvailable, nil, ""},
-		"signal holds the available value":  {&fakeRepo{private: true, userConfig: signal, variable: "within-plan"}, domain.UsageAllowanceAvailable, readsSignal, ""},
-		"signal holds another value":        {&fakeRepo{private: true, userConfig: signal, variable: "overflow"}, domain.UsageAllowanceExhausted, readsSignal, ""},
-		"signal cannot be read":             {&fakeRepo{private: true, userConfig: signal, variableErr: errors.New("HTTP 403")}, domain.UsageAllowanceUnknown, readsSignal, "403"},
-		"no user config":                    {&fakeRepo{private: true}, domain.UsageAllowanceUnknown, nil, "usageAllowanceSignal"},
-		"no signal configured":              {&fakeRepo{private: true, userConfig: `{}`}, domain.UsageAllowanceUnknown, nil, "usageAllowanceSignal"},
-		"no available value configured":     {&fakeRepo{private: true, userConfig: `{"usageAllowanceSignal":{"variable":"BUILD_BUDGET"}}`}, domain.UsageAllowanceUnknown, nil, "usageAllowanceSignal"},
-		"malformed user config":             {&fakeRepo{private: true, userConfig: "{"}, domain.UsageAllowanceUnknown, nil, "parse"},
+		"public repository needs no signal":    {&fakeRepo{userConfig: "{"}, domain.UsageAllowanceAvailable, nil, ""},
+		"signal holds the available value":     {&fakeRepo{visibility: privateVisibility, userConfig: signal, variable: "within-plan"}, domain.UsageAllowanceAvailable, readsSignal, ""},
+		"signal holds another value":           {&fakeRepo{visibility: privateVisibility, userConfig: signal, variable: "overflow"}, domain.UsageAllowanceExhausted, readsSignal, ""},
+		"internal repository needs the signal": {&fakeRepo{visibility: internalVisibility, userConfig: signal, variable: "overflow"}, domain.UsageAllowanceExhausted, readsSignal, ""},
+		"signal cannot be read":                {&fakeRepo{visibility: privateVisibility, userConfig: signal, variableErr: errors.New("HTTP 403")}, domain.UsageAllowanceUnknown, readsSignal, "403"},
+		"no user config":                       {&fakeRepo{visibility: privateVisibility}, domain.UsageAllowanceUnknown, nil, "usageAllowanceSignal"},
+		"no signal configured":                 {&fakeRepo{visibility: privateVisibility, userConfig: `{}`}, domain.UsageAllowanceUnknown, nil, "usageAllowanceSignal"},
+		"no available value configured":        {&fakeRepo{visibility: privateVisibility, userConfig: `{"usageAllowanceSignal":{"variable":"BUILD_BUDGET"}}`}, domain.UsageAllowanceUnknown, nil, "usageAllowanceSignal"},
+		"malformed user config":                {&fakeRepo{visibility: privateVisibility, userConfig: "{"}, domain.UsageAllowanceUnknown, nil, "parse"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, stderr := factsFor(t, tc.repo)

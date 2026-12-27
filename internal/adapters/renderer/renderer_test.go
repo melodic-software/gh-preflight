@@ -125,7 +125,7 @@ func TestRenderDescribeTextAndJSON(t *testing.T) {
 		"- checks: enabled",
 		"- spec-verify: disabled (mode=off)",
 		"- run-checks: enabled (effects: read-only)",
-		"- disabled: disabled (effects: (none))",
+		"- disabled: disabled (effects: not limited)",
 		"PR contract policy: /policy/pr.json",
 		"zizmor: /policy/zizmor.yaml",
 		"body: /policy/issue-body.json",

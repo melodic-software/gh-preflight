@@ -62,6 +62,7 @@ gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
   - `true`: the capability is enabled, and its `allowedEffects` include both or are omitted, which limits nothing.
   - `false`: the capability is disabled, or its `allowedEffects` leave either out.
   - `null`: no `--capability` was given, or the policy does not say whether it is enabled. The automation's own rules then decide.
+  - Stage and activity switches are not considered, so the automation can still refuse.
 
 A missing or unreadable repository, or a malformed policy, exits non-zero with no output.
 
