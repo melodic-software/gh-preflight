@@ -116,7 +116,7 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
 			stdtools.NewAstGrepProvider(),
 			stdtools.NewPowerShellAnalyzerProvider(),
-			stdtools.NewTyposProvider(),
+			stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
 			stdtools.NewShellCheckProvider(),
 			stdtools.NewMarkdownlintProvider(),
 			stdtools.NewEditorConfigProvider(),

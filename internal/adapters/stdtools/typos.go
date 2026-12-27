@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 const (
-	typosCheckID     = "typos"
+	// TyposCheckID identifies the typos check, for example in checkPolicies.
+	TyposCheckID     = "typos"
 	typosDefaultBin  = "typos"
 	typosRuleTypo    = "spelling"
 	typosTypeTypo    = "typo"
@@ -22,18 +24,20 @@ var typosGlobs = []string{"**/*"}
 
 // TyposProvider runs spell-checking on changed files via `typos --format json`.
 type TyposProvider struct {
-	Binary string
+	Binary         string
+	BaselineConfig string
 }
 
-// NewTyposProvider returns a new TyposProvider.
-func NewTyposProvider() *TyposProvider {
-	return &TyposProvider{Binary: typosDefaultBin}
+// NewTyposProvider returns a TyposProvider. baselineConfig is the policy file that applies
+// to every repository, or empty for the repository's own config alone.
+func NewTyposProvider(baselineConfig string) *TyposProvider {
+	return &TyposProvider{Binary: typosDefaultBin, BaselineConfig: baselineConfig}
 }
 
 // Descriptor describes the typos check.
 func (p *TyposProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        typosCheckID,
+		ID:        TyposCheckID,
 		Summary:   "Spell-checks changed files using typos",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Surfaces:  []string{"describe", "check"},
@@ -85,13 +89,21 @@ func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 		return nil, nil
 	}
 
+	// typos checks a file named on the command line even if it is excluded or binary, unless --force-exclude is set:
+	// https://github.com/crate-ci/typos/blob/master/docs/reference.md#filesextend-exclude
+	options := []string{"--format", "json", "--force-exclude"}
+	if p.BaselineConfig != "" {
+		options = append(options, "--config", p.BaselineConfig)
+	}
+	options = append(options, "--")
+
 	var diags []domain.Diagnostic
 	for start := 0; start < len(existing); start += commandBatchSize {
 		end := start + commandBatchSize
 		if end > len(existing) {
 			end = len(existing)
 		}
-		args := append([]string{"--format", "json", "--"}, existing[start:end]...)
+		args := slices.Concat(options, existing[start:end])
 		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
 		if err != nil {
 			return nil, &domain.CapabilityUnavailableError{
@@ -108,7 +120,7 @@ func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 			continue
 		}
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     typosCheckID,
+			CheckID:     TyposCheckID,
 			Severity:    domain.SeverityError,
 			Message:     fmt.Sprintf("typos failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
 			Remediation: "Verify typos configuration and installation.",
@@ -141,7 +153,7 @@ func ParseTyposJSON(stdout string) []domain.Diagnostic {
 			remediation = fmt.Sprintf("Replace `%s` with %s (or add a legitimate identifier to _typos.toml).", rec.Typo, suggestions)
 		}
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     typosCheckID,
+			CheckID:     TyposCheckID,
 			Rule:        typosRuleTypo,
 			Severity:    domain.SeverityError,
 			File:        filepath.ToSlash(strings.TrimPrefix(rec.Path, "./")),
