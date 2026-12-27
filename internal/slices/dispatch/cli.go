@@ -188,6 +188,20 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		}
 	}
 
+	// Normalize and validate prompt instructions, context repos, and prefetch URLs early (fail-fast).
+	if instructionsSet || instructionsFileSet {
+		if err := validateInstructionsLength(instructions); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+			return domain.ExitConfigError
+		}
+	}
+
+	normalizedPrefetchURLs, err := normalizePrefetchURLs(prefetchURLs)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
 	parsedExtraInputs, err := parseExtraInputs(extraInputs)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
@@ -257,6 +271,62 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		}
 	}
 
+	normalizedContextRepos, err := normalizeContextRepos(contextRepos, targetRepo)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	// Reject conflicting CLI flags vs raw --input overrides for context repos or prefetch URLs.
+	ctxRepoKey := resolveInputKey(binding, wfSchema, "context_repos", "context_repos")
+	ctxRepoIDsKey := resolveInputKey(binding, wfSchema, "context_repo_ids", "context_repo_ids")
+	prefetchKey := resolveInputKey(binding, wfSchema, "prefetch_urls", "prefetch_urls")
+	if len(normalizedContextRepos) > 0 {
+		if _, hasRaw := parsedExtraInputs[ctxRepoKey]; hasRaw {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: pass --context-repo OR --input %s=..., not both\n", ctxRepoKey)
+			return domain.ExitConfigError
+		}
+		if _, hasRawIDs := parsedExtraInputs[ctxRepoIDsKey]; hasRawIDs {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: pass --context-repo OR --input %s=..., not both\n", ctxRepoIDsKey)
+			return domain.ExitConfigError
+		}
+	}
+	if len(normalizedPrefetchURLs) > 0 {
+		if _, hasRawURLs := parsedExtraInputs[prefetchKey]; hasRawURLs {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: pass --prefetch-url OR --input %s=..., not both\n", prefetchKey)
+			return domain.ExitConfigError
+		}
+	}
+
+	// If caller passed raw --input context_repos=..., still resolve metadata and enforce visibility parity.
+	rawContextInputUsed := false
+	if len(normalizedContextRepos) == 0 {
+		if rawCtx, hasRaw := parsedExtraInputs[ctxRepoKey]; hasRaw && strings.TrimSpace(rawCtx) != "" {
+			normalizedContextRepos, err = normalizeContextRepos([]string{rawCtx}, targetRepo)
+			if err != nil {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+				return domain.ExitConfigError
+			}
+			rawContextInputUsed = true
+		}
+	}
+
+	// Resolve numeric IDs and enforce fail-closed cross-repo visibility parity whenever context repos are requested.
+	contextResolution, err := resolveContextRepoMetadata(ctx, targetRepo, normalizedContextRepos, deps.Dispatcher)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+		return domain.ExitConfigError
+	}
+	if rawContextInputUsed {
+		// Prevent manual raw --input context_repo_ids bypass on public callers.
+		if !contextResolution.Emit {
+			if rawIDs, hasRawIDs := parsedExtraInputs[ctxRepoIDsKey]; hasRawIDs && strings.TrimSpace(rawIDs) != "" {
+				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %s must not be set on public target repository %q\n", ctxRepoIDsKey, targetRepo)
+				return domain.ExitConfigError
+			}
+		}
+	}
+
 	// Build final workflow_dispatch input map from binding defaults + mapped CLI flags + explicit --input.
 	requestedInputs := buildInputs(inputBuildArgs{
 		binding:          binding,
@@ -270,14 +340,33 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		instructionsSet:  instructionsSet || instructionsFileSet,
 		issueArtifact:    strings.TrimSpace(issueArtifact),
 		issueArtifactSet: hasFlag(args, "--issue-artifact"),
-		contextRepos:     contextRepos,
-		prefetchURLs:     prefetchURLs,
+		contextRepos:     contextResolution.Repos,
+		contextRepoIDs:   contextResolution.IDs,
+		emitContextIDs:   contextResolution.Emit,
+		prefetchURLs:     normalizedPrefetchURLs,
 		excludePaths:     strings.TrimSpace(excludePaths),
 		excludePathsSet:  hasFlag(args, "--exclude-paths"),
 		baseBranch:       strings.TrimSpace(baseBranch),
 		baseBranchSet:    hasFlag(args, "--base-branch"),
 		extraInputs:      parsedExtraInputs,
 	})
+
+	// Validate raw --input context_repos/context_repo_ids and prefetch_urls if supplied directly.
+	if rawPrefetch, ok := parsedExtraInputs[prefetchKey]; ok && strings.TrimSpace(rawPrefetch) != "" {
+		if _, err := normalizePrefetchURLs([]string{rawPrefetch}); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+			return domain.ExitConfigError
+		}
+	}
+
+	// Enforce prompt length cap even when supplied via explicit --input task_instructions=... / defaultInputs.
+	instrKey := resolveInputKey(binding, wfSchema, "instructions", "task_instructions", "instructions")
+	if finalInstr, ok := requestedInputs[instrKey]; ok && finalInstr != "" {
+		if err := validateInstructionsLength(finalInstr); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+			return domain.ExitConfigError
+		}
+	}
 
 	// Derive effective policy mode, hold, and capability from the FINAL mapped dispatch inputs
 	// so dispatchBindings.defaultInputs and --input overrides can never bypass effect/capability checks.
@@ -524,6 +613,8 @@ type inputBuildArgs struct {
 	issueArtifact    string
 	issueArtifactSet bool
 	contextRepos     []string
+	contextRepoIDs   []string
+	emitContextIDs   bool
 	prefetchURLs     []string
 	excludePaths     string
 	excludePathsSet  bool
@@ -593,12 +684,18 @@ func buildInputs(a inputBuildArgs) map[string]string {
 
 	if len(a.contextRepos) > 0 {
 		key := resolveKey("context_repos", "context_repos")
-		out[key] = strings.Join(cleanEntries(a.contextRepos), ",")
+		out[key] = strings.Join(a.contextRepos, ",")
+		if a.emitContextIDs && len(a.contextRepoIDs) > 0 {
+			idKey := resolveKey("context_repo_ids", "context_repo_ids")
+			if _, inMap := a.binding.InputMap["context_repo_ids"]; inMap || hasSchemaInput(a.schema, idKey) {
+				out[idKey] = strings.Join(a.contextRepoIDs, ",")
+			}
+		}
 	}
 
 	if len(a.prefetchURLs) > 0 {
 		key := resolveKey("prefetch_urls", "prefetch_urls")
-		out[key] = strings.Join(cleanEntries(a.prefetchURLs), ",")
+		out[key] = strings.Join(a.prefetchURLs, "\n")
 	}
 
 	if a.excludePathsSet {
@@ -613,6 +710,16 @@ func buildInputs(a inputBuildArgs) map[string]string {
 
 	for k, v := range a.extraInputs {
 		out[k] = v
+	}
+
+	// Re-apply resolved context_repo_ids for raw --input context_repos when caller did not explicitly set IDs.
+	if len(a.contextRepos) > 0 && a.emitContextIDs && len(a.contextRepoIDs) > 0 {
+		idKey := resolveKey("context_repo_ids", "context_repo_ids")
+		if _, explicitIDs := a.extraInputs[idKey]; !explicitIDs {
+			if _, inMap := a.binding.InputMap["context_repo_ids"]; inMap || hasSchemaInput(a.schema, idKey) {
+				out[idKey] = strings.Join(a.contextRepoIDs, ",")
+			}
+		}
 	}
 
 	return out
@@ -756,18 +863,6 @@ func parseExtraInputs(entries []string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
-}
-
-func cleanEntries(items []string) []string {
-	var out []string
-	for _, item := range items {
-		for _, part := range strings.Split(item, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-	}
-	return out
 }
 
 func hasFlag(args []string, name string) bool {

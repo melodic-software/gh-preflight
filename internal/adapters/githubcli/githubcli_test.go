@@ -161,6 +161,52 @@ func TestDispatcherReadRepoFileAndDispatchWorkflow(t *testing.T) {
 	}
 }
 
+func TestDispatcherGetRepositoryMetadata(t *testing.T) {
+	var calls [][]string
+	d := &githubcli.Dispatcher{
+		Runner: func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			switch {
+			case len(args) >= 2 && args[1] == "repos/acme/private-app":
+				return []byte(`{"id":424242,"visibility":"private","private":true}`), nil, nil
+			case len(args) >= 2 && args[1] == "repos/acme/legacy-priv":
+				return []byte(`{"id":525252,"private":true}`), nil, nil
+			case len(args) >= 2 && args[1] == "repos/acme/missing":
+				return nil, []byte("gh: Not Found (HTTP 404)"), errors.New("exit status 1")
+			default:
+				return []byte(`{"id":0,"visibility":"public","private":false}`), nil, nil
+			}
+		},
+	}
+
+	ctx := context.Background()
+	meta, err := d.GetRepositoryMetadata(ctx, "ghe.example/acme/private-app")
+	if err != nil {
+		t.Fatalf("GetRepositoryMetadata(private) error: %v", err)
+	}
+	if meta.ID != 424242 || meta.Visibility != "private" || !meta.Private {
+		t.Fatalf("unexpected meta: %+v", meta)
+	}
+	if !strings.Contains(strings.Join(calls[0], " "), "--hostname ghe.example") {
+		t.Fatalf("expected --hostname ghe.example in %v", calls[0])
+	}
+
+	legacy, err := d.GetRepositoryMetadata(ctx, "acme/legacy-priv")
+	if err != nil {
+		t.Fatalf("GetRepositoryMetadata(legacy) error: %v", err)
+	}
+	if legacy.ID != 525252 || legacy.Visibility != "private" || !legacy.Private {
+		t.Fatalf("unexpected legacy meta: %+v", legacy)
+	}
+
+	if _, err := d.GetRepositoryMetadata(ctx, "acme/missing"); err == nil {
+		t.Fatalf("expected error for missing repo")
+	}
+	if _, err := d.GetRepositoryMetadata(ctx, "acme/zero-id"); err == nil {
+		t.Fatalf("expected error for invalid zero id")
+	}
+}
+
 func TestWorkItemClientAndDispatcherPreserveExplicitHostname(t *testing.T) {
 	var calls [][]string
 	runner := func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {

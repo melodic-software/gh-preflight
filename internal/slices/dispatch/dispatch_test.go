@@ -54,6 +54,11 @@ on:
         required: false
         type: string
         default: ""
+      context_repo_ids:
+        description: Context repository numeric IDs
+        required: false
+        type: string
+        default: ""
       prefetch_urls:
         description: Prefetch URLs
         required: false
@@ -78,6 +83,9 @@ jobs:
 
 type fakeDispatcher struct {
 	remoteFiles      map[string]string
+	repoMeta         map[string]domain.RepositoryMetadata
+	repoMetaErr      map[string]error
+	repoMetaCalls    []string
 	readCalls        []string
 	readRefs         []string
 	readRepos        []string
@@ -87,6 +95,17 @@ type fakeDispatcher struct {
 	watchResult      domain.WatchRunResult
 	watchErr         error
 	runURL           string
+}
+
+func (f *fakeDispatcher) GetRepositoryMetadata(_ context.Context, repo string) (domain.RepositoryMetadata, error) {
+	f.repoMetaCalls = append(f.repoMetaCalls, repo)
+	if err, ok := f.repoMetaErr[repo]; ok {
+		return domain.RepositoryMetadata{}, err
+	}
+	if meta, ok := f.repoMeta[repo]; ok {
+		return meta, nil
+	}
+	return domain.RepositoryMetadata{}, os.ErrNotExist
 }
 
 func (f *fakeDispatcher) ReadRepoFile(_ context.Context, repo string, filePath string, ref string) ([]byte, bool, error) {
@@ -338,6 +357,11 @@ func TestDispatchRemoteTargetWithBindingsDryRunAndLive(t *testing.T) {
 }`,
 			".github/workflows/worker.yml": sampleWorkflowYAML,
 		},
+		repoMeta: map[string]domain.RepositoryMetadata{
+			"acme/remote-service": {ID: 1001, Visibility: "private", Private: true},
+			"acme/lib-a":          {ID: 2002, Visibility: "private", Private: true},
+			"acme/lib-b":          {ID: 3003, Visibility: "public", Private: false},
+		},
 		runURL: "https://github.com/acme/remote-service/actions/runs/998877",
 	}
 
@@ -407,6 +431,7 @@ func TestDispatchRemoteTargetWithBindingsDryRunAndLive(t *testing.T) {
 		"task_instructions":  "Audit error handling paths.",
 		"issue_artifact_ref": "#14:spec",
 		"context_repos":      "acme/lib-a,acme/lib-b",
+		"context_repo_ids":   "2002,3003",
 		"prefetch_urls":      "https://example.com/docs",
 		"exclude_paths":      "vendor/**",
 		"base_branch":        "main",

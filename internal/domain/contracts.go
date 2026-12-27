@@ -84,10 +84,16 @@ type RunWatcher interface {
 	WatchRun(ctx context.Context, req WatchRunRequest) (WatchRunResult, error)
 }
 
-// CapabilityDispatcher reads remote repository files, dispatches workflow runs,
-// and optionally watches runs to completion.
+// RepositoryMetadataReader fetches repository numeric ID and visibility metadata.
+type RepositoryMetadataReader interface {
+	GetRepositoryMetadata(ctx context.Context, repo string) (RepositoryMetadata, error)
+}
+
+// CapabilityDispatcher reads remote repository files, queries repository metadata,
+// dispatches workflow runs, and optionally watches runs to completion.
 type CapabilityDispatcher interface {
 	RemoteFileReader
+	RepositoryMetadataReader
 	RunWatcher
 	DispatchWorkflow(ctx context.Context, req WorkflowDispatchRequest) (WorkflowDispatchResult, error)
 }

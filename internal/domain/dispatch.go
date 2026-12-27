@@ -26,6 +26,14 @@ type WorkflowSchema struct {
 	Inputs       map[string]WorkflowInputSpec `json:"inputs,omitempty"`
 }
 
+// RepositoryMetadata carries GitHub repository identity and visibility metadata
+// used to validate cross-repository context attachments and resolve numeric IDs.
+type RepositoryMetadata struct {
+	ID         int64  `json:"id"`
+	Visibility string `json:"visibility"`
+	Private    bool   `json:"private"`
+}
+
 // WorkflowDispatchRequest carries validated parameters to trigger a workflow_dispatch run.
 type WorkflowDispatchRequest struct {
 	Repo     string            `json:"repo,omitempty"`
