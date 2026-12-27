@@ -1,0 +1,179 @@
+package githubcli
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPeerClientSingleBatchedGraphQLCallWithoutNestedLabels(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	calls := 0
+	var capturedQuery string
+	var capturedVars map[string]any
+
+	client := &PeerClient{
+		Now: func() time.Time { return fixedNow },
+		Runner: func(_ context.Context, _ string, args []string, stdin []byte) ([]byte, []byte, error) {
+			calls++
+			if len(args) < 3 || args[0] != "api" || args[1] != "graphql" {
+				t.Fatalf("unexpected gh args: %v", args)
+			}
+			var body struct {
+				Query     string         `json:"query"`
+				Variables map[string]any `json:"variables"`
+			}
+			if err := json.Unmarshal(stdin, &body); err != nil {
+				t.Fatalf("invalid stdin graphql payload: %v", err)
+			}
+			capturedQuery = body.Query
+			capturedVars = body.Variables
+
+			resp := `{
+  "data": {
+    "rateLimit": { "cost": 2, "remaining": 4998, "resetAt": "2026-12-27T13:00:00Z" },
+    "r0": {
+      "nameWithOwner": "org-a/repo-one",
+      "defaultBranchRef": { "name": "main", "target": { "oid": "aaaa1111" } },
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 12,
+            "title": "feat: open change",
+            "headRefName": "feat/open-change",
+            "isDraft": false,
+            "url": "https://github.com/org-a/repo-one/pull/12",
+            "updatedAt": "2026-12-27T11:50:00Z",
+            "author": { "login": "alice" }
+          }
+        ]
+      },
+      "issues": {
+        "nodes": [
+          {
+            "number": 44,
+            "title": "In-progress work item",
+            "url": "https://github.com/org-a/repo-one/issues/44",
+            "updatedAt": "2026-12-27T11:45:00Z"
+          }
+        ]
+      },
+      "refs": {
+        "nodes": [
+          {
+            "name": "main",
+            "target": { "oid": "aaaa1111", "committedDate": "2026-12-27T11:55:00Z", "author": { "user": { "login": "alice" } } }
+          },
+          {
+            "name": "feat/recent",
+            "target": { "oid": "bbbb2222", "committedDate": "2026-12-27T11:30:00Z", "author": { "user": { "login": "bob" } } }
+          },
+          {
+            "name": "feat/old",
+            "target": { "oid": "cccc3333", "committedDate": "2026-12-27T09:00:00Z", "author": { "user": { "login": "carol" } } }
+          }
+        ]
+      }
+    },
+    "r1": {
+      "nameWithOwner": "org-a/repo-two",
+      "defaultBranchRef": { "name": "main", "target": { "oid": "dddd4444" } },
+      "pullRequests": { "nodes": [] },
+      "issues": { "nodes": [] },
+      "refs": { "nodes": [] }
+    }
+  }
+}`
+			return []byte(resp), nil, nil
+		},
+	}
+
+	batch, err := client.ReadPeerSnapshots(context.Background(), []string{"org-a/repo-one", "org-a/repo-two"}, "session-owned", 60)
+	if err != nil {
+		t.Fatalf("ReadPeerSnapshots error: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected exactly 1 batched GraphQL call, got %d", calls)
+	}
+
+	// Verify query uses aliases + fragment and has ZERO nested labels connections inside pullRequests/issues.
+	if !strings.Contains(capturedQuery, "r0: repository(") || !strings.Contains(capturedQuery, "r1: repository(") {
+		t.Errorf("expected aliased repositories in GraphQL query:\n%s", capturedQuery)
+	}
+	if strings.Contains(capturedQuery, "labels(first:") {
+		t.Errorf("GraphQL query must not include nested labels(first:) connection:\n%s", capturedQuery)
+	}
+	if capturedVars["claimLabel"] != "session-owned" || capturedVars["o0"] != "org-a" || capturedVars["n1"] != "repo-two" {
+		t.Errorf("unexpected GraphQL variables: %+v", capturedVars)
+	}
+
+	if batch.RateLimit == nil || batch.RateLimit.Cost != 2 || batch.RateLimit.Remaining != 4998 {
+		t.Fatalf("unexpected rateLimit: %+v", batch.RateLimit)
+	}
+	if len(batch.Repos) != 2 {
+		t.Fatalf("expected 2 repo snapshots, got %d", len(batch.Repos))
+	}
+
+	r0 := batch.Repos[0]
+	if r0.DefaultHeadOID != "aaaa1111" || len(r0.OpenPRs) != 1 || len(r0.ClaimedIssues) != 1 {
+		t.Fatalf("unexpected r0 snapshot: %+v", r0)
+	}
+	// Only feat/recent (<60m, non-default) should be included; main and feat/old (>60m) excluded.
+	if len(r0.RecentBranches) != 1 || r0.RecentBranches[0].Name != "feat/recent" || r0.RecentBranches[0].Author != "bob" {
+		t.Fatalf("unexpected recentBranches: %+v", r0.RecentBranches)
+	}
+}
+
+func TestPeerClientEnforcesMaxBatchCap(t *testing.T) {
+	client := &PeerClient{}
+	repos := []string{
+		"o/r1", "o/r2", "o/r3", "o/r4", "o/r5",
+		"o/r6", "o/r7", "o/r8", "o/r9", "o/r10", "o/r11",
+	}
+	_, err := client.ReadPeerSnapshots(context.Background(), repos, "session-owned", 60)
+	if err == nil || !strings.Contains(err.Error(), "max 10") {
+		t.Fatalf("expected max 10 batch error, got: %v", err)
+	}
+}
+
+func stubPartialGraphQLRunner(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, error) {
+	resp := `{
+  "data": {
+    "rateLimit": { "cost": 1, "remaining": 4999 },
+    "r0": {
+      "nameWithOwner": "org-a/ok-repo",
+      "defaultBranchRef": { "name": "main", "target": { "oid": "1111" } },
+      "pullRequests": { "nodes": [] },
+      "issues": { "nodes": [] },
+      "refs": { "nodes": [] }
+    },
+    "r1": null
+  },
+  "errors": [
+    { "message": "Could not resolve to a Repository with the name 'org-a/missing'.", "path": ["r1"] }
+  ]
+}`
+	return []byte(resp), nil, nil
+}
+
+func TestPeerClientPartialGraphQLErrorPerRepo(t *testing.T) {
+	client := &PeerClient{
+		Runner: stubPartialGraphQLRunner,
+	}
+
+	batch, err := client.ReadPeerSnapshots(context.Background(), []string{"org-a/ok-repo", "org-a/missing"}, "session-owned", 60)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(batch.Repos) != 2 {
+		t.Fatalf("expected 2 repos, got %d", len(batch.Repos))
+	}
+	if batch.Repos[0].Error != "" {
+		t.Errorf("expected ok-repo clean, got %q", batch.Repos[0].Error)
+	}
+	if !strings.Contains(batch.Repos[1].Error, "Could not resolve") {
+		t.Errorf("expected missing-repo error, got %q", batch.Repos[1].Error)
+	}
+}

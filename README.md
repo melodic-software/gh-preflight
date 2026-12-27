@@ -104,6 +104,17 @@ gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [
 
 Fails fast locally if the capability or stage is disabled, required `allowedEffects` (`branch-push`, `pull-request-write`, or `label` for `--hold`) are missing, or requested inputs are unsupported by the target workflow.
 
+### `gh preflight peers`
+
+Inspect local linked worktrees (including external worktree roots), optional configured external workspace probes (`preflight.workspace-probe.v1`), and GitHub peer activity (open PRs, claimed issues, recent non-default branches, and `origin/HEAD` freshness) concurrently:
+
+```bash
+gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--claim-label <label>] [--recent-minutes <n>] [--no-remote] [--no-providers] [--all-repos] [--fail-on-overlap] [--json]
+```
+
+- Batches the target repository and up to 9 `--related` (or configured `relatedRepos`) repositories into **one** aliased GitHub GraphQL call (55 connection nodes/repo, no nested label connections; pass `--no-remote` for 0 API points).
+- Emits a canonical one-line `Peer overlap: none|FOUND (...)` summary (with `UNVERIFIED: ...` on partial/unreachable probes) and exits `0` by default (pass `--fail-on-overlap` to exit `1` on overlap).
+
 ## Configuration & External Providers (`preflight.provider.v1`)
 
 ### User Config (`~/.config/gh-preflight/config.json` or `$XDG_CONFIG_HOME/gh-preflight/config.json`)
@@ -116,6 +127,18 @@ Fails fast locally if the capability or stage is disabled, required `allowedEffe
   "checkPolicies": { "zizmor": "/path/to/zizmor.yaml" },
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
+  "peerClaimLabel": "session-owned",
+  "relatedRepos": {
+    "owner/repo-a": ["owner/repo-b"]
+  },
+  "workspaceProbeProviders": [
+    {
+      "id": "fleet-workspaces",
+      "summary": "Optional cross-host workspace probe emitting preflight.workspace-probe.v1 JSON",
+      "command": ["my-workspace-probe", "workspaces", "--format", "preflight-v1"],
+      "timeoutSeconds": 10
+    }
+  ],
   "dispatchBindings": {
     "code-audit": {
       "provider": "actions",
