@@ -1,6 +1,12 @@
+<!-- Closes #<issue> or Refs: #<issue> -->
+
 ## Summary
 
 <!-- What changes and why, in a sentence or two. -->
+
+## Fix
+
+<!-- The concrete change and how it addresses the problem. -->
 
 ## Verification
 
@@ -8,4 +14,4 @@
 
 ## Related
 
-<!-- Linked issues, PRs, or decision records (e.g. Closes #123 or Refs: #123). -->
+<!-- Linked issues, PRs, or decision records (e.g. Refs: #123). -->
