@@ -121,6 +121,7 @@ type userConfigFile struct {
 	IssueBodyContract       string                            `json:"issueBodyContract,omitempty"`
 	IssueFieldsContract     string                            `json:"issueFieldsContract,omitempty"`
 	DispatchBindings        map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
+	WatchInterval           string                            `json:"watchInterval,omitempty"`
 }
 
 type providerManifestFile struct {
@@ -142,6 +143,7 @@ type loadedEnvironment struct {
 	IssueBodyContract       string
 	IssueFieldsContract     string
 	DispatchBindings        map[string]domain.DispatchBinding
+	WatchInterval           string
 }
 
 // Load resolves the effective PreflightConfig for repoRoot, walking upward to the
@@ -331,6 +333,9 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 			cfg.DispatchBindings[k] = v
 		}
 	}
+	if envCfg.WatchInterval != "" {
+		cfg.WatchInterval = envCfg.WatchInterval
+	}
 }
 
 func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
@@ -433,6 +438,9 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 		for k, v := range userCfg.DispatchBindings {
 			envCfg.DispatchBindings[k] = v
 		}
+	}
+	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
+		envCfg.WatchInterval = trimmed
 	}
 
 	return nil

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
@@ -16,7 +17,7 @@ import (
 
 const defaultDispatchBindingKey = "default"
 
-const usageText = `Usage: gh preflight dispatch [-C <dir>] [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--dry-run] [--json]
+const usageText = `Usage: gh preflight dispatch [-C <dir>] [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--watch-interval <duration>] [--dry-run] [--json]
 
 Validate repository capability policies (automation.json) and target workflow_dispatch input schemas
 before triggering a workflow run.
@@ -38,9 +39,10 @@ Flags:
       --base-branch <branch>     Target base branch input
       --ref <branch>             Git ref containing the workflow file (passed to gh workflow run -r)
       --input <key=value>        Additional explicit workflow_dispatch input (repeatable)
-      --watch                    Watch the dispatched run until completion via 'gh run watch --exit-status'
-      --watch-timeout <duration> Maximum duration to wait when --watch is enabled (default: 15m)
-      --dry-run                  Validate and print dispatch payload without triggering workflow
+      --watch                     Watch the dispatched run until completion via 'gh run watch --exit-status'
+      --watch-timeout <duration>  Maximum duration to wait when --watch is enabled (default: 15m)
+      --watch-interval <duration> Polling interval forwarded via 'gh run watch -i' (default: 30s, or watchInterval in config.json)
+      --dry-run                   Validate and print dispatch payload without triggering workflow
       --json                     Emit machine-readable JSON output
   -h, --help                     Show this help message
 `
@@ -61,6 +63,7 @@ type CommandDeps struct {
 	Stdout          io.Writer
 	Stderr          io.Writer
 	WorkDir         string
+	Now             func() time.Time
 }
 
 type stringSliceFlag []string
@@ -93,6 +96,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		refFlag          string
 		watchFlag        bool
 		watchTimeoutRaw  string
+		watchIntervalRaw string
 		dryRun           bool
 		asJSON           bool
 		showHelp         bool
@@ -121,6 +125,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs.Var(&extraInputs, "input", "")
 	fs.BoolVar(&watchFlag, "watch", false, "")
 	fs.StringVar(&watchTimeoutRaw, "watch-timeout", defaultWatchTimeout.String(), "")
+	fs.StringVar(&watchIntervalRaw, "watch-interval", "", "")
 	fs.BoolVar(&dryRun, "dry-run", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -155,6 +160,15 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
 		return domain.ExitConfigError
+	}
+	watchIntervalSet := hasFlag(args, "--watch-interval")
+	watchInterval := defaultWatchInterval
+	if watchIntervalSet {
+		watchInterval, err = parseWatchInterval(watchIntervalRaw, "--watch-interval")
+		if err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+			return domain.ExitConfigError
+		}
 	}
 
 	instructionsSet := hasFlag(args, "--instructions")
@@ -213,6 +227,13 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
 		return domain.ExitConfigError
+	}
+	if !watchIntervalSet && strings.TrimSpace(localCfg.WatchInterval) != "" {
+		watchInterval, err = parseWatchInterval(localCfg.WatchInterval, "config.json watchInterval")
+		if err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
+			return domain.ExitConfigError
+		}
 	}
 
 	// Resolve dispatch binding from user config when capability matches, or fall back
@@ -411,8 +432,10 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	}
 
 	watchTimeoutLabel := ""
+	watchIntervalLabel := ""
 	if watchFlag {
 		watchTimeoutLabel = watchTimeout.String()
+		watchIntervalLabel = watchInterval.String()
 	}
 
 	if domain.HasBlockingDiagnostics(diags) {
@@ -428,6 +451,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Hold:          effectiveHold,
 			Watch:         watchFlag,
 			WatchTimeout:  watchTimeoutLabel,
+			WatchInterval: watchIntervalLabel,
 			Inputs:        requestedInputs,
 			Diagnostics:   diags,
 		}
@@ -447,6 +471,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Hold:          effectiveHold,
 			Watch:         watchFlag,
 			WatchTimeout:  watchTimeoutLabel,
+			WatchInterval: watchIntervalLabel,
 			Inputs:        requestedInputs,
 			Diagnostics:   []domain.Diagnostic{},
 		}
@@ -482,6 +507,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Hold:          effectiveHold,
 		Watch:         watchFlag,
 		WatchTimeout:  watchTimeoutLabel,
+		WatchInterval: watchIntervalLabel,
 		Inputs:        requestedInputs,
 		RunID:         runID,
 		RunURL:        result.RunURL,
@@ -492,6 +518,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return watchDispatchedRun(ctx, watchExecution{
 			report:   report,
 			timeout:  watchTimeout,
+			interval: watchInterval,
 			asJSON:   asJSON,
 			workflow: workflowName,
 		}, deps)

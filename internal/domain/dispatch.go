@@ -3,6 +3,7 @@ package domain
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 var workflowRunURLPattern = regexp.MustCompile(`(?i)^https?://[^/\s]+/[^/\s]+/[^/\s]+/actions/runs/(\d+)(?:[/?#].*)?$`)
@@ -53,9 +54,10 @@ type WorkflowDispatchResult struct {
 
 // WatchRunRequest carries parameters for watching a dispatched workflow run until completion.
 type WatchRunRequest struct {
-	Repo   string `json:"repo,omitempty"`
-	RunID  string `json:"runId"`
-	RunURL string `json:"runUrl,omitempty"`
+	Repo     string        `json:"repo,omitempty"`
+	RunID    string        `json:"runId"`
+	RunURL   string        `json:"runUrl,omitempty"`
+	Interval time.Duration `json:"interval,omitempty"`
 }
 
 // WatchRunResult carries the observed outcome of watching a workflow run.
@@ -81,8 +83,10 @@ type DispatchReport struct {
 	Hold            bool              `json:"hold,omitempty"`
 	Watch           bool              `json:"watch,omitempty"`
 	WatchTimeout    string            `json:"watchTimeout,omitempty"`
+	WatchInterval   string            `json:"watchInterval,omitempty"`
 	WatchStatus     string            `json:"watchStatus,omitempty"`
 	WatchConclusion string            `json:"watchConclusion,omitempty"`
+	DurationMs      int64             `json:"durationMs,omitempty"`
 	Inputs          map[string]string `json:"inputs,omitempty"`
 	RunID           string            `json:"runId,omitempty"`
 	RunURL          string            `json:"runUrl,omitempty"`
