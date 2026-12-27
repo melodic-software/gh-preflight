@@ -2,12 +2,11 @@ name: PR Check Contract
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -18,29 +17,10 @@ jobs:
     name: PR Check Contract
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
+    cache-mode: none
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      - name: Pass on merge group
-        if: ${{ github.event_name == 'merge_group' }}
-        run: echo "PR contract already verified prior to merge queue entry."
-
-      - name: Check out repository
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Validate PR contract with gh-preflight
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          go build -o "$RUNNER_TEMP/gh-preflight" ./cmd/gh-preflight
-          printf '%s' "$PR_BODY" | "$RUNNER_TEMP/gh-preflight" pr --title "$PR_TITLE" --stdin
+      - name: Check pull-request contract
+        uses: melodic-software/ci-workflows/.github/actions/pr-require-checks/check-pr-contract@main

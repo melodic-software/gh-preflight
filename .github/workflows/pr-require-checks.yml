@@ -1,4 +1,4 @@
-name: CI
+name: PR Require Checks
 
 on:
   pull_request:
@@ -13,13 +13,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Go Test & Vet
-    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - name: Check out repository
@@ -33,21 +33,23 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run go vet
-        run: go vet ./...
+      - parallel:
+          - name: Run go vet
+            run: go vet ./...
 
-      - name: Run race tests
-        run: go test -race -count=1 ./...
+          - name: Run race tests
+            run: go test -race -count=1 ./...
 
-      - name: Cross-compile matrix
-        run: bash scripts/build-cross-compile.sh
+          - name: Cross-compile matrix
+            run: bash scripts/build-cross-compile.sh
 
   ci-status:
     name: CI Status
     if: ${{ always() }}
     needs: [test]
-    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
+    cache-mode: none
     steps:
       - name: Verify test status
         if: ${{ needs.test.result != 'success' }}
