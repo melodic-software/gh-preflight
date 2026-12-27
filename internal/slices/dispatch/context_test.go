@@ -272,6 +272,69 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 		}
 	})
 
+	t.Run("raw --input context_repos supports JSON arrays, deduplicates names to match IDs, and strips self-references", func(t *testing.T) {
+		disp := &fakeDispatcher{
+			repoMeta: map[string]domain.RepositoryMetadata{
+				"acme/app":        {ID: 100, Visibility: "private", Private: true},
+				"acme/shared-lib": {ID: 200, Visibility: "private", Private: true},
+			},
+		}
+		for _, tc := range []struct {
+			name      string
+			rawInput  string
+			wantRepos string
+			wantIDs   string
+		}{
+			{
+				name:      "JSON array with duplicate and self-reference",
+				rawInput:  `context_repos=["acme/shared-lib","acme/app","acme/shared-lib"]`,
+				wantRepos: "acme/shared-lib",
+				wantIDs:   "200",
+			},
+			{
+				name:      "comma list with duplicate",
+				rawInput:  "context_repos=acme/shared-lib,acme/shared-lib",
+				wantRepos: "acme/shared-lib",
+				wantIDs:   "200",
+			},
+			{
+				name:      "self-only raw list clears context_repos and context_repo_ids",
+				rawInput:  "context_repos=acme/app",
+				wantRepos: "",
+				wantIDs:   "",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var stdout, stderr bytes.Buffer
+				code := dispatch.RunCLI(context.Background(), []string{
+					"--capability", "audit",
+					"--input", tc.rawInput,
+					"--dry-run", "--json",
+				}, dispatch.CommandDeps{
+					Describer:    loader,
+					SlugResolver: fakeSlugResolver{slug: "acme/app"},
+					Dispatcher:   disp,
+					Renderer:     renderer.New(),
+					Stdin:        strings.NewReader(""),
+					Stdout:       &stdout,
+					Stderr:       &stderr,
+					WorkDir:      repoDir,
+				})
+				if code != domain.ExitOK {
+					t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+				}
+				var rep domain.DispatchReport
+				if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+					t.Fatalf("invalid JSON: %v", err)
+				}
+				if rep.Inputs["context_repos"] != tc.wantRepos || rep.Inputs["context_repo_ids"] != tc.wantIDs {
+					t.Fatalf("got repos=%q ids=%q, want repos=%q ids=%q (all=%+v)",
+						rep.Inputs["context_repos"], rep.Inputs["context_repo_ids"], tc.wantRepos, tc.wantIDs, rep.Inputs)
+				}
+			})
+		}
+	})
+
 	t.Run("raw --input context_repos cannot bypass public->private guard", func(t *testing.T) {
 		disp := &fakeDispatcher{
 			repoMeta: map[string]domain.RepositoryMetadata{
@@ -560,6 +623,35 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 		}
 		if rawRep.Inputs["prefetch_urls"] != want {
 			t.Fatalf("normalized raw prefetch_urls = %q, want %q", rawRep.Inputs["prefetch_urls"], want)
+		}
+
+		// Raw --input JSON array prefetch_urls is decoded, validated, and normalized to \n.
+		stdout.Reset()
+		stderr.Reset()
+		code = dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml",
+			"--capability", "code-audit",
+			"--input", `prefetch_urls=["https://docs.github.com/en/actions","https://developer.mozilla.org/en-US/docs/Web"]`,
+			"--dry-run", "--json",
+		}, dispatch.CommandDeps{
+			Describer:    loader,
+			SlugResolver: fakeSlugResolver{slug: "acme/app"},
+			Dispatcher:   &fakeDispatcher{},
+			Renderer:     renderer.New(),
+			Stdin:        strings.NewReader(""),
+			Stdout:       &stdout,
+			Stderr:       &stderr,
+			WorkDir:      repoDir,
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("raw JSON prefetch_urls exit=%d stderr=%s", code, stderr.String())
+		}
+		var jsonArrRep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &jsonArrRep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if jsonArrRep.Inputs["prefetch_urls"] != want {
+			t.Fatalf("normalized JSON array prefetch_urls = %q, want %q", jsonArrRep.Inputs["prefetch_urls"], want)
 		}
 	})
 }

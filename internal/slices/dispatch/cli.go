@@ -299,6 +299,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	}
 
 	// If caller passed raw --input context_repos=..., still resolve metadata and enforce visibility parity.
+	rawContextSupplied := false
 	if len(normalizedContextRepos) == 0 {
 		if rawCtx, hasRaw := parsedExtraInputs[ctxRepoKey]; hasRaw && strings.TrimSpace(rawCtx) != "" {
 			normalizedContextRepos, err = normalizeContextRepos([]string{rawCtx}, targetRepo)
@@ -306,6 +307,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
 				return domain.ExitConfigError
 			}
+			rawContextSupplied = true
 		}
 	}
 
@@ -318,26 +320,27 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 
 	// Build final workflow_dispatch input map from binding defaults + mapped CLI flags + explicit --input.
 	requestedInputs := buildInputs(inputBuildArgs{
-		binding:          binding,
-		schema:           wfSchema,
-		capability:       strings.TrimSpace(capabilityFlag),
-		capabilitySet:    hasFlag(args, "--capability"),
-		mode:             modeFlag,
-		modeSet:          hasFlag(args, "--mode"),
-		hold:             holdFlag,
-		instructions:     instructions,
-		instructionsSet:  instructionsSet || instructionsFileSet,
-		issueArtifact:    strings.TrimSpace(issueArtifact),
-		issueArtifactSet: hasFlag(args, "--issue-artifact"),
-		contextRepos:     contextResolution.Repos,
-		contextRepoIDs:   contextResolution.IDs,
-		emitContextIDs:   contextResolution.Emit,
-		prefetchURLs:     normalizedPrefetchURLs,
-		excludePaths:     strings.TrimSpace(excludePaths),
-		excludePathsSet:  hasFlag(args, "--exclude-paths"),
-		baseBranch:       strings.TrimSpace(baseBranch),
-		baseBranchSet:    hasFlag(args, "--base-branch"),
-		extraInputs:      parsedExtraInputs,
+		binding:            binding,
+		schema:             wfSchema,
+		capability:         strings.TrimSpace(capabilityFlag),
+		capabilitySet:      hasFlag(args, "--capability"),
+		mode:               modeFlag,
+		modeSet:            hasFlag(args, "--mode"),
+		hold:               holdFlag,
+		instructions:       instructions,
+		instructionsSet:    instructionsSet || instructionsFileSet,
+		issueArtifact:      strings.TrimSpace(issueArtifact),
+		issueArtifactSet:   hasFlag(args, "--issue-artifact"),
+		contextRepos:       contextResolution.Repos,
+		contextRepoIDs:     contextResolution.IDs,
+		emitContextIDs:     contextResolution.Emit,
+		rawContextSupplied: rawContextSupplied,
+		prefetchURLs:       normalizedPrefetchURLs,
+		excludePaths:       strings.TrimSpace(excludePaths),
+		excludePathsSet:    hasFlag(args, "--exclude-paths"),
+		baseBranch:         strings.TrimSpace(baseBranch),
+		baseBranchSet:      hasFlag(args, "--base-branch"),
+		extraInputs:        parsedExtraInputs,
 	})
 
 	// Validate and normalize raw --input prefetch_urls if supplied directly.
@@ -592,26 +595,27 @@ func readWorkflowBytes(
 }
 
 type inputBuildArgs struct {
-	binding          domain.DispatchBinding
-	schema           domain.WorkflowSchema
-	capability       string
-	capabilitySet    bool
-	mode             string
-	modeSet          bool
-	hold             bool
-	instructions     string
-	instructionsSet  bool
-	issueArtifact    string
-	issueArtifactSet bool
-	contextRepos     []string
-	contextRepoIDs   []string
-	emitContextIDs   bool
-	prefetchURLs     []string
-	excludePaths     string
-	excludePathsSet  bool
-	baseBranch       string
-	baseBranchSet    bool
-	extraInputs      map[string]string
+	binding            domain.DispatchBinding
+	schema             domain.WorkflowSchema
+	capability         string
+	capabilitySet      bool
+	mode               string
+	modeSet            bool
+	hold               bool
+	instructions       string
+	instructionsSet    bool
+	issueArtifact      string
+	issueArtifactSet   bool
+	contextRepos       []string
+	contextRepoIDs     []string
+	emitContextIDs     bool
+	rawContextSupplied bool
+	prefetchURLs       []string
+	excludePaths       string
+	excludePathsSet    bool
+	baseBranch         string
+	baseBranchSet      bool
+	extraInputs        map[string]string
 }
 
 func buildInputs(a inputBuildArgs) map[string]string {
@@ -714,6 +718,10 @@ func buildInputs(a inputBuildArgs) map[string]string {
 		} else {
 			delete(out, idKey)
 		}
+	} else if a.rawContextSupplied {
+		// Raw context_repos only contained self-references (deduped to empty); clear both fields so names/IDs stay aligned.
+		delete(out, resolveKey("context_repos", "context_repos"))
+		delete(out, resolveKey("context_repo_ids", "context_repo_ids"))
 	}
 
 	return out

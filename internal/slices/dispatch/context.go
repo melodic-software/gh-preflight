@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -48,7 +49,11 @@ func normalizeContextRepos(rawItems []string, targetRepo string) ([]string, erro
 	seen := make(map[string]bool)
 	out := make([]string, 0, len(rawItems))
 	for _, raw := range rawItems {
-		for _, part := range splitListEntry(raw) {
+		parts, err := splitListEntry(raw, "--context-repo")
+		if err != nil {
+			return nil, err
+		}
+		for _, part := range parts {
 			if part == "" {
 				continue
 			}
@@ -95,7 +100,11 @@ func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 		if strings.ContainsRune(raw, '\x00') {
 			return nil, fmt.Errorf("invalid --prefetch-url %q: must not contain control characters", raw)
 		}
-		for _, part := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		parts, err := splitPrefetchEntries(raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, part := range parts {
 			trimmed := strings.TrimSpace(part)
 			if trimmed == "" {
 				continue
@@ -134,7 +143,31 @@ func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 	return out, nil
 }
 
-func splitListEntry(raw string) []string {
+func decodeJSONStringArray(raw string, label string) ([]string, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "[") {
+		return nil, false, nil
+	}
+	var items []string
+	if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+		return nil, true, fmt.Errorf("invalid %s JSON array: %w", label, err)
+	}
+	return items, true, nil
+}
+
+func splitListEntry(raw string, label string) ([]string, error) {
+	if items, isJSON, err := decodeJSONStringArray(raw, label); isJSON {
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, item := range items {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out, nil
+	}
 	var out []string
 	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		for _, part := range strings.Split(line, ",") {
@@ -143,7 +176,17 @@ func splitListEntry(raw string) []string {
 			}
 		}
 	}
-	return out
+	return out, nil
+}
+
+func splitPrefetchEntries(raw string) ([]string, error) {
+	if items, isJSON, err := decodeJSONStringArray(raw, "--prefetch-url"); isJSON {
+		if err != nil {
+			return nil, err
+		}
+		return items, nil
+	}
+	return strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n"), nil
 }
 
 func isVisibilityCompatible(targetMeta domain.RepositoryMetadata, siblingMeta domain.RepositoryMetadata) bool {
