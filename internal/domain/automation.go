@@ -1,6 +1,20 @@
 package domain
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+const (
+	EffectReadOnly         = "read-only"
+	EffectLabel            = "label"
+	effectBranchPush       = "branch-push"
+	effectPullRequestWrite = "pull-request-write"
+)
+
+func ChangeEffects() []string {
+	return []string{effectBranchPush, effectPullRequestWrite}
+}
 
 // StagePolicy represents the parsed policy for a named automation stage.
 type StagePolicy struct {
@@ -57,6 +71,14 @@ func (c CapabilityPolicy) HasEffect(effect string) bool {
 		}
 	}
 	return false
+}
+
+func (c CapabilityPolicy) AllowsChanges() *bool {
+	lacksEffect := func(effect string) bool { return !c.HasEffect(effect) }
+	if c.AllowedEffects != nil && slices.ContainsFunc(ChangeEffects(), lacksEffect) {
+		return new(bool)
+	}
+	return c.Enabled
 }
 
 // WorkAdmissionPolicy represents workAdmission settings in automation.json.

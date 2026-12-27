@@ -34,10 +34,10 @@ gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--json
 
 ### `gh preflight facts`
 
-Print what a remote repository declares about automated work, so other tools can decide without knowing which file declares it:
+Print what automated work a remote repository allows, so other tools can decide without knowing where each answer comes from:
 
 ```bash
-gh preflight facts -R [HOST/]OWNER/REPO
+gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
 ```
 
 ```json
@@ -46,12 +46,22 @@ gh preflight facts -R [HOST/]OWNER/REPO
   "repository": "acme/widget",
   "visibility": "public",
   "changeLimit": 2,
-  "crossRepositoryRead": false
+  "crossRepositoryRead": false,
+  "usageAllowance": "available",
+  "changesAllowed": true
 }
 ```
 
 - `changeLimit`: the declared ceiling on open pull requests. `null` means the repository declares none or has turned the limit off, so the automation's own default applies. It never means unlimited.
 - `crossRepositoryRead`: whether automated runs may read other repositories. `false` when undeclared.
+- `usageAllowance`: whether included usage is left for automated runs.
+  - `available`: the repository is public, or the organization variable named by `usageAllowanceSignal` in user config holds its `availableValue`.
+  - `exhausted`: that variable holds any other value.
+  - `unknown`: the signal is not configured, not shared with the repository, or not readable. The reason goes to stderr and the exit code stays `0`.
+- `changesAllowed`: whether the repository's policy lets the `--capability` push a branch and open a pull request.
+  - `true`: the capability is enabled, and its `allowedEffects` include both or are omitted, which limits nothing.
+  - `false`: the capability is disabled, or its `allowedEffects` leave either out.
+  - `null`: no `--capability` was given, or the policy does not say whether it is enabled. The automation's own rules then decide.
 
 A missing or unreadable repository, or a malformed policy, exits non-zero with no output.
 
@@ -154,6 +164,7 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "peerClaimLabel": "session-owned",
+  "usageAllowanceSignal": { "variable": "BUILD_BUDGET", "availableValue": "within-plan" },
   "relatedRepos": {
     "owner/repo-a": ["owner/repo-b"]
   },

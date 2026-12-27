@@ -152,6 +152,8 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			Metadata:   dispatcher,
 			Automation: loader,
 			Files:      dispatcher,
+			Signal:     loader,
+			Variables:  dispatcher,
 			Stdout:     env.stdout,
 			Stderr:     env.stderr,
 		})
