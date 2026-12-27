@@ -227,6 +227,13 @@ func TestPrepareZizmorConfigLaysRepositoryConfigOverBaseline(t *testing.T) {
     ignore:
       - own.yml#job.step
 `)
+	aliased := write("aliased.yaml", `rules:
+  another-rule:
+    ignore: &common
+      - own.yml
+  risky-triggers:
+    ignore: *common
+`)
 	stricter := write("stricter.yaml", `rules:
   pinned-refs:
     config:
@@ -251,6 +258,7 @@ func TestPrepareZizmorConfigLaysRepositoryConfigOverBaseline(t *testing.T) {
 		{"no repository config", empty, "ref-pin", []string{"shared.yml"}},
 		{"empty repository config", write("empty.yaml", empty), "ref-pin", []string{"shared.yml"}},
 		{"repository adds an ignore", adding, "ref-pin", []string{"shared.yml", "own.yml"}},
+		{"repository reuses a list by its anchor", aliased, "ref-pin", []string{"shared.yml", "own.yml"}},
 		{"repository is stricter", stricter, "hash-pin", []string{"shared.yml"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

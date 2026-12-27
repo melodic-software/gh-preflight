@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -245,19 +247,16 @@ func prepareZizmorConfig(baselinePath string, repoPath string) (string, func(), 
 	if err != nil {
 		return "", noop, fmt.Errorf("baseline policy: %w", err)
 	}
-	if repoPath == "" {
-		if !normalizeZizmorIgnoreSelectors(baseline) {
-			return baselinePath, noop, nil
-		}
-		return writeZizmorConfig(baseline)
-	}
 	own, err := readZizmorConfig(repoPath)
 	if err != nil {
 		return "", noop, fmt.Errorf("repository config: %w", err)
 	}
-	joined := joinZizmorConfigs(baseline, own)
-	normalizeZizmorIgnoreSelectors(joined)
-	return writeZizmorConfig(joined)
+	var joined yaml.Node
+	if err := joined.Encode(joinZizmorConfigs(baseline, own)); err != nil {
+		return "", noop, fmt.Errorf("encode joined zizmor config: %w", err)
+	}
+	normalizeZizmorIgnoreSelectors(&joined)
+	return writeZizmorConfig(&joined)
 }
 
 func prepareSingleZizmorConfig(configPath string) (string, func(), error) {
@@ -266,22 +265,32 @@ func prepareSingleZizmorConfig(configPath string) (string, func(), error) {
 		return "", noop, nil
 	}
 	// zizmor itself reports a config that cannot be read.
-	if root, err := readZizmorConfig(configPath); err == nil && normalizeZizmorIgnoreSelectors(root) {
-		return writeZizmorConfig(root)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return configPath, noop, nil
 	}
-	return configPath, noop, nil
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil || !normalizeZizmorIgnoreSelectors(&root) {
+		return configPath, noop, nil
+	}
+	return writeZizmorConfig(&root)
 }
 
-func readZizmorConfig(configPath string) (*yaml.Node, error) {
+// readZizmorConfig returns the config with its YAML aliases resolved, and an empty one for
+// an empty path or file.
+func readZizmorConfig(configPath string) (map[string]any, error) {
+	if configPath == "" {
+		return map[string]any{}, nil
+	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("read zizmor config: %w", err)
 	}
-	var root yaml.Node
-	if err := yaml.Unmarshal(raw, &root); err != nil {
+	config := map[string]any{}
+	if err := yaml.Unmarshal(raw, &config); err != nil {
 		return nil, fmt.Errorf("parse zizmor config %s: %w", configPath, err)
 	}
-	return &root, nil
+	return config, nil
 }
 
 func writeZizmorConfig(root *yaml.Node) (string, func(), error) {
@@ -310,45 +319,36 @@ func writeZizmorConfig(root *yaml.Node) (string, func(), error) {
 
 // joinZizmorConfigs lays own over baseline: mappings are joined key by key, `ignore` lists
 // add up, and for everything else own wins.
-func joinZizmorConfigs(baseline *yaml.Node, own *yaml.Node) *yaml.Node {
-	switch {
-	case baseline.Kind == yaml.DocumentNode && own.Kind == yaml.DocumentNode &&
-		len(baseline.Content) > 0 && len(own.Content) > 0:
-		joined := *baseline
-		joined.Content = []*yaml.Node{joinZizmorConfigs(baseline.Content[0], own.Content[0])}
-		return &joined
-	case own.IsZero():
-		return baseline
-	case baseline.Kind != yaml.MappingNode || own.Kind != yaml.MappingNode:
-		return own
-	}
-
-	joined := *baseline
-	joined.Content = append([]*yaml.Node(nil), baseline.Content...)
-	for i := 0; i+1 < len(own.Content); i += 2 {
-		key, value := own.Content[i], own.Content[i+1]
-		at := yamlMappingIndex(&joined, key.Value)
-		if at < 0 {
-			joined.Content = append(joined.Content, key, value)
-			continue
+func joinZizmorConfigs(baseline map[string]any, own map[string]any) map[string]any {
+	joined := maps.Clone(baseline)
+	for key, value := range own {
+		switch under := joined[key].(type) {
+		case map[string]any:
+			if over, ok := value.(map[string]any); ok {
+				joined[key] = joinZizmorConfigs(under, over)
+				continue
+			}
+		case []any:
+			if over, ok := value.([]any); ok && key == "ignore" {
+				joined[key] = slices.Concat(under, over)
+				continue
+			}
 		}
-		under := joined.Content[at]
-		if key.Value == "ignore" && under.Kind == yaml.SequenceNode && value.Kind == yaml.SequenceNode {
-			both := *under
-			both.Content = append(append([]*yaml.Node(nil), under.Content...), value.Content...)
-			joined.Content[at] = &both
-			continue
+		if value != nil {
+			joined[key] = value
 		}
-		joined.Content[at] = joinZizmorConfigs(under, value)
 	}
-	return &joined
+	return joined
 }
 
 func normalizeZizmorIgnoreSelectors(root *yaml.Node) bool {
 	if root == nil || len(root.Content) == 0 {
 		return false
 	}
-	doc := root.Content[0]
+	doc := root
+	if root.Kind == yaml.DocumentNode {
+		doc = root.Content[0]
+	}
 	if doc.Kind != yaml.MappingNode {
 		return false
 	}
@@ -406,23 +406,15 @@ func rewriteZizmorIgnoreSequence(ignoreNode *yaml.Node) bool {
 }
 
 func yamlMappingValue(m *yaml.Node, key string) *yaml.Node {
-	if at := yamlMappingIndex(m, key); at >= 0 {
-		return m.Content[at]
-	}
-	return nil
-}
-
-// yamlMappingIndex returns where the value of key stands in m.Content, or -1.
-func yamlMappingIndex(m *yaml.Node, key string) int {
 	if m == nil || m.Kind != yaml.MappingNode {
-		return -1
+		return nil
 	}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
-			return i + 1
+			return m.Content[i+1]
 		}
 	}
-	return -1
+	return nil
 }
 
 func mapZizmorSeverity(raw string) domain.Severity {
