@@ -655,3 +655,108 @@ func TestLoaderLayersCheckPoliciesByTrust(t *testing.T) {
 		t.Fatalf("CheckPolicies = %v, want %v", cfg.CheckPolicies, want)
 	}
 }
+
+func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
+	t.Parallel()
+
+	boolVal := func(v bool) *bool { return &v }
+	cases := []struct {
+		name      string
+		raw       string
+		want      *domain.AutomationRunChecksPolicy
+		wantError bool
+	}{
+		{
+			name: "boolean toggles",
+			raw: `{
+  "checks": {
+    "runChecks": {
+      "markdown": true,
+      "typos": false,
+      "editorconfig": true,
+      "shellcheck": false,
+      "typosExclude": " vendor/** "
+    }
+  }
+}`,
+			want: &domain.AutomationRunChecksPolicy{
+				Markdown:     boolVal(true),
+				Typos:        boolVal(false),
+				Editorconfig: boolVal(true),
+				Shellcheck:   boolVal(false),
+				TyposExclude: "vendor/**",
+			},
+		},
+		{
+			name: "object-form disabled switches",
+			raw: `{
+  "checks": {
+    "runChecks": {
+      "markdown": { "enabled": false, "reason": "outside-limit: custom markdown linter" },
+      "typos": { "enabled": false, "reason": "outside-limit: custom dictionary" },
+      "editorconfig": true,
+      "shellcheck": { "enabled": false, "reason": "outside-limit: repo runs dedicated shellcheck job" }
+    }
+  }
+}`,
+			want: &domain.AutomationRunChecksPolicy{
+				Markdown:     boolVal(false),
+				Typos:        boolVal(false),
+				Editorconfig: boolVal(true),
+				Shellcheck:   boolVal(false),
+			},
+		},
+		{
+			name: "object missing enabled fails closed",
+			raw: `{
+  "checks": {
+    "runChecks": {
+      "shellcheck": { "reason": "missing enabled" }
+    }
+  }
+}`,
+			wantError: true,
+		},
+		{
+			name: "invalid switch type fails closed",
+			raw: `{
+  "checks": {
+    "runChecks": {
+      "shellcheck": "off"
+    }
+  }
+}`,
+			wantError: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "automation.json"), []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			loader := &configloader.Loader{
+				UserConfigPath: filepath.Join(dir, "nonexistent-user-config.json"),
+				EnvLookup:      func(string) string { return "" },
+			}
+			cfg, err := loader.Load(dir)
+			if tc.wantError {
+				if err == nil {
+					t.Fatalf("expected parse error, got nil (config=%+v)", cfg.Automation.Checks)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load returned unexpected error: %v", err)
+			}
+			if cfg.Automation.Checks == nil {
+				t.Fatal("Automation.Checks is nil")
+			}
+			if !reflect.DeepEqual(cfg.Automation.Checks.RunChecks, tc.want) {
+				t.Fatalf("RunChecks = %+v, want %+v", cfg.Automation.Checks.RunChecks, tc.want)
+			}
+		})
+	}
+}
