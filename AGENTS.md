@@ -14,6 +14,10 @@ Repository guidance for `gh-preflight`, a public MIT, vendor-agnostic Go GitHub 
 
 ## Local Verification
 
+Repository automation checks and language configuration live in
+[`automation.json`](automation.json) (verification commands exposed here for
+onboarding):
+
 ```bash
 go vet ./...
 go test -race -count=1 ./...
