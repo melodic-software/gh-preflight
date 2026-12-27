@@ -14,6 +14,8 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
+const defaultDispatchBindingKey = "default"
+
 const usageText = `Usage: gh preflight dispatch [-C <dir>] [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--dry-run] [--json]
 
 Validate repository capability policies (automation.json) and target workflow_dispatch input schemas
@@ -199,8 +201,13 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	// Resolve dispatch binding from user config if capability matches.
-	binding, hasBinding := lookupBinding(localCfg.DispatchBindings, capabilityFlag)
+	// Resolve dispatch binding from user config when capability matches, or fall back
+	// to the configured "default" binding when neither --workflow nor --capability is set.
+	bindingKey := strings.TrimSpace(capabilityFlag)
+	if bindingKey == "" && strings.TrimSpace(workflowFlag) == "" {
+		bindingKey = defaultDispatchBindingKey
+	}
+	binding, hasBinding := lookupBinding(localCfg.DispatchBindings, bindingKey)
 
 	workflowRaw := strings.TrimSpace(workflowFlag)
 	if workflowRaw == "" && hasBinding {
