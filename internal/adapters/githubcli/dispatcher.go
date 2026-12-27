@@ -116,6 +116,44 @@ func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath
 	return stdout, true, nil
 }
 
+// GetRepositoryMetadata fetches numeric repository ID and visibility metadata via `gh api repos/<owner>/<repo>`.
+func (d *Dispatcher) GetRepositoryMetadata(ctx context.Context, repoSlug string) (domain.RepositoryMetadata, error) {
+	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
+	if !ok {
+		return domain.RepositoryMetadata{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+	}
+	endpoint := fmt.Sprintf("repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo))
+	args := appendHostnameFlag([]string{"api", endpoint}, host)
+	stdout, stderr, err := d.run(ctx, args, nil)
+	if err != nil {
+		return domain.RepositoryMetadata{}, formatGHAPIError("read repository metadata", endpoint, stderr, err)
+	}
+	var payload struct {
+		ID         int64  `json:"id"`
+		Visibility string `json:"visibility"`
+		Private    bool   `json:"private"`
+	}
+	if err := json.Unmarshal(stdout, &payload); err != nil {
+		return domain.RepositoryMetadata{}, fmt.Errorf("parse repository metadata for %s: %w", repoSlug, err)
+	}
+	if payload.ID <= 0 {
+		return domain.RepositoryMetadata{}, fmt.Errorf("repository metadata for %s returned invalid numeric id %d", repoSlug, payload.ID)
+	}
+	vis := strings.ToLower(strings.TrimSpace(payload.Visibility))
+	if vis == "" {
+		if payload.Private {
+			vis = "private"
+		} else {
+			vis = "public"
+		}
+	}
+	return domain.RepositoryMetadata{
+		ID:         payload.ID,
+		Visibility: vis,
+		Private:    payload.Private,
+	}, nil
+}
+
 // DispatchWorkflow triggers a workflow_dispatch event via `gh workflow run`.
 func (d *Dispatcher) DispatchWorkflow(ctx context.Context, req domain.WorkflowDispatchRequest) (domain.WorkflowDispatchResult, error) {
 	if strings.TrimSpace(req.Workflow) == "" {
