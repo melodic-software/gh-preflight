@@ -24,7 +24,6 @@ updates:
     groups:
       platform-actions:
         patterns:
-          - "melodic-software/*"
           - "actions/*"
           - "github/*"
           - "dependabot/*"
