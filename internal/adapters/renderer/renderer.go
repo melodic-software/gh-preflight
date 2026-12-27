@@ -358,6 +358,12 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 	var b strings.Builder
 	if !report.OK {
 		fmt.Fprintf(&b, "gh-preflight dispatch: %d finding(s)\n", len(report.Diagnostics))
+		if report.RunURL != "" {
+			fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
+		}
+		if report.Watch && (report.WatchStatus != "" || report.WatchConclusion != "") {
+			fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
+		}
 		writeDiagnostics(&b, report.Diagnostics)
 		_, err := io.WriteString(w, b.String())
 		return err
@@ -384,6 +390,13 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 	}
 	if report.RunURL != "" {
 		fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
+	}
+	if report.Watch {
+		if report.DryRun {
+			fmt.Fprintf(&b, "  watch: enabled (timeout=%s)\n", report.WatchTimeout)
+		} else if report.WatchStatus != "" || report.WatchConclusion != "" {
+			fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

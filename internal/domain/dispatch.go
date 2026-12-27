@@ -1,5 +1,12 @@
 package domain
 
+import (
+	"regexp"
+	"strings"
+)
+
+var workflowRunURLPattern = regexp.MustCompile(`(?i)^https?://[^/\s]+/[^/\s]+/[^/\s]+/actions/runs/(\d+)(?:[/?#].*)?$`)
+
 // WorkflowInputSpec represents one declared workflow_dispatch input from a workflow YAML file.
 type WorkflowInputSpec struct {
 	Name        string   `json:"name"`
@@ -36,18 +43,53 @@ type WorkflowDispatchResult struct {
 	Output   string `json:"output,omitempty"`
 }
 
+// WatchRunRequest carries parameters for watching a dispatched workflow run until completion.
+type WatchRunRequest struct {
+	Repo   string `json:"repo,omitempty"`
+	RunID  string `json:"runId"`
+	RunURL string `json:"runUrl,omitempty"`
+}
+
+// WatchRunResult carries the observed outcome of watching a workflow run.
+type WatchRunResult struct {
+	RunID      string `json:"runId,omitempty"`
+	RunURL     string `json:"runUrl,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Conclusion string `json:"conclusion,omitempty"`
+	ExitCode   int    `json:"exitCode"`
+	Output     string `json:"output,omitempty"`
+}
+
 // DispatchReport is the output model for `gh preflight dispatch`.
 type DispatchReport struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	OK            bool              `json:"ok"`
-	DryRun        bool              `json:"dryRun"`
-	Repo          string            `json:"repo,omitempty"`
-	Workflow      string            `json:"workflow,omitempty"`
-	Ref           string            `json:"ref,omitempty"`
-	Capability    string            `json:"capability,omitempty"`
-	Mode          string            `json:"mode,omitempty"`
-	Hold          bool              `json:"hold,omitempty"`
-	Inputs        map[string]string `json:"inputs,omitempty"`
-	RunURL        string            `json:"runUrl,omitempty"`
-	Diagnostics   []Diagnostic      `json:"diagnostics"`
+	SchemaVersion   string            `json:"schemaVersion"`
+	OK              bool              `json:"ok"`
+	DryRun          bool              `json:"dryRun"`
+	Repo            string            `json:"repo,omitempty"`
+	Workflow        string            `json:"workflow,omitempty"`
+	Ref             string            `json:"ref,omitempty"`
+	Capability      string            `json:"capability,omitempty"`
+	Mode            string            `json:"mode,omitempty"`
+	Hold            bool              `json:"hold,omitempty"`
+	Watch           bool              `json:"watch,omitempty"`
+	WatchTimeout    string            `json:"watchTimeout,omitempty"`
+	WatchStatus     string            `json:"watchStatus,omitempty"`
+	WatchConclusion string            `json:"watchConclusion,omitempty"`
+	Inputs          map[string]string `json:"inputs,omitempty"`
+	RunID           string            `json:"runId,omitempty"`
+	RunURL          string            `json:"runUrl,omitempty"`
+	Diagnostics     []Diagnostic      `json:"diagnostics"`
+}
+
+// ExtractWorkflowRunID parses the numeric workflow run ID from a GitHub Actions run URL.
+func ExtractWorkflowRunID(runURL string) (string, bool) {
+	trimmed := strings.TrimSpace(runURL)
+	if trimmed == "" {
+		return "", false
+	}
+	matches := workflowRunURLPattern.FindStringSubmatch(trimmed)
+	if len(matches) != 2 || matches[1] == "" {
+		return "", false
+	}
+	return matches[1], true
 }

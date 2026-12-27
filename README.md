@@ -42,6 +42,7 @@ gh preflight pr scaffold [-C <dir>] [--repo <dir>] [--json]
 ```
 
 Checks include:
+
 - Conventional Commits title format (configurable allowed types, optional/required scope, breaking `!`, and `Revert "..."`).
 - Required level-2 (`##`) Markdown sections inferred from the repository PR template (or configured explicitly), with fenced code blocks, indented code blocks, inline backticks, and HTML comments masked in a single pass.
 - Issue linkage (`Closes`/`Fixes`/`Resolves` and inflections, non-closing `Refs:`/`Relates to:` markers, or `No linked issue`/`No related issue` escape) plus a clause-bounded negated-closer guard (catches `does not close #12` while allowing `not only closes #12`).
@@ -55,6 +56,7 @@ gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|ful
 ```
 
 Built-in capability-probed checks (gracefully skipped as `capability-unavailable` when the underlying tool is absent on `PATH`):
+
 - `line-endings`: Verifies LF line endings via `git ls-files --eol` (respecting `.gitattributes`).
 - `actions-lock`: Verifies `.github/workflows/actions.lock` via `gh actions-lock --verify --no-onboard` (when a lockfile exists).
 - `actionlint`: Lints `.github/workflows/*.{yml,yaml}` with `actionlint`.
@@ -97,7 +99,7 @@ gh preflight issue tree [-R owner/repo] -f <plan.yaml|plan.json> [--contract <pa
 Validate repository capability/stage policies (`automation.json`) and target `workflow_dispatch` input schemas before invoking `gh workflow run`:
 
 ```bash
-gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--dry-run] [--json]
+gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--dry-run] [--json]
 ```
 
 Fails fast locally if the capability or stage is disabled, required `allowedEffects` (`branch-push`, `pull-request-write`, or `label` for `--hold`) are missing, or requested inputs are unsupported by the target workflow.
@@ -149,9 +151,11 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 ```
 
 **Wire protocol:**
+
 - Matched repo-relative file paths are passed on newline-delimited `stdin`.
 - `${PROVIDER_DIR}` and `${REPO_ROOT}` tokens are expanded in `command`, `describeArgs`, and `checkArgs`.
 - Providers write JSON to `stdout`:
+
   ```json
   {
     "schemaVersion": "preflight.provider.v1",
@@ -168,6 +172,7 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
     ]
   }
   ```
+
 - Exit `0`: clean or advisory diagnostics; exit `1`: blocking findings; exit `2` or invalid payload: fail-closed provider error.
 
 **Security boundary:** External providers declared in user config or `GH_PREFLIGHT_PROVIDERS` are trusted. External providers declared inside a repository's `.preflight.json` are **never executed** unless the repository is listed in `trustedRepos` or `--trust-repo-providers` is passed (failing closed with a diagnostic explaining why).

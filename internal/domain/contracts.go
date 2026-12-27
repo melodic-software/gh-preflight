@@ -75,9 +75,16 @@ type WorkItemStore interface {
 	AttachArtifact(ctx context.Context, repo string, issueNumber int, artifact IssueArtifactSpec) error
 }
 
-// CapabilityDispatcher reads remote repository files and dispatches workflow runs.
+// RunWatcher observes a workflow run until completion.
+type RunWatcher interface {
+	WatchRun(ctx context.Context, req WatchRunRequest) (WatchRunResult, error)
+}
+
+// CapabilityDispatcher reads remote repository files, dispatches workflow runs,
+// and optionally watches runs to completion.
 type CapabilityDispatcher interface {
 	RemoteFileReader
+	RunWatcher
 	DispatchWorkflow(ctx context.Context, req WorkflowDispatchRequest) (WorkflowDispatchResult, error)
 }
 

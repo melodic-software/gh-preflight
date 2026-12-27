@@ -14,7 +14,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-const usageText = `Usage: gh preflight dispatch [-C <dir>] [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--dry-run] [--json]
+const usageText = `Usage: gh preflight dispatch [-C <dir>] [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--dry-run] [--json]
 
 Validate repository capability policies (automation.json) and target workflow_dispatch input schemas
 before triggering a workflow run.
@@ -36,6 +36,8 @@ Flags:
       --base-branch <branch>     Target base branch input
       --ref <branch>             Git ref containing the workflow file (passed to gh workflow run -r)
       --input <key=value>        Additional explicit workflow_dispatch input (repeatable)
+      --watch                    Watch the dispatched run until completion via 'gh run watch --exit-status'
+      --watch-timeout <duration> Maximum duration to wait when --watch is enabled (default: 15m)
       --dry-run                  Validate and print dispatch payload without triggering workflow
       --json                     Emit machine-readable JSON output
   -h, --help                     Show this help message
@@ -87,6 +89,8 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		excludePaths     string
 		baseBranch       string
 		refFlag          string
+		watchFlag        bool
+		watchTimeoutRaw  string
 		dryRun           bool
 		asJSON           bool
 		showHelp         bool
@@ -113,6 +117,8 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs.StringVar(&baseBranch, "base-branch", "", "")
 	fs.StringVar(&refFlag, "ref", "", "")
 	fs.Var(&extraInputs, "input", "")
+	fs.BoolVar(&watchFlag, "watch", false, "")
+	fs.StringVar(&watchTimeoutRaw, "watch-timeout", defaultWatchTimeout.String(), "")
 	fs.BoolVar(&dryRun, "dry-run", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -140,6 +146,12 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	case ModeReadonly, ModeDraftPR, ModePR:
 	default:
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: invalid --mode %q (expected readonly, draft-pr, or pr)\n", modeFlag)
+		return domain.ExitConfigError
+	}
+
+	watchTimeout, err := parseWatchTimeout(watchTimeoutRaw)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
 		return domain.ExitConfigError
 	}
 
@@ -308,6 +320,11 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		reportCap = effectiveCapInput
 	}
 
+	watchTimeoutLabel := ""
+	if watchFlag {
+		watchTimeoutLabel = watchTimeout.String()
+	}
+
 	if domain.HasBlockingDiagnostics(diags) {
 		report := domain.DispatchReport{
 			SchemaVersion: domain.SchemaVersionOutput,
@@ -319,15 +336,12 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Capability:    reportCap,
 			Mode:          effectiveMode,
 			Hold:          effectiveHold,
+			Watch:         watchFlag,
+			WatchTimeout:  watchTimeoutLabel,
 			Inputs:        requestedInputs,
 			Diagnostics:   diags,
 		}
-		out := deps.Stderr
-		if asJSON {
-			out = deps.Stdout
-		}
-		_ = deps.Renderer.RenderDispatch(out, report, asJSON)
-		return domain.ExitFindings
+		return renderDispatchOutcome(report, asJSON, deps)
 	}
 
 	if dryRun {
@@ -341,14 +355,12 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 			Capability:    reportCap,
 			Mode:          effectiveMode,
 			Hold:          effectiveHold,
+			Watch:         watchFlag,
+			WatchTimeout:  watchTimeoutLabel,
 			Inputs:        requestedInputs,
 			Diagnostics:   []domain.Diagnostic{},
 		}
-		if err := deps.Renderer.RenderDispatch(deps.Stdout, report, asJSON); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: render output: %v\n", err)
-			return domain.ExitConfigError
-		}
-		return domain.ExitOK
+		return renderDispatchOutcome(report, asJSON, deps)
 	}
 
 	if deps.Dispatcher == nil {
@@ -367,6 +379,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
+	runID, _ := domain.ExtractWorkflowRunID(result.RunURL)
 	report := domain.DispatchReport{
 		SchemaVersion: domain.SchemaVersionOutput,
 		OK:            true,
@@ -377,15 +390,24 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Capability:    reportCap,
 		Mode:          effectiveMode,
 		Hold:          effectiveHold,
+		Watch:         watchFlag,
+		WatchTimeout:  watchTimeoutLabel,
 		Inputs:        requestedInputs,
+		RunID:         runID,
 		RunURL:        result.RunURL,
 		Diagnostics:   []domain.Diagnostic{},
 	}
-	if err := deps.Renderer.RenderDispatch(deps.Stdout, report, asJSON); err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: render output: %v\n", err)
-		return domain.ExitConfigError
+
+	if watchFlag {
+		return watchDispatchedRun(ctx, watchExecution{
+			report:   report,
+			timeout:  watchTimeout,
+			asJSON:   asJSON,
+			workflow: workflowName,
+		}, deps)
 	}
-	return domain.ExitOK
+
+	return renderDispatchOutcome(report, asJSON, deps)
 }
 
 type targetLookup struct {

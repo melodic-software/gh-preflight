@@ -77,12 +77,16 @@ jobs:
 `
 
 type fakeDispatcher struct {
-	remoteFiles  map[string]string
-	readCalls    []string
-	readRefs     []string
-	readRepos    []string
-	dispatched   []domain.WorkflowDispatchRequest
-	runURL       string
+	remoteFiles      map[string]string
+	readCalls        []string
+	readRefs         []string
+	readRepos        []string
+	dispatched       []domain.WorkflowDispatchRequest
+	watched          []domain.WatchRunRequest
+	watchHadDeadline bool
+	watchResult      domain.WatchRunResult
+	watchErr         error
+	runURL           string
 }
 
 func (f *fakeDispatcher) ReadRepoFile(_ context.Context, repo string, filePath string, ref string) ([]byte, bool, error) {
@@ -103,6 +107,22 @@ func (f *fakeDispatcher) DispatchWorkflow(_ context.Context, req domain.Workflow
 		Ref:      req.Ref,
 		RunURL:   f.runURL,
 	}, nil
+}
+
+func (f *fakeDispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (domain.WatchRunResult, error) {
+	_, f.watchHadDeadline = ctx.Deadline()
+	f.watched = append(f.watched, req)
+	if f.watchErr != nil {
+		return f.watchResult, f.watchErr
+	}
+	res := f.watchResult
+	if res.RunID == "" {
+		res.RunID = req.RunID
+	}
+	if res.RunURL == "" {
+		res.RunURL = req.RunURL
+	}
+	return res, nil
 }
 
 type fakeSlugResolver struct {
@@ -535,7 +555,7 @@ func TestDispatchExplicitRefWithoutRepoReadsRemotelyAndPreservesHost(t *testing.
 	}
 	disp := &fakeDispatcher{
 		remoteFiles: map[string]string{
-			"automation.json":             `{"schemaVersion":1,"capabilities":{"task-worker":{"enabled":false,"allowedEffects":["read-only"]}}}`,
+			"automation.json":              `{"schemaVersion":1,"capabilities":{"task-worker":{"enabled":false,"allowedEffects":["read-only"]}}}`,
 			".github/workflows/worker.yml": sampleWorkflowYAML,
 		},
 	}
@@ -571,4 +591,226 @@ func TestDispatchExplicitRefWithoutRepoReadsRemotelyAndPreservesHost(t *testing.
 	if !strings.Contains(stdout.String(), dispatch.RuleCapabilityDisabled) {
 		t.Fatalf("expected capability-disabled from remote ref:\n%s", stdout.String())
 	}
+}
+
+func TestDispatchWatchLifecycle(t *testing.T) {
+	repoDir := t.TempDir()
+	userDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	auto := `{"schemaVersion":1,"capabilities":{"code-audit":{"enabled":true,"allowedEffects":["read-only"]}}}`
+	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(auto), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "worker.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	newLoader := func() *configloader.Loader {
+		return &configloader.Loader{
+			UserConfigPath: filepath.Join(userDir, "nonexistent.json"),
+			EnvLookup:      func(string) string { return "" },
+		}
+	}
+
+	t.Run("dry-run with --watch records watch=true without invoking WatchRun", func(t *testing.T) {
+		disp := &fakeDispatcher{}
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml", "--capability", "code-audit",
+			"--watch", "--watch-timeout", "5m", "--dry-run", "--json",
+		}, dispatch.CommandDeps{
+			Describer:       newLoader(),
+			RemoteDescriber: newLoader(),
+			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:      disp,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         repoDir,
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("dry-run --watch exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+		}
+		if len(disp.dispatched) != 0 || len(disp.watched) != 0 {
+			t.Fatalf("dry-run must not dispatch or watch, dispatched=%d watched=%d", len(disp.dispatched), len(disp.watched))
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if !rep.OK || !rep.DryRun || !rep.Watch || rep.WatchTimeout != "5m0s" {
+			t.Fatalf("unexpected dry-run report: %+v", rep)
+		}
+	})
+
+	t.Run("invalid --watch-timeout rejected even with --dry-run", func(t *testing.T) {
+		for _, bad := range []string{"0s", "-5m", "not-a-duration"} {
+			var stdout, stderr bytes.Buffer
+			code := dispatch.RunCLI(context.Background(), []string{
+				"--workflow", "worker.yml", "--capability", "code-audit",
+				"--watch", "--watch-timeout", bad, "--dry-run",
+			}, dispatch.CommandDeps{
+				Describer:  newLoader(),
+				Dispatcher: &fakeDispatcher{},
+				Renderer:   renderer.New(),
+				Stdin:      strings.NewReader(""),
+				Stdout:     &stdout,
+				Stderr:     &stderr,
+				WorkDir:    repoDir,
+			})
+			if code != domain.ExitConfigError {
+				t.Fatalf("bad timeout %q exit=%d, want ExitConfigError", bad, code)
+			}
+			if !strings.Contains(stderr.String(), "--watch-timeout") {
+				t.Fatalf("expected --watch-timeout error for %q, got %q", bad, stderr.String())
+			}
+		}
+	})
+
+	t.Run("watch happy path succeeds and populates watch fields", func(t *testing.T) {
+		disp := &fakeDispatcher{
+			runURL: "https://github.com/acme/widget/actions/runs/556677",
+			watchResult: domain.WatchRunResult{
+				Status:     "completed",
+				Conclusion: "success",
+				ExitCode:   0,
+			},
+		}
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml", "--capability", "code-audit",
+			"--watch", "--watch-timeout", "2m", "--json",
+		}, dispatch.CommandDeps{
+			Describer:       newLoader(),
+			RemoteDescriber: newLoader(),
+			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:      disp,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         repoDir,
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("watch success exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+		}
+		if len(disp.watched) != 1 || disp.watched[0].RunID != "556677" || disp.watched[0].Repo != "acme/widget" {
+			t.Fatalf("unexpected WatchRun calls: %+v", disp.watched)
+		}
+		if !disp.watchHadDeadline {
+			t.Fatalf("expected WatchRun context to carry timeout deadline")
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if !rep.OK || !rep.Watch || rep.RunID != "556677" || rep.WatchStatus != "completed" || rep.WatchConclusion != "success" {
+			t.Fatalf("unexpected report: %+v", rep)
+		}
+	})
+
+	t.Run("watch failed run returns ExitFindings and ok=false", func(t *testing.T) {
+		disp := &fakeDispatcher{
+			runURL: "https://github.com/acme/widget/actions/runs/556678",
+			watchResult: domain.WatchRunResult{
+				Status:     "completed",
+				Conclusion: "failure",
+				ExitCode:   1,
+			},
+		}
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml", "--capability", "code-audit",
+			"--watch", "--json",
+		}, dispatch.CommandDeps{
+			Describer:       newLoader(),
+			RemoteDescriber: newLoader(),
+			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:      disp,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         repoDir,
+		})
+		if code != domain.ExitFindings {
+			t.Fatalf("watch failure exit=%d, want ExitFindings", code)
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if rep.OK || rep.WatchConclusion != "failure" || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != dispatch.RuleWatchRunFailed {
+			t.Fatalf("unexpected failed watch report: %+v", rep)
+		}
+	})
+
+	t.Run("watch timeout returns ExitFindings with watch-timeout diagnostic", func(t *testing.T) {
+		disp := &fakeDispatcher{
+			runURL:   "https://github.com/acme/widget/actions/runs/556679",
+			watchErr: context.DeadlineExceeded,
+		}
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml", "--capability", "code-audit",
+			"--watch", "--watch-timeout", "10s", "--json",
+		}, dispatch.CommandDeps{
+			Describer:       newLoader(),
+			RemoteDescriber: newLoader(),
+			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:      disp,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         repoDir,
+		})
+		if code != domain.ExitFindings {
+			t.Fatalf("watch timeout exit=%d, want ExitFindings", code)
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if rep.OK || rep.WatchStatus != "timed_out" || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != dispatch.RuleWatchTimeout {
+			t.Fatalf("unexpected timeout report: %+v", rep)
+		}
+	})
+
+	t.Run("watch with missing or unparsable runUrl fails closed without silently succeeding", func(t *testing.T) {
+		disp := &fakeDispatcher{
+			runURL: "",
+		}
+		var stdout, stderr bytes.Buffer
+		code := dispatch.RunCLI(context.Background(), []string{
+			"--workflow", "worker.yml", "--capability", "code-audit",
+			"--watch", "--json",
+		}, dispatch.CommandDeps{
+			Describer:       newLoader(),
+			RemoteDescriber: newLoader(),
+			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
+			Dispatcher:      disp,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         repoDir,
+		})
+		if code != domain.ExitFindings {
+			t.Fatalf("missing runUrl exit=%d, want ExitFindings", code)
+		}
+		if len(disp.watched) != 0 {
+			t.Fatalf("WatchRun must not be called when runID cannot be parsed")
+		}
+		var rep domain.DispatchReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		if rep.OK || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != dispatch.RuleWatchRunIDMissing {
+			t.Fatalf("unexpected missing-run-id report: %+v", rep)
+		}
+	})
 }

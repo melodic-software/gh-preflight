@@ -85,3 +85,28 @@ func TestAutomationPolicyHelpers(t *testing.T) {
 		t.Fatalf("expected enabled=true stage to be enabled")
 	}
 }
+
+func TestExtractWorkflowRunID(t *testing.T) {
+	tests := []struct {
+		name   string
+		runURL string
+		wantID string
+		wantOK bool
+	}{
+		{name: "standard github run URL", runURL: "https://github.com/acme/widget/actions/runs/123456789", wantID: "123456789", wantOK: true},
+		{name: "enterprise host with attempt suffix", runURL: "https://ghe.example/team/project/actions/runs/987654/attempts/2", wantID: "987654", wantOK: true},
+		{name: "trailing slash and query", runURL: "https://github.com/acme/widget/actions/runs/42/?foo=bar", wantID: "42", wantOK: true},
+		{name: "empty", runURL: "", wantOK: false},
+		{name: "non-numeric run id", runURL: "https://github.com/acme/widget/actions/runs/latest", wantOK: false},
+		{name: "unrelated issue URL", runURL: "https://github.com/acme/widget/issues/12", wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotID, ok := domain.ExtractWorkflowRunID(tc.runURL)
+			if ok != tc.wantOK || gotID != tc.wantID {
+				t.Fatalf("ExtractWorkflowRunID(%q) = (%q, %t), want (%q, %t)", tc.runURL, gotID, ok, tc.wantID, tc.wantOK)
+			}
+		})
+	}
+}
