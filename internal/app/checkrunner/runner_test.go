@@ -100,6 +100,9 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 	if userProv.capturedRepoCtx.BaseRef != "origin/main" {
 		t.Fatalf("expected BaseRef=origin/main propagated to provider RepoContext, got %q", userProv.capturedRepoCtx.BaseRef)
 	}
+	if !userProv.capturedRepoCtx.ChangedOnly {
+		t.Fatal("expected ChangedOnly=true propagated to provider RepoContext")
+	}
 
 	foundRules := 0
 	for _, d := range summary.Diagnostics {

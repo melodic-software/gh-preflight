@@ -13,6 +13,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/adapters/gitdiff"
 	"github.com/melodic-software/gh-preflight/internal/adapters/githubcli"
 	"github.com/melodic-software/gh-preflight/internal/adapters/renderer"
+	"github.com/melodic-software/gh-preflight/internal/adapters/servicerules"
 	"github.com/melodic-software/gh-preflight/internal/adapters/stdtools"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/slices/check"
@@ -123,6 +124,9 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			stdtools.NewShfmtProvider(),
 			stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
 			stdtools.NewEditorConfigProvider(),
+		}
+		if cfg.RunningServiceRules != nil {
+			providers = append(providers, servicerules.New(*cfg.RunningServiceRules, dispatcher, repoCtx))
 		}
 		for _, spec := range cfg.ExternalProviders {
 			providers = append(providers, externalprovider.New(spec, repoCtx))

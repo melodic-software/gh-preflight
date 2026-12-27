@@ -10,6 +10,7 @@ type RepoContext struct {
 	RepoRoot           string
 	BaseRef            string
 	Profile            Profile
+	ChangedOnly        bool
 	TrustRepoProviders bool
 	TrustedRepos       []string
 	Env                []string

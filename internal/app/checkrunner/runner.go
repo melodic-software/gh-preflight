@@ -70,6 +70,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 		RepoRoot:           cfg.RepoRoot,
 		BaseRef:            resolvedBase,
 		Profile:            profile,
+		ChangedOnly:        opts.ChangedOnly,
 		TrustRepoProviders: opts.TrustRepoProviders,
 		TrustedRepos:       cfg.TrustedRepos,
 		Env:                opts.Env,
