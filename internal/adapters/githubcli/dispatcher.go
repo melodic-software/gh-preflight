@@ -82,10 +82,14 @@ func (d *Dispatcher) runWithEnv(ctx context.Context, args []string, stdin []byte
 	return defaultEnvCommandRunner(ctx, bin, args, stdin, extraEnv)
 }
 
+func invalidRepositoryError(repoSlug string) error {
+	return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+}
+
 func repositoryEndpoint(repoSlug string) (host string, endpoint string, err error) {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return "", "", fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+		return "", "", invalidRepositoryError(repoSlug)
 	}
 	return host, fmt.Sprintf("repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo)), nil
 }

@@ -67,6 +67,10 @@ type RemoteFileReader interface {
 	ReadRepoFile(ctx context.Context, repo string, filePath string, ref string) (content []byte, found bool, err error)
 }
 
+type RemoteDirectoryReader interface {
+	ReadRepoDirectory(ctx context.Context, repo string, directory string, ref string) (files map[string]string, err error)
+}
+
 // WorkItemStore abstracts issue creation, linking, org issue fields, and artifact attachment.
 type WorkItemStore interface {
 	CreateIssue(ctx context.Context, req CreateIssueRequest) (CreatedIssue, error)
