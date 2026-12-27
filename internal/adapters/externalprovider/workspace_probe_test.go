@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
@@ -170,7 +171,7 @@ func TestWorkspaceProbeFailSoftConditions(t *testing.T) {
 	})
 
 	t.Run("timeout", func(t *testing.T) {
-		cmd := writeProbeScript(t, tmp, "slow", `sleep 3`)
+		cmd := writeProbeScript(t, tmp, "slow", `sleep 5`)
 		probe := NewWorkspaceProbe(domain.WorkspaceProbeSpec{
 			ID:             "slow-probe",
 			Command:        cmd,
@@ -178,12 +179,17 @@ func TestWorkspaceProbeFailSoftConditions(t *testing.T) {
 			Source:         domain.ExternalSourceUser,
 		}, domain.RepoContext{RepoRoot: tmp})
 
+		started := time.Now()
 		res, err := probe.ProbeWorkspaces(context.Background(), domain.WorkspaceProbeRequest{RepoRoot: tmp})
+		elapsed := time.Since(started)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, "timed out") {
 			t.Fatalf("expected timeout failure, got %+v", res.Failures)
+		}
+		if elapsed >= 2500*time.Millisecond {
+			t.Fatalf("timeout probe waited %v for descendant pipe drain; expected prompt termination under 2.5s", elapsed)
 		}
 	})
 }

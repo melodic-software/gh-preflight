@@ -1,6 +1,7 @@
 package githubcli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -159,6 +160,23 @@ func (c *PeerClient) ReadPeerSnapshots(ctx context.Context, repos []string, clai
 		args := appendHostnameFlag([]string{"api", "graphql", "--input", "-"}, host)
 		stdout, stderr, runErr := c.run(ctx, args, payload)
 		if runErr != nil {
+			if len(bytes.TrimSpace(stdout)) > 0 {
+				if partialSnaps, partialRL, partialErr := parseBatchedPeerGraphQLResponse(stdout, group, cutoff); partialErr == nil {
+					for idx, snap := range partialSnaps {
+						snapshots[idx] = snap
+					}
+					if partialRL != nil {
+						if combinedLimit == nil {
+							combinedLimit = partialRL
+						} else {
+							combinedLimit.Cost += partialRL.Cost
+							combinedLimit.Remaining = partialRL.Remaining
+							combinedLimit.ResetAt = partialRL.ResetAt
+						}
+					}
+					continue
+				}
+			}
 			return domain.RemotePeerBatch{}, formatGHAPIError("peer GraphQL query", "graphql", stderr, runErr)
 		}
 
@@ -335,6 +353,9 @@ func parseBatchedPeerGraphQLResponse(stdout []byte, targets []parsedRepoTarget, 
 		repoName := node.NameWithOwner
 		if repoName == "" {
 			repoName = target.owner + "/" + target.name
+		}
+		if target.host != "" && !strings.EqualFold(target.host, "github.com") {
+			repoName = target.host + "/" + repoName
 		}
 		snap.Repo = repoName
 		if node.DefaultBranchRef != nil {

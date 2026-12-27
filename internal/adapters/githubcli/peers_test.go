@@ -3,6 +3,7 @@ package githubcli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -138,14 +139,25 @@ func TestPeerClientEnforcesMaxBatchCap(t *testing.T) {
 	}
 }
 
-func stubPartialGraphQLRunner(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, error) {
+func stubPartialGraphQLNonZeroRunner(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, error) {
 	resp := `{
   "data": {
     "rateLimit": { "cost": 1, "remaining": 4999 },
     "r0": {
       "nameWithOwner": "org-a/ok-repo",
       "defaultBranchRef": { "name": "main", "target": { "oid": "1111" } },
-      "pullRequests": { "nodes": [] },
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 7,
+            "title": "feat: still visible",
+            "headRefName": "feat/visible",
+            "isDraft": false,
+            "url": "https://github.com/org-a/ok-repo/pull/7",
+            "updatedAt": "2026-12-27T11:50:00Z"
+          }
+        ]
+      },
       "issues": { "nodes": [] },
       "refs": { "nodes": [] }
     },
@@ -155,25 +167,75 @@ func stubPartialGraphQLRunner(_ context.Context, _ string, _ []string, _ []byte)
     { "message": "Could not resolve to a Repository with the name 'org-a/missing'.", "path": ["r1"] }
   ]
 }`
+	return []byte(resp), []byte("gh: Could not resolve to a Repository"), errors.New("exit status 1")
+}
+
+func stubEnterpriseHostRunner(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, error) {
+	resp := `{
+  "data": {
+    "rateLimit": { "cost": 1, "remaining": 4999 },
+    "r0": {
+      "nameWithOwner": "org-a/repo-one",
+      "defaultBranchRef": { "name": "main", "target": { "oid": "remote-ent-oid" } },
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 9,
+            "title": "feat: enterprise pr",
+            "headRefName": "feat/ent",
+            "isDraft": false,
+            "url": "https://git.example.com/org-a/repo-one/pull/9",
+            "updatedAt": "2026-12-27T11:50:00Z"
+          }
+        ]
+      },
+      "issues": { "nodes": [] },
+      "refs": { "nodes": [] }
+    }
+  }
+}`
 	return []byte(resp), nil, nil
 }
 
 func TestPeerClientPartialGraphQLErrorPerRepo(t *testing.T) {
 	client := &PeerClient{
-		Runner: stubPartialGraphQLRunner,
+		Runner: stubPartialGraphQLNonZeroRunner,
 	}
 
 	batch, err := client.ReadPeerSnapshots(context.Background(), []string{"org-a/ok-repo", "org-a/missing"}, "session-owned", 60)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("expected partial GraphQL data on exit 1 to be preserved, got error: %v", err)
 	}
 	if len(batch.Repos) != 2 {
 		t.Fatalf("expected 2 repos, got %d", len(batch.Repos))
 	}
-	if batch.Repos[0].Error != "" {
-		t.Errorf("expected ok-repo clean, got %q", batch.Repos[0].Error)
+	if batch.Repos[0].Error != "" || len(batch.Repos[0].OpenPRs) != 1 || batch.Repos[0].OpenPRs[0].Number != 7 {
+		t.Errorf("expected ok-repo PR #7 preserved alongside partial error, got %+v", batch.Repos[0])
 	}
 	if !strings.Contains(batch.Repos[1].Error, "Could not resolve") {
 		t.Errorf("expected missing-repo error, got %q", batch.Repos[1].Error)
+	}
+}
+
+func TestPeerClientPreservesEnterpriseHostname(t *testing.T) {
+	client := &PeerClient{
+		Runner: stubEnterpriseHostRunner,
+	}
+	batch, err := client.ReadPeerSnapshots(context.Background(), []string{"git.example.com/org-a/repo-one"}, "session-owned", 60)
+	if err != nil {
+		t.Fatalf("ReadPeerSnapshots error: %v", err)
+	}
+	if len(batch.Repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(batch.Repos))
+	}
+	snap := batch.Repos[0]
+	if snap.Repo != "git.example.com/org-a/repo-one" {
+		t.Errorf("snap.Repo = %q, want git.example.com/org-a/repo-one", snap.Repo)
+	}
+	if snap.DefaultHeadOID != "remote-ent-oid" {
+		t.Errorf("snap.DefaultHeadOID = %q, want remote-ent-oid", snap.DefaultHeadOID)
+	}
+	if len(snap.OpenPRs) != 1 || snap.OpenPRs[0].Repo != "git.example.com/org-a/repo-one" {
+		t.Errorf("expected PR Repo to preserve enterprise host, got %+v", snap.OpenPRs)
 	}
 }

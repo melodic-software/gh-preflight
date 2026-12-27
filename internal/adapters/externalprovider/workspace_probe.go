@@ -98,6 +98,7 @@ func (p *WorkspaceProbe) ProbeWorkspaces(ctx context.Context, req domain.Workspa
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, bin, args...)
+	configureProbeProcessGroup(cmd)
 	if req.RepoRoot != "" {
 		cmd.Dir = req.RepoRoot
 	}

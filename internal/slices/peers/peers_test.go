@@ -313,3 +313,45 @@ func TestPeersRemoteRepoOverrideDoesNotMixLocalCwdWorktrees(t *testing.T) {
 		t.Fatalf("unexpected output:\n%s", stdout.String())
 	}
 }
+
+func TestPeersEnterpriseHostDetectsStaleOriginRef(t *testing.T) {
+	local := &stubLocalInspector{
+		workspaces: []domain.WorkspaceEntry{
+			{Host: "local", Path: "/srv/repos/ent", RepoSlug: "git.example.com/org/ent", Branch: "main", CurrentTarget: true},
+		},
+		freshness: &domain.FreshnessStatus{
+			DefaultBranch: "main",
+			LocalHeadOID:  "old-ent-oid",
+			OriginHeadOID: "old-ent-oid",
+		},
+	}
+	remote := &stubRemoteReader{
+		batch: domain.RemotePeerBatch{
+			Repos: []domain.RepoPeerSnapshot{
+				{Repo: "git.example.com/org/ent", DefaultBranch: "main", DefaultHeadOID: "new-ent-oid"},
+			},
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := peers.RunCLI(context.Background(), []string{"--json"}, peers.CommandDeps{
+		Describer:      stubDescriber{cfg: domain.PreflightConfig{RepoRoot: "/srv/repos/ent"}},
+		LocalInspector: local,
+		RemoteReader:   remote,
+		SlugResolver:   stubSlugResolver{slug: "git.example.com/org/ent"},
+		Renderer:       renderer.New(),
+		Stdout:         &stdout,
+		Stderr:         &stderr,
+		WorkDir:        "/srv/repos/ent",
+	})
+	if code != domain.ExitOK {
+		t.Fatalf("exit = %d stderr=%s", code, stderr.String())
+	}
+	var parsed domain.PeersReport
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if parsed.Freshness == nil || !parsed.Freshness.StaleOriginRef || parsed.Freshness.RemoteDefaultOID != "new-ent-oid" {
+		t.Fatalf("expected enterprise host stale origin detection, got %+v", parsed.Freshness)
+	}
+}
