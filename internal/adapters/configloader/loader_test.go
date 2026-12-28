@@ -477,49 +477,6 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 	}
 }
 
-func TestLoaderParsesAutomationRunChecksExclusions(t *testing.T) {
-	repoDir := t.TempDir()
-	automationJSON := `{
-		"checks": {
-			"runChecks": {
-				"markdown": true,
-				"markdownExtraGlobs": "!components/**/fixtures/bad/**",
-				"typosExclude": "components/*/fixtures/bad/",
-				"editorconfigExclude": "components/[^/]+/fixtures/bad/",
-				"shellcheck": false
-			}
-		}
-	}`
-	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(automationJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	loader := &configloader.Loader{
-		UserConfigPath: filepath.Join(t.TempDir(), "nonexistent.json"),
-		EnvLookup:      func(string) string { return "" },
-	}
-	cfg, err := loader.Load(repoDir)
-	if err != nil {
-		t.Fatalf("Load() error: %v", err)
-	}
-	if cfg.Automation.Checks == nil || cfg.Automation.Checks.RunChecks == nil {
-		t.Fatalf("expected Automation.Checks.RunChecks to be parsed, got %+v", cfg.Automation.Checks)
-	}
-	rc := cfg.Automation.Checks.RunChecks
-	if rc.MarkdownExtraGlobs != "!components/**/fixtures/bad/**" {
-		t.Fatalf("MarkdownExtraGlobs = %q", rc.MarkdownExtraGlobs)
-	}
-	if rc.TyposExclude != "components/*/fixtures/bad/" {
-		t.Fatalf("TyposExclude = %q", rc.TyposExclude)
-	}
-	if rc.EditorconfigExclude != "components/[^/]+/fixtures/bad/" {
-		t.Fatalf("EditorconfigExclude = %q", rc.EditorconfigExclude)
-	}
-	if rc.Shellcheck == nil || *rc.Shellcheck {
-		t.Fatalf("expected Shellcheck=false, got %v", rc.Shellcheck)
-	}
-}
-
 func TestLoaderAppliesAcceptsRevertAndNegatedClosersOverride(t *testing.T) {
 	repoDir := t.TempDir()
 	preflightJSON := `{
@@ -671,7 +628,7 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 		wantError bool
 	}{
 		{
-			name: "boolean toggles",
+			name: "boolean toggles and exclusions",
 			raw: `{
   "checks": {
     "runChecks": {
@@ -680,17 +637,21 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
       "editorconfig": true,
       "shellcheck": false,
       "shfmt": false,
-      "typosExclude": " vendor/** "
+      "markdownExtraGlobs": "!components/**/fixtures/bad/**",
+      "typosExclude": " vendor/** ",
+      "editorconfigExclude": "components/[^/]+/fixtures/bad/"
     }
   }
 }`,
 			want: &domain.AutomationRunChecksPolicy{
-				Markdown:     boolVal(true),
-				Typos:        boolVal(false),
-				Editorconfig: boolVal(true),
-				Shellcheck:   boolVal(false),
-				Shfmt:        boolVal(false),
-				TyposExclude: "vendor/**",
+				Markdown:            boolVal(true),
+				Typos:               boolVal(false),
+				Editorconfig:        boolVal(true),
+				Shellcheck:          boolVal(false),
+				Shfmt:               boolVal(false),
+				MarkdownExtraGlobs:  "!components/**/fixtures/bad/**",
+				TyposExclude:        "vendor/**",
+				EditorconfigExclude: "components/[^/]+/fixtures/bad/",
 			},
 		},
 		{

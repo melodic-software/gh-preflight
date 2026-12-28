@@ -45,14 +45,12 @@ gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
   "schemaVersion": "repository-facts.v1",
   "repository": "acme/widget",
   "visibility": "public",
-  "changeLimit": 2,
   "crossRepositoryRead": false,
   "usageAllowance": "available",
   "changesAllowed": true
 }
 ```
 
-- `changeLimit`: the declared ceiling on open pull requests. `null` means the repository declares none or has turned the limit off, so the automation's own default applies. It never means unlimited.
 - `crossRepositoryRead`: whether automated runs may read other repositories. `false` when undeclared.
 - `usageAllowance`: whether included usage is left for automated runs.
   - `available`: the repository is public, or the organization variable named by `usageAllowanceSignal` in user config holds its `availableValue`.
