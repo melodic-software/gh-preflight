@@ -5,35 +5,40 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 const (
-	shellcheckCheckID     = "shellcheck"
+	// ShellCheckCheckID identifies the shellcheck check, for example in checkPolicies.
+	ShellCheckCheckID     = "shellcheck"
 	shellcheckDefaultBin  = "shellcheck"
 	shellcheckRemediation = "Install shellcheck on PATH to lint shell scripts."
 )
 
-var shellcheckGlobs = []string{
-	"**/*.{sh,bash}",
-}
+var (
+	shellcheckGlobs            = []string{"**/*.{sh,bash}"}
+	shellcheckConfigCandidates = []string{".shellcheckrc", "shellcheckrc"}
+)
 
 // ShellCheckProvider lints shell scripts via `shellcheck --format=json1`.
 type ShellCheckProvider struct {
-	Binary string
+	Binary     string
+	PolicyPath string
 }
 
-// NewShellCheckProvider returns a new ShellCheckProvider.
-func NewShellCheckProvider() *ShellCheckProvider {
-	return &ShellCheckProvider{Binary: shellcheckDefaultBin}
+// NewShellCheckProvider returns a ShellCheckProvider. policyPath is the shared rcfile for
+// a repository without its own, or empty for none.
+func NewShellCheckProvider(policyPath string) *ShellCheckProvider {
+	return &ShellCheckProvider{Binary: shellcheckDefaultBin, PolicyPath: policyPath}
 }
 
 // Descriptor describes the shellcheck provider.
 func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        shellcheckCheckID,
+		ID:        ShellCheckCheckID,
 		Summary:   "Lints shell scripts using shellcheck",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
@@ -85,14 +90,20 @@ func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, rep
 		return nil, nil
 	}
 
+	options := []string{"--format=json1", "--external-sources", "--source-path=SCRIPTDIR"}
+	if policy := resolveFallbackPolicy(repoCtx.RepoRoot, shellcheckConfigCandidates, p.PolicyPath); policy != "" {
+		options = append(options, "--rcfile="+policy)
+	}
+	options = append(options, "--")
+
 	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
-		CheckID:         shellcheckCheckID,
+		CheckID:         ShellCheckCheckID,
 		ToolLabel:       "shellcheck",
 		ExecRemediation: shellcheckRemediation,
 		FailRemediation: "Fix the reported shellcheck error or verify .shellcheckrc.",
 		SkipOnExitZero:  true,
 		BuildArgs: func(batch []string) []string {
-			return append([]string{"--format=json1", "--external-sources", "--source-path=SCRIPTDIR", "--"}, batch...)
+			return slices.Concat(options, batch)
 		},
 		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
 			return ParseShellCheckJSON1(out.Stdout)
@@ -114,7 +125,7 @@ func ParseShellCheckJSON1(stdout string) ([]domain.Diagnostic, bool) {
 	for _, c := range report.Comments {
 		code := fmt.Sprintf("SC%d", c.Code)
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     shellcheckCheckID,
+			CheckID:     ShellCheckCheckID,
 			Rule:        code,
 			Severity:    domain.SeverityError,
 			File:        filepath.ToSlash(strings.TrimPrefix(c.File, "./")),

@@ -115,18 +115,18 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 		providers := []domain.CheckProvider{
 			gitdiff.NewLineEndingsProvider(),
 			stdtools.NewActionsLockProvider(),
-			stdtools.NewActionlintProvider(),
+			stdtools.NewActionlintProvider(cfg.CheckPolicies[stdtools.ActionlintCheckID]),
 			stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
 			stdtools.NewAstGrepProvider(),
 			stdtools.NewPowerShellAnalyzerProvider(),
 			stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
-			stdtools.NewShellCheckProvider(),
+			stdtools.NewShellCheckProvider(cfg.CheckPolicies[stdtools.ShellCheckCheckID]),
 			stdtools.NewShfmtProvider(),
 			stdtools.NewYamllintProvider(cfg.CheckPolicies[domain.YamllintCheckID]),
 			stdtools.NewTombiProvider(),
 			stdtools.NewHadolintProvider(cfg.CheckPolicies[domain.HadolintCheckID]),
 			stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
-			stdtools.NewEditorConfigProvider(),
+			stdtools.NewEditorConfigProvider(cfg.CheckPolicies[stdtools.EditorConfigCheckID]),
 		}
 		if cfg.RunningServiceRules != nil {
 			providers = append(providers, servicerules.New(*cfg.RunningServiceRules, dispatcher, repoCtx))

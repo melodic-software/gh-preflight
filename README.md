@@ -206,6 +206,9 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 `checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository.
 
 - `yamllint` and `hadolint` require shared rules. Set their policy paths explicitly or set `STANDARDS_DIR` to a directory containing `.yamllint.yaml` and `.hadolint.yaml`. If the variable is unset, the checks look in the configured `prContractPolicy` checkout. They never discover policy files in the repository being checked.
+- `actionlint`: passed as `actionlint -config-file` when the repository has no `.github/actionlint.yaml` or `.github/actionlint.yml` of its own.
+- `shellcheck`: passed as `shellcheck --rcfile` (ShellCheck 0.10.0 or later) when the repository root has no `.shellcheckrc` or `shellcheckrc` of its own.
+- `editorconfig`: passed as `editorconfig-checker -config` when the repository has no `.editorconfig-checker.json` or `.ecrc` of its own. The repository still needs an `.editorconfig`.
 - `markdownlint` uses `markdownlint-cli2 --config` to load a base before repository settings. Without an explicit policy, a repository with a `.markdownlint-cli2.jsonc` overlay inherits the file of the same name at the root of the configured `prContractPolicy` checkout. With a base, `--no-globs` keeps the check scoped to the selected files.
 - `zizmor`: a repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
 - `typos`: it is passed as [`typos --config`](https://github.com/crate-ci/typos/blob/master/docs/reference.md#sources), which `typos` lays over the repository's own config: the named file's values win, and words and `extend-exclude` entries of both apply.

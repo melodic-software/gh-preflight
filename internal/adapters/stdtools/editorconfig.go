@@ -2,9 +2,11 @@ package stdtools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,7 +14,8 @@ import (
 )
 
 const (
-	editorconfigCheckID     = "editorconfig"
+	// EditorConfigCheckID identifies the editorconfig check, for example in checkPolicies.
+	EditorConfigCheckID     = "editorconfig"
 	editorconfigPrimaryBin  = "editorconfig-checker"
 	editorconfigAliasBin    = "ec"
 	editorconfigFileName    = ".editorconfig"
@@ -29,18 +32,20 @@ var (
 
 // EditorConfigProvider checks changed files against repository .editorconfig rules.
 type EditorConfigProvider struct {
-	Binary string
+	Binary     string
+	PolicyPath string
 }
 
-// NewEditorConfigProvider returns a new EditorConfigProvider.
-func NewEditorConfigProvider() *EditorConfigProvider {
-	return &EditorConfigProvider{}
+// NewEditorConfigProvider returns an EditorConfigProvider. policyPath is the shared checker
+// config for a repository without its own, or empty for none.
+func NewEditorConfigProvider(policyPath string) *EditorConfigProvider {
+	return &EditorConfigProvider{PolicyPath: policyPath}
 }
 
 // Descriptor describes the editorconfig check.
 func (p *EditorConfigProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        editorconfigCheckID,
+		ID:        EditorConfigCheckID,
 		Summary:   "Verifies changed files conform to repository .editorconfig rules",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
@@ -57,7 +62,7 @@ func (p *EditorConfigProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, editorconfigGlobs)
 }
 
-// Probe checks whether the repo defines .editorconfig + checker config and editorconfig-checker is installed.
+// Probe checks whether the repo defines .editorconfig, a checker config or policy exists, and editorconfig-checker is installed.
 func (p *EditorConfigProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Editorconfig) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
@@ -68,7 +73,7 @@ func (p *EditorConfigProvider) Probe(_ context.Context, repoCtx domain.RepoConte
 			Reason:    "not-applicable: repository has no .editorconfig",
 		}
 	}
-	if resolveEditorConfigCheckerConfig(repoCtx.RepoRoot) == "" {
+	if resolveEditorConfigCheckerConfig(repoCtx.RepoRoot) == "" && strings.TrimSpace(p.PolicyPath) == "" {
 		return domain.CapabilityProbe{
 			Available: false,
 			Reason:    "not-applicable: repository has no .editorconfig-checker.json or .ecrc",
@@ -81,13 +86,7 @@ func (p *EditorConfigProvider) Probe(_ context.Context, repoCtx domain.RepoConte
 }
 
 func resolveEditorConfigCheckerConfig(repoRoot string) string {
-	for _, candidate := range editorconfigConfigCandidates {
-		full := filepath.Join(repoRoot, candidate)
-		if _, err := os.Stat(full); err == nil {
-			return full
-		}
-	}
-	return ""
+	return findRepoFile(repoRoot, editorconfigConfigCandidates)
 }
 
 // Run executes `editorconfig-checker -format gcc` on matched files.
@@ -107,15 +106,34 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 		return nil, nil
 	}
 
+	options := []string{"-format", "gcc"}
+	if policy := resolveFallbackPolicy(repoCtx.RepoRoot, editorconfigConfigCandidates, p.PolicyPath); policy != "" {
+		// editorconfig-checker is not relied on to reject a missing or directory config path.
+		if info, err := os.Stat(policy); err != nil || info.IsDir() {
+			detail := fmt.Sprintf("%v", err)
+			if err == nil {
+				detail = fmt.Sprintf("%s is a directory", policy)
+			}
+			return []domain.Diagnostic{{
+				CheckID:     EditorConfigCheckID,
+				Severity:    domain.SeverityError,
+				Message:     fmt.Sprintf("failed to read editorconfig policy: %s", detail),
+				Remediation: "Verify the checkPolicies path for editorconfig.",
+			}}, nil
+		}
+		options = append(options, "-config", policy)
+	}
+	options = append(options, "--")
+
 	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
-		CheckID:         editorconfigCheckID,
+		CheckID:         EditorConfigCheckID,
 		ToolLabel:       "editorconfig-checker",
 		FailureRule:     editorconfigRule,
 		ExecRemediation: editorconfigRemediation,
 		FailRemediation: "Fix the reported .editorconfig formatting violation.",
 		SkipOnExitZero:  true,
 		BuildArgs: func(batch []string) []string {
-			return append([]string{"-format", "gcc", "--"}, batch...)
+			return slices.Concat(options, batch)
 		},
 		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
 			parsed := ParseEditorConfigGCC(out.Stdout + "\n" + out.Stderr)
@@ -135,7 +153,7 @@ func ParseEditorConfigGCC(output string) []domain.Diagnostic {
 		if m := editorconfigGCCRe.FindStringSubmatch(trimmed); m != nil {
 			lineNum, _ := strconv.Atoi(m[2])
 			diags = append(diags, domain.Diagnostic{
-				CheckID:     editorconfigCheckID,
+				CheckID:     EditorConfigCheckID,
 				Rule:        editorconfigRule,
 				Severity:    domain.SeverityError,
 				File:        filepath.ToSlash(strings.TrimPrefix(m[1], "./")),
@@ -147,7 +165,7 @@ func ParseEditorConfigGCC(output string) []domain.Diagnostic {
 		}
 		if m := editorconfigPlainRe.FindStringSubmatch(trimmed); m != nil && !strings.Contains(m[1], " ") {
 			diags = append(diags, domain.Diagnostic{
-				CheckID:     editorconfigCheckID,
+				CheckID:     EditorConfigCheckID,
 				Rule:        editorconfigRule,
 				Severity:    domain.SeverityError,
 				File:        filepath.ToSlash(strings.TrimPrefix(m[1], "./")),

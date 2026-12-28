@@ -5,34 +5,44 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 const (
-	actionlintCheckID     = "actionlint"
+	// ActionlintCheckID identifies the actionlint check, for example in checkPolicies.
+	ActionlintCheckID     = "actionlint"
 	actionlintRemediation = "Install actionlint on PATH to lint GitHub Actions workflows."
 )
 
-var actionlintGlobs = []string{
-	".github/workflows/*.{yml,yaml}",
-}
+var (
+	actionlintGlobs = []string{
+		".github/workflows/*.{yml,yaml}",
+	}
+	actionlintConfigCandidates = []string{
+		".github/actionlint.yaml",
+		".github/actionlint.yml",
+	}
+)
 
 // ActionlintProvider lints GitHub Actions workflow YAML files via `actionlint`.
 type ActionlintProvider struct {
-	Binary string
+	Binary     string
+	PolicyPath string
 }
 
-// NewActionlintProvider returns a new ActionlintProvider.
-func NewActionlintProvider() *ActionlintProvider {
-	return &ActionlintProvider{Binary: "actionlint"}
+// NewActionlintProvider returns an ActionlintProvider. policyPath is the shared config for
+// a repository without its own, or empty for none.
+func NewActionlintProvider(policyPath string) *ActionlintProvider {
+	return &ActionlintProvider{Binary: "actionlint", PolicyPath: policyPath}
 }
 
 // Descriptor describes the actionlint check.
 func (p *ActionlintProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        actionlintCheckID,
+		ID:        ActionlintCheckID,
 		Summary:   "Lints GitHub Actions workflow files with actionlint",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
@@ -79,13 +89,19 @@ func (p *ActionlintProvider) Run(ctx context.Context, matchedFiles []string, rep
 		return nil, nil
 	}
 
+	options := []string{"-format", "{{json .}}"}
+	if policy := resolveFallbackPolicy(repoCtx.RepoRoot, actionlintConfigCandidates, p.PolicyPath); policy != "" {
+		options = append(options, "-config-file", policy)
+	}
+	options = append(options, "--")
+
 	return runBatchedTool(ctx, repoCtx, bin, existing, batchToolSpec{
-		CheckID:         actionlintCheckID,
+		CheckID:         ActionlintCheckID,
 		ToolLabel:       "actionlint",
 		ExecRemediation: actionlintRemediation,
 		FailRemediation: "Run `actionlint` directly to inspect workflow syntax errors.",
 		BuildArgs: func(batch []string) []string {
-			return append([]string{"-format", "{{json .}}", "--"}, batch...)
+			return slices.Concat(options, batch)
 		},
 		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {
 			return ParseActionlintJSON(out.Stdout)
@@ -113,7 +129,7 @@ func ParseActionlintJSON(stdout string) ([]domain.Diagnostic, bool) {
 			msg = fmt.Sprintf("[%s] %s", entry.Kind, entry.Message)
 		}
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     actionlintCheckID,
+			CheckID:     ActionlintCheckID,
 			Rule:        entry.Kind,
 			Severity:    domain.SeverityError,
 			File:        filepath.ToSlash(entry.Filepath),
