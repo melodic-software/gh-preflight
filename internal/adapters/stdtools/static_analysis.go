@@ -122,10 +122,10 @@ func (p *StaticAnalysisProvider) scan(ctx context.Context, repo domain.RepoConte
 	}
 	var ordinary, configs []string
 	for _, file := range files {
-		if p.stdinArgs(file) != nil {
-			configs = append(configs, file)
-		} else {
+		if p.stdinArgs(file) == nil {
 			ordinary = append(ordinary, file)
+		} else {
+			configs = append(configs, file)
 		}
 	}
 	diags, err := runBatchedTool(ctx, repo, bin, ordinary, spec)
