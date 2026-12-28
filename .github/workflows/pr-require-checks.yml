@@ -6,7 +6,7 @@ on:
   merge_group:
     types: [checks_requested]
   schedule:
-    - cron: '23 7 * * 1'
+    - cron: "23 7 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -37,16 +37,17 @@ jobs:
           - name: Run go vet
             run: go vet ./...
 
-          - name: Run golangci-lint
-            uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
-            with:
-              version: v2.16.0
-
           - name: Run race tests
             run: go test -race -count=1 ./...
 
           - name: Cross-compile matrix
             run: bash scripts/build-cross-compile.sh
+
+      - name: Run golangci-lint
+        if: ${{ !cancelled() }}
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
 
   run-checks:
     name: Run Checks
