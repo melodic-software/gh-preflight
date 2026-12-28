@@ -247,6 +247,8 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 }
 ```
 
+The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Changes"]}`: a populated alias heading then satisfies its required section. Each key must be a section in the policy's `requiredSections`, and each alias must not repeat another alias or a declared section.
+
 **Wire protocol:**
 
 - Matched repo-relative file paths are passed on newline-delimited `stdin`.

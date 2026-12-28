@@ -334,22 +334,27 @@ func buildTitlePattern(contract TitleContract) (*regexp.Regexp, error) {
 func validateSections(rendered string, rawBody string, contract BodyContract) []Diagnostic {
 	var diags []Diagnostic
 	for _, section := range contract.RequiredSections {
-		content, found := extractSection(rendered, rawBody, section)
+		aliases := acceptedAliases(section, contract)
+		found, populated := findSection(rendered, rawBody, append([]string{section}, aliases...))
+		if populated {
+			continue
+		}
+		hint := aliasHint(aliases)
 		if !found {
 			diags = append(diags, Diagnostic{
 				CheckID:     PRContractCheckID,
 				Rule:        RuleSectionMissing,
 				Severity:    SeverityError,
-				Message:     fmt.Sprintf(`Missing a "## %s" section.`, section),
-				Remediation: fmt.Sprintf(`Add a non-empty "## %s" section to the PR body.`, section),
+				Message:     fmt.Sprintf(`Missing a "## %s" section%s.`, section, hint),
+				Remediation: fmt.Sprintf(`Add a non-empty "## %s" section to the PR body%s.`, section, hint),
 			})
-		} else if content == "" {
+		} else {
 			diags = append(diags, Diagnostic{
 				CheckID:     PRContractCheckID,
 				Rule:        RuleSectionEmpty,
 				Severity:    SeverityError,
-				Message:     fmt.Sprintf(`The "## %s" section is empty.`, section),
-				Remediation: fmt.Sprintf(`Fill in the "## %s" section before opening the PR.`, section),
+				Message:     fmt.Sprintf(`The "## %s" section is empty%s.`, section, hint),
+				Remediation: fmt.Sprintf(`Fill in the "## %s" section before opening the PR%s.`, section, hint),
 			})
 		}
 	}
@@ -366,6 +371,59 @@ func validateSections(rendered string, rawBody string, contract BodyContract) []
 		}
 	}
 	return diags
+}
+
+// findSection reports whether any of the headings is present, and whether any
+// present one has content.
+func findSection(rendered string, rawBody string, headings []string) (found bool, populated bool) {
+	for _, heading := range headings {
+		content, ok := extractSection(rendered, rawBody, heading)
+		if content != "" {
+			return true, true
+		}
+		found = found || ok
+	}
+	return found, false
+}
+
+// acceptedAliases returns the alias headings that may stand in for a required
+// section. An alias that the effective contract declares as a section of its own
+// (a repository template can do so) does not count.
+func acceptedAliases(section string, contract BodyContract) []string {
+	var accepted []string
+	for canonical, aliases := range contract.SectionAliases {
+		if !strings.EqualFold(canonical, section) {
+			continue
+		}
+		for _, alias := range aliases {
+			if !ContainsHeading(contract.RequiredSections, alias) && !ContainsHeading(contract.OptionalSections, alias) {
+				accepted = append(accepted, alias)
+			}
+		}
+	}
+	return accepted
+}
+
+// ContainsHeading reports whether headings includes target, ignoring case as
+// section matching does.
+func ContainsHeading(headings []string, target string) bool {
+	for _, heading := range headings {
+		if strings.EqualFold(heading, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func aliasHint(aliases []string) string {
+	if len(aliases) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, len(aliases))
+	for _, alias := range aliases {
+		quoted = append(quoted, fmt.Sprintf(`"## %s"`, alias))
+	}
+	return fmt.Sprintf(" (accepted aliases: %s)", strings.Join(quoted, ", "))
 }
 
 func extractSection(rendered string, rawBody string, heading string) (string, bool) {
