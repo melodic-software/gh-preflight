@@ -1,6 +1,6 @@
 module github.com/melodic-software/gh-preflight
 
-go 1.24
+go 1.26.0
 
 require (
 	github.com/dlclark/regexp2 v1.12.0
@@ -8,4 +8,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 )
 
-require golang.org/x/text v0.14.0 // indirect
+require golang.org/x/text v0.45.0 // indirect

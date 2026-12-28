@@ -50,6 +50,7 @@ jobs:
 
   run-checks:
     name: Run Checks
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     permissions:
       contents: read
       pull-requests: read
@@ -74,9 +75,9 @@ jobs:
           echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
           exit 1
 
-      # Why: advice until a run on main passes `Run Checks`. Then print `::error` and add `exit 1` to require it.
+      # Why: advice until `Run Checks` passes. A failed run on main would keep the lanes that follow it from starting, so it is skipped there.
       - name: Report shared checks
-        if: ${{ needs.run-checks.result != 'success' }}
+        if: ${{ needs.run-checks.result == 'failure' || needs.run-checks.result == 'cancelled' }}
         env:
           RUN_CHECKS_RESULT: ${{ needs.run-checks.result }}
         run: |
