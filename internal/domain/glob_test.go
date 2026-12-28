@@ -7,6 +7,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
+// TestMatchGlobs exercises domain.MatchGlobs against sample repository paths.
 func TestMatchGlobs(t *testing.T) {
 	files := []string{
 		".github/workflows/ci.yml",
