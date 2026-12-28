@@ -102,6 +102,7 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `shfmt`: Checks changed `*.sh`/`*.bash` script formatting in read-only diff mode with `shfmt` (respecting `.editorconfig`).
 - `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
 - `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
+- `running-service-rules`: Validates a configuration file with the rules that the service reading it uses now. It is off until `runningServiceRules` is set in the [user config](#configuration--external-providers-preflightproviderv1).
 
 Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent checks (precedence: `--jobs` > `GH_PREFLIGHT_JOBS` > bounded default `min(CPU, 6)`, minimum `1`).
 
@@ -166,6 +167,12 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "peerClaimLabel": "session-owned",
   "usageAllowanceSignal": { "variable": "BUILD_BUDGET", "availableValue": "within-plan" },
+  "runningServiceRules": {
+    "address": "https://service.example/token",
+    "file": "service.json",
+    "schemaRepository": "owner/rules",
+    "schemaPath": "schemas/service.schema.json"
+  },
   "relatedRepos": {
     "owner/repo-a": ["owner/repo-b"]
   },
@@ -198,6 +205,18 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 - `typos`: it is passed as [`typos --config`](https://github.com/crate-ci/typos/blob/master/docs/reference.md#sources), which `typos` lays over the repository's own config: the named file's values win, and words and `extend-exclude` entries of both apply.
 - User config and provider manifests can set it. A repository's `.preflight.json` cannot.
 - If the named file is missing or not valid, the check fails.
+
+`runningServiceRules` lets `check` find settings that a deployed service does not know yet and would refuse. All four keys are required: while one is missing, every command that reads the user config stops and names it. Only the user config can set them, and an untrusted repository cannot disable the check.
+
+- `address`: receives a `POST` without a token or a body. The check ignores the HTTP status, because a refusal is the normal answer. The JSON answer names the rules in use, and the top-level sections of the file that the service does not read:
+
+  ```json
+  { "config_contract": { "source_commit": "<full commit of schemaRepository>", "ignored_sections": ["checks"] } }
+  ```
+
+- `file`: the file to validate, relative to the repository root. The check runs when `--changed` finds a change in it, and always in the `full` profile.
+- `schemaRepository` and `schemaPath`: where the rules are published as a JSON Schema. `gh` reads them at the commit that the service names. A schema can reference others in its own directory.
+- An unknown setting or a refused value fails the check. If the service gives no answer in time or names no rules, or if the rules cannot be read, the check warns and passes.
 
 ### External Provider Manifest (`preflight.provider.v1`)
 

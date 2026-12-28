@@ -128,7 +128,7 @@ func (c *PeerClient) ReadPeerSnapshots(ctx context.Context, repos []string, clai
 	for i, slug := range repos {
 		host, owner, name, ok := domain.SplitHostOwnerRepo(slug)
 		if !ok {
-			return domain.RemotePeerBatch{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", slug)
+			return domain.RemotePeerBatch{}, invalidRepositoryError(slug)
 		}
 		if _, exists := byHost[host]; !exists {
 			hostOrder = append(hostOrder, host)

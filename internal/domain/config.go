@@ -155,6 +155,7 @@ type PreflightConfig struct {
 	IssueFieldsContract     string                     `json:"issueFieldsContract,omitempty"`
 	DispatchBindings        map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
 	WatchInterval           string                     `json:"watchInterval,omitempty"`
+	RunningServiceRules     *RunningServiceRules       `json:"runningServiceRules,omitempty"`
 }
 
 // DescribeReport is the output model for `gh preflight describe`.

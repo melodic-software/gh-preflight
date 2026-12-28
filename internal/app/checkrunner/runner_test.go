@@ -63,6 +63,13 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 			Source:   string(domain.ExternalSourceEnv),
 		},
 	}
+	userSetUpBuiltin := &spyProvider{
+		desc: domain.ProviderDescriptor{
+			ID:       "user-set-up-builtin",
+			Profiles: []domain.Profile{domain.ProfileFast},
+			Source:   string(domain.ExternalSourceUser),
+		},
+	}
 	builtinProv := &spyProvider{
 		desc: domain.ProviderDescriptor{
 			ID:       "builtin-linter",
@@ -73,7 +80,7 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 
 	cfg := domain.PreflightConfig{
 		RepoRoot:        repoDir,
-		DefaultDisabled: []string{"user-policy", "env-policy", "builtin-linter"},
+		DefaultDisabled: []string{"user-policy", "env-policy", "user-set-up-builtin", "builtin-linter"},
 	}
 
 	summary, err := checkrunner.Execute(context.Background(), cfg, checkrunner.Options{
@@ -82,7 +89,7 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 	}, checkrunner.Deps{
 		Detector: stubDetector{changed: []string{"main.go"}, resolvedBase: "origin/main"},
 		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
-			return []domain.CheckProvider{userProv, envProv, builtinProv}
+			return []domain.CheckProvider{userProv, envProv, userSetUpBuiltin, builtinProv}
 		},
 	})
 	if err != nil {
@@ -91,14 +98,17 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 	if summary.OK {
 		t.Fatalf("expected fail-closed summary.OK=false when untrusted repo tries to disable user/env providers")
 	}
-	if !userProv.ran || !envProv.ran {
-		t.Fatalf("expected user/env providers to remain active and run; userRan=%t envRan=%t", userProv.ran, envProv.ran)
+	if !userProv.ran || !envProv.ran || !userSetUpBuiltin.ran {
+		t.Fatalf("expected user/env providers to remain active and run; userRan=%t envRan=%t builtinRan=%t", userProv.ran, envProv.ran, userSetUpBuiltin.ran)
 	}
 	if builtinProv.ran {
 		t.Fatalf("expected built-in provider to remain disableable by repo .preflight.json")
 	}
 	if userProv.capturedRepoCtx.BaseRef != "origin/main" {
 		t.Fatalf("expected BaseRef=origin/main propagated to provider RepoContext, got %q", userProv.capturedRepoCtx.BaseRef)
+	}
+	if !userProv.capturedRepoCtx.ChangedOnly {
+		t.Fatal("expected ChangedOnly=true propagated to provider RepoContext")
 	}
 
 	foundRules := 0
@@ -107,8 +117,8 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 			foundRules++
 		}
 	}
-	if foundRules != 2 {
-		t.Fatalf("expected 2 untrusted-disabled-check diagnostics, got %d: %+v", foundRules, summary.Diagnostics)
+	if foundRules != 3 {
+		t.Fatalf("expected 3 untrusted-disabled-check diagnostics, got %d: %+v", foundRules, summary.Diagnostics)
 	}
 
 	// When repo is trusted (via TrustRepoProviders or TrustedRepos), disabling user/env providers is permitted.

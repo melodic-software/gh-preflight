@@ -69,7 +69,7 @@ func (c *WorkItemClient) run(ctx context.Context, args []string, stdin []byte) (
 func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssueRequest) (domain.CreatedIssue, error) {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(req.Repo)
 	if !ok {
-		return domain.CreatedIssue{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", req.Repo)
+		return domain.CreatedIssue{}, invalidRepositoryError(req.Repo)
 	}
 
 	payload := map[string]any{
@@ -101,7 +101,7 @@ func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssue
 func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number int) (domain.CreatedIssue, error) {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return domain.CreatedIssue{}, fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+		return domain.CreatedIssue{}, invalidRepositoryError(repoSlug)
 	}
 	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number)
 	args := appendHostnameFlag([]string{"api", endpoint}, host)
@@ -116,7 +116,7 @@ func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number i
 func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, parentNumber int, subIssueID int64) error {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+		return invalidRepositoryError(repoSlug)
 	}
 	payload, err := json.Marshal(map[string]any{
 		"sub_issue_id": subIssueID,
@@ -137,7 +137,7 @@ func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, pare
 func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, issueNumber int, blockerIssueID int64) error {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+		return invalidRepositoryError(repoSlug)
 	}
 	payload, err := json.Marshal(map[string]any{
 		"issue_id": blockerIssueID,
@@ -206,7 +206,7 @@ func (c *WorkItemClient) SetIssueFieldValues(ctx context.Context, repoSlug strin
 	}
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
-		return fmt.Errorf("invalid repository %q (expected [HOST/]OWNER/REPO)", repoSlug)
+		return invalidRepositoryError(repoSlug)
 	}
 
 	entries := make([]map[string]any, 0, len(values))

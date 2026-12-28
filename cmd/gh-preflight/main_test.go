@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/melodic-software/gh-preflight/internal/adapters/servicerules"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
@@ -208,4 +209,36 @@ func TestRootRouterCommands(t *testing.T) {
 			t.Fatalf("expected explicit --jobs 2 to override GH_PREFLIGHT_JOBS, got exit=%d stderr=%s", code, errOverride.String())
 		}
 	})
+}
+
+func TestRunningServiceRulesAreCheckedOnlyWhenConfigured(t *testing.T) {
+	const configured = `{"runningServiceRules":{"address":"https://service.example","file":"service.json","schemaRepository":"acme/rules","schemaPath":"service.schema.json"}}`
+	for userConfig, want := range map[string]bool{configured: true, `{}`: false} {
+		configHome := t.TempDir()
+		configPath := filepath.Join(configHome, "gh-preflight", "config.json")
+		if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(configPath, []byte(userConfig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), []string{"describe", "--json"}, cliEnv{
+			workDir: t.TempDir(),
+			stdout:  &out,
+			stderr:  &errOut,
+			envLookup: func(key string) string {
+				if key == "XDG_CONFIG_HOME" {
+					return configHome
+				}
+				return ""
+			},
+		})
+		if code != domain.ExitOK {
+			t.Fatalf("describe exit = %d stderr=%s", code, errOut.String())
+		}
+		if got := strings.Contains(out.String(), servicerules.CheckID); got != want {
+			t.Fatalf("with user config %s: check listed = %t, want %t", userConfig, got, want)
+		}
+	}
 }

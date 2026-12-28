@@ -10,6 +10,7 @@ type RepoContext struct {
 	RepoRoot           string
 	BaseRef            string
 	Profile            Profile
+	ChangedOnly        bool
 	TrustRepoProviders bool
 	TrustedRepos       []string
 	Env                []string
@@ -65,6 +66,10 @@ type RepoSlugResolver interface {
 // RemoteFileReader fetches repository file contents from a remote GitHub repository.
 type RemoteFileReader interface {
 	ReadRepoFile(ctx context.Context, repo string, filePath string, ref string) (content []byte, found bool, err error)
+}
+
+type RemoteDirectoryReader interface {
+	ReadRepoDirectory(ctx context.Context, repo string, directory string, ref string) (files map[string]string, err error)
 }
 
 // WorkItemStore abstracts issue creation, linking, org issue fields, and artifact attachment.

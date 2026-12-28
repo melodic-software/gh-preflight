@@ -18,6 +18,10 @@ A CLI subcommand surface (`describe`, `check`, `pr`, `issue`, `dispatch`, `peers
 
 A check execution depth tier (`fast` for sub-3s local hooks and `pr create`, `full` for comprehensive pre-PR and CI runs).
 
+## Running Service Rules
+
+The rules that a deployed service applies now to a configuration file it reads. They can be older than the newest published rules, so a file that is valid by the newest ones can still be refused.
+
 ## Surface
 
 A repository concern area inspected by a check provider (for example `workflows`, `code`, `docs`, `formatting`, `config`, `security`). Represented by `ProviderDescriptor.Surfaces` and external provider manifest `surfaces` (distinct from CLI `Commands`).
