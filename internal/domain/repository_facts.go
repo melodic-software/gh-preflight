@@ -8,7 +8,6 @@ type RepositoryFacts struct {
 	SchemaVersion       string         `json:"schemaVersion"`
 	Repository          string         `json:"repository"`
 	Visibility          string         `json:"visibility"`
-	ChangeLimit         *int           `json:"changeLimit"`
 	CrossRepositoryRead bool           `json:"crossRepositoryRead"`
 	UsageAllowance      UsageAllowance `json:"usageAllowance"`
 	ChangesAllowed      *bool          `json:"changesAllowed"`
@@ -19,7 +18,7 @@ type RemoteAutomationReader interface {
 }
 
 func NewRepositoryFacts(repo string, meta RepositoryMetadata, allowance UsageAllowance, policy AutomationConfig, capability string) RepositoryFacts {
-	facts := RepositoryFacts{
+	return RepositoryFacts{
 		SchemaVersion:       SchemaVersionRepositoryFacts,
 		Repository:          repo,
 		Visibility:          meta.Visibility,
@@ -27,8 +26,4 @@ func NewRepositoryFacts(repo string, meta RepositoryMetadata, allowance UsageAll
 		UsageAllowance:      allowance,
 		ChangesAllowed:      policy.Capabilities[capability].AllowsChanges(),
 	}
-	if admission := policy.WorkAdmission; admission != nil && admission.IsEnabled() {
-		facts.ChangeLimit = admission.HighWater
-	}
-	return facts
 }

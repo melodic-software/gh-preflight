@@ -78,26 +78,22 @@ func TestFactsProjectsDeclaredPolicy(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"no policy": {nil, `"changeLimit":null,"crossRepositoryRead":false}`},
+		"no policy": {nil, `"crossRepositoryRead":false}`},
 		"everything declared": {
 			map[string]string{"automation.json": `{"workAdmission":{"enabled":true,"highWater":2},"discovery":{"crossRepoRead":true}}`},
-			`"changeLimit":2,"crossRepositoryRead":true}`,
+			`"crossRepositoryRead":true}`,
 		},
-		"admission applies unless turned off": {
-			map[string]string{"automation.json": `{"workAdmission":{"highWater":25},"discovery":{}}`},
-			`"changeLimit":25,"crossRepositoryRead":false}`,
+		"empty discovery": {
+			map[string]string{"automation.json": `{"discovery":{}}`},
+			`"crossRepositoryRead":false}`,
 		},
-		"no limit when admission is turned off": {
-			map[string]string{"automation.json": `{"workAdmission":{"enabled":false,"highWater":2}}`},
-			`"changeLimit":null,"crossRepositoryRead":false}`,
-		},
-		"no limit when undeclared": {
-			map[string]string{"automation.json": `{"workAdmission":{"enabled":true},"discovery":{"crossRepoRead":false}}`},
-			`"changeLimit":null,"crossRepositoryRead":false}`,
+		"cross-repository read turned off": {
+			map[string]string{"automation.json": `{"discovery":{"crossRepoRead":false}}`},
+			`"crossRepositoryRead":false}`,
 		},
 		"fallback location": {
-			map[string]string{".github/automation.json": `{"workAdmission":{"highWater":7}}`},
-			`"changeLimit":7,"crossRepositoryRead":false}`,
+			map[string]string{".github/automation.json": `{"discovery":{"crossRepoRead":true}}`},
+			`"crossRepositoryRead":true}`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

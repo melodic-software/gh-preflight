@@ -15,9 +15,9 @@ import (
 const usageText = `Usage: gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
 
 Print what automated work a repository allows as repository-facts.v1 JSON:
-visibility, the open-change limit, whether runs may read other repositories,
-whether the usage allowance is available, and whether a capability may open
-pull requests. Reads the default branch.
+visibility, whether runs may read other repositories, whether the usage
+allowance is available, and whether a capability may open pull requests.
+Reads the default branch.
 
 Flags:
   -R, --repo <repo>     Repository to read (required)
