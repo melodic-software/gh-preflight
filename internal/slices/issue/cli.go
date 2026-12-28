@@ -7,14 +7,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
@@ -66,14 +68,6 @@ type CommandDeps struct {
 	WorkDir      string
 }
 
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
 // RunCLI dispatches `gh preflight issue <validate|create|tree>`.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	if len(args) == 0 {
@@ -109,7 +103,6 @@ func runValidate(args []string, deps CommandDeps) int {
 		useStdin     bool
 		repoDir      string
 		asJSON       bool
-		showHelp     bool
 	)
 
 	fs.StringVar(&contractPath, "contract", "", "")
@@ -120,24 +113,9 @@ func runValidate(args []string, deps CommandDeps) int {
 	fs.BoolVar(&useStdin, "stdin", false, "")
 	fs.StringVar(&repoDir, "repo", "", "")
 	fs.BoolVar(&asJSON, "json", false, "")
-	fs.BoolVar(&showHelp, "help", false, "")
-	fs.BoolVar(&showHelp, "h", false, "")
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, _ = io.WriteString(deps.Stdout, validateUsageText)
-			return domain.ExitOK
-		}
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
-		return domain.ExitConfigError
-	}
-	if showHelp {
-		_, _ = io.WriteString(deps.Stdout, validateUsageText)
-		return domain.ExitOK
-	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
-		return domain.ExitConfigError
+	if code, done := parseIssueFlags(fs, args, validateUsageText, deps); done {
+		return code
 	}
 
 	if strings.TrimSpace(issueType) == "" {
@@ -145,12 +123,13 @@ func runValidate(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	titleProvided := hasFlag(args, "--title")
+	set := cliflags.NamesSet(fs)
+	titleProvided := set["title"]
 	resolvedBody, err := readBodySources(bodySourceInput{
 		body:        body,
-		bodySet:     hasFlag(args, "--body"),
+		bodySet:     set["body"],
 		bodyFile:    bodyFile,
-		bodyFileSet: hasFlag(args, "--body-file"),
+		bodyFileSet: set["body-file"],
 		useStdin:    useStdin,
 	}, deps.Stdin)
 	if err != nil {
@@ -196,32 +175,76 @@ func runValidate(args []string, deps CommandDeps) int {
 	return domain.ExitOK
 }
 
+func parseIssueFlags(fs *flag.FlagSet, args []string, usage string, deps CommandDeps) (int, bool) {
+	var showHelp bool
+	fs.BoolVar(&showHelp, "help", false, "")
+	fs.BoolVar(&showHelp, "h", false, "")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, _ = io.WriteString(deps.Stdout, usage)
+			return domain.ExitOK, true
+		}
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight %s: %v\n", fs.Name(), err)
+		return domain.ExitConfigError, true
+	}
+	if showHelp {
+		_, _ = io.WriteString(deps.Stdout, usage)
+		return domain.ExitOK, true
+	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight %s: unexpected positional arguments: %s\n", fs.Name(), strings.Join(fs.Args(), " "))
+		return domain.ExitConfigError, true
+	}
+	return 0, false
+}
+
+func validateCreateFlags(set map[string]bool, issueType string, parentNum int) error {
+	if strings.TrimSpace(issueType) == "" {
+		return errors.New("--type is required")
+	}
+	if !set["title"] {
+		return errors.New("--title is required")
+	}
+	if parentNum < 0 {
+		return errors.New("--parent must be a positive issue number")
+	}
+	return nil
+}
+
+type targetFlags struct {
+	repo, contract, fieldsContract string
+	dryRun                         bool
+}
+
+func bindTargetFlags(fs *flag.FlagSet) *targetFlags {
+	var flags targetFlags
+	fs.StringVar(&flags.repo, "R", "", "")
+	fs.StringVar(&flags.repo, "repo", "", "")
+	fs.StringVar(&flags.contract, "contract", "", "")
+	fs.StringVar(&flags.fieldsContract, "fields-contract", "", "")
+	fs.BoolVar(&flags.dryRun, "dry-run", false, "")
+	return &flags
+}
+
 func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("issue create", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
 	var (
-		repoOverride       string
-		contractPath       string
-		fieldsContractPath string
-		issueType          string
-		title              string
-		body               string
-		bodyFile           string
-		parentNum          int
-		dryRun             bool
-		asJSON             bool
-		showHelp           bool
-		fieldFlags         stringSliceFlag
-		blockedByFlags     stringSliceFlag
-		artifactFlags      stringSliceFlag
-		labelFlags         stringSliceFlag
+		issueType      string
+		title          string
+		body           string
+		bodyFile       string
+		parentNum      int
+		asJSON         bool
+		fieldFlags     cliflags.StringSlice
+		blockedByFlags cliflags.StringSlice
+		artifactFlags  cliflags.StringSlice
+		labelFlags     cliflags.StringSlice
 	)
 
-	fs.StringVar(&repoOverride, "R", "", "")
-	fs.StringVar(&repoOverride, "repo", "", "")
-	fs.StringVar(&contractPath, "contract", "", "")
-	fs.StringVar(&fieldsContractPath, "fields-contract", "", "")
+	flags := bindTargetFlags(fs)
 	fs.StringVar(&issueType, "type", "", "")
 	fs.StringVar(&title, "title", "", "")
 	fs.StringVar(&body, "body", "", "")
@@ -231,46 +254,22 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 	fs.Var(&blockedByFlags, "blocked-by", "")
 	fs.Var(&artifactFlags, "artifact", "")
 	fs.Var(&labelFlags, "label", "")
-	fs.BoolVar(&dryRun, "dry-run", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
-	fs.BoolVar(&showHelp, "help", false, "")
-	fs.BoolVar(&showHelp, "h", false, "")
+	if code, done := parseIssueFlags(fs, args, createUsageText, deps); done {
+		return code
+	}
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, _ = io.WriteString(deps.Stdout, createUsageText)
-			return domain.ExitOK
-		}
+	set := cliflags.NamesSet(fs)
+	if err := validateCreateFlags(set, issueType, parentNum); err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
-	}
-	if showHelp {
-		_, _ = io.WriteString(deps.Stdout, createUsageText)
-		return domain.ExitOK
-	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
-		return domain.ExitConfigError
-	}
-
-	if strings.TrimSpace(issueType) == "" {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue create: --type is required\n")
-		return domain.ExitConfigError
-	}
-	if !hasFlag(args, "--title") {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue create: --title is required\n")
-		return domain.ExitConfigError
-	}
-	if parentNum < 0 {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue create: --parent must be a positive issue number\n")
 		return domain.ExitConfigError
 	}
 
 	resolvedBody, err := readBodySources(bodySourceInput{
 		body:        body,
-		bodySet:     hasFlag(args, "--body"),
+		bodySet:     set["body"],
 		bodyFile:    bodyFile,
-		bodyFileSet: hasFlag(args, "--body-file"),
+		bodyFileSet: set["body-file"],
 	}, deps.Stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
@@ -293,32 +292,94 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	resolvedBodyContractPath, resolvedFieldsContractPath, err := resolveContractPaths(contractPath, fieldsContractPath, "", deps)
+	target, err := loadIssueTarget(ctx, flags, deps)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
 		return domain.ExitConfigError
+	}
+
+	typeSpec := target.contract.Types[issueType]
+	report := domain.IssueCreateReport{
+		SchemaVersion: domain.SchemaVersionOutput,
+		DryRun:        flags.dryRun,
+		Repo:          target.repo,
+		Type:          issueType,
+		NativeType:    typeSpec.NativeType,
+		Title:         title,
+	}
+	input := createInput{resolvedBody, artifacts, requestedFields}
+	fields, diags, err := validateCreate(ctx, target, report, input, deps.Store)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	if domain.HasBlockingDiagnostics(diags) {
+		report.Diagnostics = diags
+		out := deps.Stderr
+		if asJSON {
+			out = deps.Stdout
+		}
+		_ = deps.Renderer.RenderIssueCreate(out, report, asJSON)
+		return domain.ExitFindings
+	}
+
+	report.Parent = parentNum
+	report.BlockedBy = blockedByNums
+	report.Fields = fields
+	report.Artifacts = artifacts
+	if !flags.dryRun {
+		if err := createIssue(ctx, &report, resolvedBody, mergeLabels(typeSpec.Labels, labelFlags), deps.Store); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
+			return domain.ExitConfigError
+		}
+	}
+	report.OK = true
+	report.Diagnostics = []domain.Diagnostic{}
+	if err := deps.Renderer.RenderIssueCreate(deps.Stdout, report, asJSON); err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: render output: %v\n", err)
+		return domain.ExitConfigError
+	}
+	return domain.ExitOK
+}
+
+type issueTarget struct {
+	repo       string
+	contract   domain.IssueBodyContract
+	fieldsPath string
+}
+
+func loadIssueTarget(ctx context.Context, flags *targetFlags, deps CommandDeps) (issueTarget, error) {
+	resolvedBodyContractPath, resolvedFieldsContractPath, err := resolveContractPaths(flags.contract, flags.fieldsContract, "", deps)
+	if err != nil {
+		return issueTarget{}, err
 	}
 	contract, err := LoadBodyContract(resolvedBodyContractPath)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return issueTarget{}, err
 	}
 
-	repoSlug, err := resolveTargetRepoSlug(ctx, repoOverride, dryRun, deps)
+	repoSlug, err := resolveTargetRepoSlug(ctx, flags.repo, flags.dryRun, deps)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return issueTarget{}, err
 	}
+	return issueTarget{repo: repoSlug, contract: contract, fieldsPath: resolvedFieldsContractPath}, nil
+}
 
+type createInput struct {
+	body      string
+	artifacts []domain.IssueArtifactSpec
+	fields    []fieldKV
+}
+
+func validateCreate(ctx context.Context, target issueTarget, report domain.IssueCreateReport, input createInput, store domain.WorkItemStore) ([]domain.IssueFieldValue, []domain.Diagnostic, error) {
 	// 1. Validate title & body against the issue-body contract (fail-fast).
-	diags, err := ValidateIssue(issueType, title, true, resolvedBody, contract)
+	diags, err := ValidateIssue(report.Type, report.Title, true, input.body, target.contract)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return nil, nil, err
 	}
-
 	// 2. Validate artifact files exist locally and check gh artifact support before creating anything.
-	for _, art := range artifacts {
+	for _, art := range input.artifacts {
 		if _, statErr := os.Stat(art.Path); statErr != nil {
 			diags = append(diags, domain.Diagnostic{
 				CheckID:     CheckID,
@@ -330,8 +391,8 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 			})
 		}
 	}
-	if len(artifacts) > 0 && deps.Store != nil {
-		if artErr := deps.Store.CheckArtifactSupport(ctx); artErr != nil {
+	if len(input.artifacts) > 0 && store != nil {
+		if artErr := store.CheckArtifactSupport(ctx); artErr != nil {
 			diags = append(diags, domain.Diagnostic{
 				CheckID:     CheckID,
 				Rule:        RuleArtifactUnsupported,
@@ -344,175 +405,79 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 
 	// 3. Load and validate org issue fields if requested.
 	var resolvedFields []domain.IssueFieldValue
-	if len(requestedFields) > 0 {
-		fieldDefs, defErr := loadOrgFieldDefs(ctx, repoSlug, resolvedFieldsContractPath, dryRun, deps.Store)
+	if len(input.fields) > 0 {
+		fieldDefs, defErr := loadOrgFieldDefs(ctx, target.repo, target.fieldsPath, report.DryRun, store)
 		if defErr != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", defErr)
-			return domain.ExitConfigError
+			return nil, nil, defErr
 		}
 		var fieldDiags []domain.Diagnostic
-		resolvedFields, fieldDiags = ResolveFieldValues(requestedFields, fieldDefs)
+		resolvedFields, fieldDiags = ResolveFieldValues(input.fields, fieldDefs)
 		diags = append(diags, fieldDiags...)
 	}
 
 	domain.SortDiagnostics(diags)
-	typeSpec := contract.Types[issueType]
+	return resolvedFields, diags, nil
+}
 
-	if domain.HasBlockingDiagnostics(diags) {
-		report := domain.IssueCreateReport{
-			SchemaVersion: domain.SchemaVersionOutput,
-			OK:            false,
-			DryRun:        dryRun,
-			Repo:          repoSlug,
-			Type:          issueType,
-			NativeType:    typeSpec.NativeType,
-			Title:         title,
-			Diagnostics:   diags,
-		}
-		out := deps.Stderr
-		if asJSON {
-			out = deps.Stdout
-		}
-		_ = deps.Renderer.RenderIssueCreate(out, report, asJSON)
-		return domain.ExitFindings
+func createIssue(ctx context.Context, report *domain.IssueCreateReport, resolvedBody string, labels []string, store domain.WorkItemStore) error {
+	if store == nil {
+		return errors.New("work item store is not configured")
 	}
-
-	if dryRun {
-		report := domain.IssueCreateReport{
-			SchemaVersion: domain.SchemaVersionOutput,
-			OK:            true,
-			DryRun:        true,
-			Repo:          repoSlug,
-			Type:          issueType,
-			NativeType:    typeSpec.NativeType,
-			Title:         title,
-			Parent:        parentNum,
-			BlockedBy:     blockedByNums,
-			Fields:        resolvedFields,
-			Artifacts:     artifacts,
-			Diagnostics:   []domain.Diagnostic{},
-		}
-		if err := deps.Renderer.RenderIssueCreate(deps.Stdout, report, asJSON); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: render output: %v\n", err)
-			return domain.ExitConfigError
-		}
-		return domain.ExitOK
-	}
-
-	if deps.Store == nil {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue create: work item store is not configured\n")
-		return domain.ExitConfigError
-	}
-
-	labels := mergeLabels(typeSpec.Labels, labelFlags)
-	created, err := deps.Store.CreateIssue(ctx, domain.CreateIssueRequest{
+	repoSlug := report.Repo
+	created, err := store.CreateIssue(ctx, domain.CreateIssueRequest{
 		Repo:       repoSlug,
-		Title:      title,
+		Title:      report.Title,
 		Body:       resolvedBody,
-		NativeType: typeSpec.NativeType,
+		NativeType: report.NativeType,
 		Labels:     labels,
 	})
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return err
 	}
 
-	if parentNum > 0 {
-		if err := deps.Store.LinkSubIssue(ctx, repoSlug, parentNum, created.ID); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: created #%d (%s) but failed linking parent #%d: %v\n", created.Number, created.URL, parentNum, err)
-			return domain.ExitConfigError
+	if report.Parent > 0 {
+		if err := store.LinkSubIssue(ctx, repoSlug, report.Parent, created.ID); err != nil {
+			return fmt.Errorf("created #%d (%s) but failed linking parent #%d: %w", created.Number, created.URL, report.Parent, err)
 		}
 	}
 
-	for _, blockerNum := range blockedByNums {
-		blocker, err := deps.Store.GetIssue(ctx, repoSlug, blockerNum)
+	for _, blockerNum := range report.BlockedBy {
+		blocker, err := store.GetIssue(ctx, repoSlug, blockerNum)
 		if err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: created #%d (%s) but failed resolving blocker #%d: %v\n", created.Number, created.URL, blockerNum, err)
-			return domain.ExitConfigError
+			return fmt.Errorf("created #%d (%s) but failed resolving blocker #%d: %w", created.Number, created.URL, blockerNum, err)
 		}
-		if err := deps.Store.LinkBlockedBy(ctx, repoSlug, created.Number, blocker.ID); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: created #%d (%s) but failed linking blocked-by #%d: %v\n", created.Number, created.URL, blockerNum, err)
-			return domain.ExitConfigError
+		if err := store.LinkBlockedBy(ctx, repoSlug, created.Number, blocker.ID); err != nil {
+			return fmt.Errorf("created #%d (%s) but failed linking blocked-by #%d: %w", created.Number, created.URL, blockerNum, err)
 		}
 	}
 
-	if len(resolvedFields) > 0 {
-		if err := deps.Store.SetIssueFieldValues(ctx, repoSlug, created.Number, resolvedFields); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: created #%d (%s) but failed setting issue fields: %v\n", created.Number, created.URL, err)
-			return domain.ExitConfigError
+	if len(report.Fields) > 0 {
+		if err := store.SetIssueFieldValues(ctx, repoSlug, created.Number, report.Fields); err != nil {
+			return fmt.Errorf("created #%d (%s) but failed setting issue fields: %w", created.Number, created.URL, err)
 		}
 	}
 
-	for _, art := range artifacts {
-		if err := deps.Store.AttachArtifact(ctx, repoSlug, created.Number, art); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: created #%d (%s) but failed attaching artifact %q: %v\n", created.Number, created.URL, art.Name, err)
-			return domain.ExitConfigError
+	for _, art := range report.Artifacts {
+		if err := store.AttachArtifact(ctx, repoSlug, created.Number, art); err != nil {
+			return fmt.Errorf("created #%d (%s) but failed attaching artifact %q: %w", created.Number, created.URL, art.Name, err)
 		}
 	}
-
-	report := domain.IssueCreateReport{
-		SchemaVersion: domain.SchemaVersionOutput,
-		OK:            true,
-		DryRun:        false,
-		Repo:          repoSlug,
-		Type:          issueType,
-		NativeType:    typeSpec.NativeType,
-		Title:         title,
-		Number:        created.Number,
-		URL:           created.URL,
-		Parent:        parentNum,
-		BlockedBy:     blockedByNums,
-		Fields:        resolvedFields,
-		Artifacts:     artifacts,
-		Diagnostics:   []domain.Diagnostic{},
-	}
-	if err := deps.Renderer.RenderIssueCreate(deps.Stdout, report, asJSON); err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: render output: %v\n", err)
-		return domain.ExitConfigError
-	}
-	return domain.ExitOK
+	report.Number, report.URL = created.Number, created.URL
+	return nil
 }
 
 func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("issue tree", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	var (
-		repoOverride       string
-		planFile           string
-		contractPath       string
-		fieldsContractPath string
-		dryRun             bool
-		asJSON             bool
-		showHelp           bool
-	)
-
-	fs.StringVar(&repoOverride, "R", "", "")
-	fs.StringVar(&repoOverride, "repo", "", "")
+	var planFile string
+	var asJSON bool
+	flags := bindTargetFlags(fs)
 	fs.StringVar(&planFile, "f", "", "")
 	fs.StringVar(&planFile, "file", "", "")
-	fs.StringVar(&contractPath, "contract", "", "")
-	fs.StringVar(&fieldsContractPath, "fields-contract", "", "")
-	fs.BoolVar(&dryRun, "dry-run", false, "")
 	fs.BoolVar(&asJSON, "json", false, "")
-	fs.BoolVar(&showHelp, "help", false, "")
-	fs.BoolVar(&showHelp, "h", false, "")
-
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, _ = io.WriteString(deps.Stdout, treeUsageText)
-			return domain.ExitOK
-		}
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
-		return domain.ExitConfigError
-	}
-	if showHelp {
-		_, _ = io.WriteString(deps.Stdout, treeUsageText)
-		return domain.ExitOK
-	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
-		return domain.ExitConfigError
+	if code, done := parseIssueFlags(fs, args, treeUsageText, deps); done {
+		return code
 	}
 	if strings.TrimSpace(planFile) == "" {
 		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue tree: -f / --file <plan.yaml|plan.json> is required\n")
@@ -525,18 +490,7 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	resolvedBodyContractPath, resolvedFieldsContractPath, err := resolveContractPaths(contractPath, fieldsContractPath, "", deps)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
-		return domain.ExitConfigError
-	}
-	contract, err := LoadBodyContract(resolvedBodyContractPath)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
-		return domain.ExitConfigError
-	}
-
-	repoSlug, err := resolveTargetRepoSlug(ctx, repoOverride, dryRun, deps)
+	target, err := loadIssueTarget(ctx, flags, deps)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
 		return domain.ExitConfigError
@@ -544,9 +498,59 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 
 	// 1. Validate DAG structure & topological order before anything else.
 	ordered, dagDiags := BuildTreePlan(plan)
-	var allDiags []domain.Diagnostic
-	allDiags = append(allDiags, dagDiags...)
+	fieldDefs, supportDiags, err := treeRequirements(ctx, plan, target, flags.dryRun, deps.Store)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
+		return domain.ExitConfigError
+	}
 
+	// 3. Validate EVERY item against the issue-body contract, field schema, and artifact paths before creating anything.
+	preparedByID, itemDiags, err := prepareTree(plan, ordered, planBaseDir, target.contract, fieldDefs)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	allDiags := append(dagDiags, supportDiags...)
+	allDiags = append(allDiags, itemDiags...)
+	domain.SortDiagnostics(allDiags)
+	report := domain.IssueTreeReport{
+		SchemaVersion: domain.SchemaVersionOutput,
+		DryRun:        flags.dryRun,
+		Repo:          target.repo,
+		Order:         ordered.Order,
+		Items:         map[string]domain.IssueTreeNodeResult{},
+	}
+	if domain.HasBlockingDiagnostics(allDiags) {
+		report.Diagnostics = allDiags
+		out := deps.Stderr
+		if asJSON {
+			out = deps.Stdout
+		}
+		_ = deps.Renderer.RenderIssueTree(out, report, asJSON)
+		return domain.ExitFindings
+	}
+
+	if flags.dryRun {
+		for _, id := range ordered.Order {
+			report.Items[id] = domain.IssueTreeNodeResult{}
+		}
+	} else if err := createTree(ctx, &report, preparedByID, deps.Store); err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
+		return domain.ExitConfigError
+	}
+
+	report.OK = true
+	report.Diagnostics = []domain.Diagnostic{}
+	if err := deps.Renderer.RenderIssueTree(deps.Stdout, report, asJSON); err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: render output: %v\n", err)
+		return domain.ExitConfigError
+	}
+	return domain.ExitOK
+}
+
+func treeRequirements(ctx context.Context, plan domain.IssueTreePlan, target issueTarget, dryRun bool, store domain.WorkItemStore) ([]domain.OrgIssueField, []domain.Diagnostic, error) {
+	var allDiags []domain.Diagnostic
 	// 2. Check if any item uses org fields or artifacts; preflight capabilities once up front.
 	anyFields := false
 	anyArtifacts := false
@@ -558,8 +562,8 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 			anyArtifacts = true
 		}
 	}
-	if anyArtifacts && deps.Store != nil {
-		if artErr := deps.Store.CheckArtifactSupport(ctx); artErr != nil {
+	if anyArtifacts && store != nil {
+		if artErr := store.CheckArtifactSupport(ctx); artErr != nil {
 			allDiags = append(allDiags, domain.Diagnostic{
 				CheckID:     CheckID,
 				Rule:        RuleArtifactUnsupported,
@@ -569,35 +573,39 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 			})
 		}
 	}
-	var fieldDefs []domain.OrgIssueField
-	if anyFields {
-		fieldDefs, err = loadOrgFieldDefs(ctx, repoSlug, resolvedFieldsContractPath, dryRun, deps.Store)
-		if err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
-			return domain.ExitConfigError
+
+	if !anyFields {
+		return nil, allDiags, nil
+	}
+	defs, err := loadOrgFieldDefs(ctx, target.repo, target.fieldsPath, dryRun, store)
+	return defs, allDiags, err
+}
+
+type preparedItem struct {
+	planned   PlannedTreeItem
+	body      string
+	typeSpec  domain.IssueTypeSpec
+	fields    []domain.IssueFieldValue
+	artifacts []domain.IssueArtifactSpec
+}
+
+func validationOrder(plan domain.IssueTreePlan, ordered OrderedPlan) []string {
+	if len(ordered.Order) != 0 {
+		return ordered.Order
+	}
+	var ids []string
+	for _, item := range plan.Items {
+		if id := strings.TrimSpace(item.ID); id != "" {
+			ids = append(ids, id)
 		}
 	}
+	return ids
+}
 
-	// 3. Validate EVERY item against the issue-body contract, field schema, and artifact paths before creating anything.
-	type preparedItem struct {
-		planned   PlannedTreeItem
-		body      string
-		typeSpec  domain.IssueTypeSpec
-		fields    []domain.IssueFieldValue
-		artifacts []domain.IssueArtifactSpec
-	}
+func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir string, contract domain.IssueBodyContract, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
+	var allDiags []domain.Diagnostic
 	preparedByID := make(map[string]preparedItem, len(plan.Items))
-
-	validateOrder := ordered.Order
-	if len(validateOrder) == 0 {
-		for _, item := range plan.Items {
-			if strings.TrimSpace(item.ID) != "" {
-				validateOrder = append(validateOrder, strings.TrimSpace(item.ID))
-			}
-		}
-	}
-
-	for _, id := range validateOrder {
+	for _, id := range validationOrder(plan, ordered) {
 		planned, ok := ordered.Items[id]
 		if !ok {
 			// DAG failed; still validate raw item contract to batch all findings.
@@ -629,8 +637,7 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 
 		itemDiags, valErr := ValidateIssue(item.Type, item.Title, true, bodyText, contract)
 		if valErr != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: item %q: %v\n", id, valErr)
-			return domain.ExitConfigError
+			return nil, nil, fmt.Errorf("item %q: %w", id, valErr)
 		}
 		for i := range itemDiags {
 			itemDiags[i].File = id
@@ -672,76 +679,26 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 			artifacts: artifacts,
 		}
 	}
+	return preparedByID, allDiags, nil
+}
 
-	domain.SortDiagnostics(allDiags)
-	if domain.HasBlockingDiagnostics(allDiags) {
-		report := domain.IssueTreeReport{
-			SchemaVersion: domain.SchemaVersionOutput,
-			OK:            false,
-			DryRun:        dryRun,
-			Repo:          repoSlug,
-			Order:         ordered.Order,
-			Items:         map[string]domain.IssueTreeNodeResult{},
-			Diagnostics:   allDiags,
-		}
-		out := deps.Stderr
-		if asJSON {
-			out = deps.Stdout
-		}
-		_ = deps.Renderer.RenderIssueTree(out, report, asJSON)
-		return domain.ExitFindings
+func createTree(ctx context.Context, report *domain.IssueTreeReport, preparedByID map[string]preparedItem, store domain.WorkItemStore) error {
+	if store == nil {
+		return errors.New("work item store is not configured")
 	}
-
-	if dryRun {
-		dryItems := make(map[string]domain.IssueTreeNodeResult, len(ordered.Order))
-		for _, id := range ordered.Order {
-			dryItems[id] = domain.IssueTreeNodeResult{
-				Number: 0,
-				URL:    "",
-			}
-		}
-		report := domain.IssueTreeReport{
-			SchemaVersion: domain.SchemaVersionOutput,
-			OK:            true,
-			DryRun:        true,
-			Repo:          repoSlug,
-			Order:         ordered.Order,
-			Items:         dryItems,
-			Diagnostics:   []domain.Diagnostic{},
-		}
-		if err := deps.Renderer.RenderIssueTree(deps.Stdout, report, asJSON); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: render output: %v\n", err)
-			return domain.ExitConfigError
-		}
-		return domain.ExitOK
-	}
-
-	if deps.Store == nil {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue tree: work item store is not configured\n")
-		return domain.ExitConfigError
-	}
-
+	repoSlug := report.Repo
 	// 4. Execute creation in topological order.
-	createdByID := make(map[string]domain.CreatedIssue, len(ordered.Order))
-	externalCache := make(map[int]domain.CreatedIssue)
-	resultMap := make(map[string]domain.IssueTreeNodeResult, len(ordered.Order))
-
-	resolveExternal := func(num int) (domain.CreatedIssue, error) {
-		if cached, ok := externalCache[num]; ok {
-			return cached, nil
-		}
-		fetched, fetchErr := deps.Store.GetIssue(ctx, repoSlug, num)
-		if fetchErr != nil {
-			return domain.CreatedIssue{}, fetchErr
-		}
-		externalCache[num] = fetched
-		return fetched, nil
+	links := treeLinker{
+		store:       store,
+		repo:        repoSlug,
+		createdByID: make(map[string]domain.CreatedIssue, len(report.Order)),
+		externalIDs: make(map[int]int64),
 	}
 
-	for _, id := range ordered.Order {
+	for _, id := range report.Order {
 		prep := preparedByID[id]
 		labels := mergeLabels(prep.typeSpec.Labels, prep.planned.Item.Labels)
-		created, createErr := deps.Store.CreateIssue(ctx, domain.CreateIssueRequest{
+		created, createErr := store.CreateIssue(ctx, domain.CreateIssueRequest{
 			Repo:       repoSlug,
 			Title:      prep.planned.Item.Title,
 			Body:       prep.body,
@@ -749,73 +706,76 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 			Labels:     labels,
 		})
 		if createErr != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: create item %q: %v\n", id, createErr)
-			return domain.ExitConfigError
+			return fmt.Errorf("create item %q: %w", id, createErr)
 		}
-		createdByID[id] = created
-		resultMap[id] = domain.IssueTreeNodeResult{
+		links.createdByID[id] = created
+		report.Items[id] = domain.IssueTreeNodeResult{
 			Number: created.Number,
 			URL:    created.URL,
 		}
 
-		if prep.planned.Parent != nil {
-			parentNumber := prep.planned.Parent.ExternalNumber
-			if prep.planned.Parent.LocalID != "" {
-				parentNumber = createdByID[prep.planned.Parent.LocalID].Number
-			}
-			if err := deps.Store.LinkSubIssue(ctx, repoSlug, parentNumber, created.ID); err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: link item %q (#%d) under parent #%d: %v\n", id, created.Number, parentNumber, err)
-				return domain.ExitConfigError
-			}
+		if err := links.linkTreeItem(ctx, id, prep.planned); err != nil {
+			return err
 		}
-
-		for _, blockerRef := range prep.planned.BlockedBy {
-			var blockerID int64
-			if blockerRef.LocalID != "" {
-				blockerID = createdByID[blockerRef.LocalID].ID
-			} else {
-				ext, extErr := resolveExternal(blockerRef.ExternalNumber)
-				if extErr != nil {
-					_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: resolve external blocker #%d for %q: %v\n", blockerRef.ExternalNumber, id, extErr)
-					return domain.ExitConfigError
-				}
-				blockerID = ext.ID
-			}
-			if err := deps.Store.LinkBlockedBy(ctx, repoSlug, created.Number, blockerID); err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: link blocked-by on item %q (#%d): %v\n", id, created.Number, err)
-				return domain.ExitConfigError
-			}
-		}
-
 		if len(prep.fields) > 0 {
-			if err := deps.Store.SetIssueFieldValues(ctx, repoSlug, created.Number, prep.fields); err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: set fields on item %q (#%d): %v\n", id, created.Number, err)
-				return domain.ExitConfigError
+			if err := store.SetIssueFieldValues(ctx, repoSlug, created.Number, prep.fields); err != nil {
+				return fmt.Errorf("set fields on item %q (#%d): %w", id, created.Number, err)
 			}
 		}
 
 		for _, art := range prep.artifacts {
-			if err := deps.Store.AttachArtifact(ctx, repoSlug, created.Number, art); err != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: attach artifact %q on item %q (#%d): %v\n", art.Name, id, created.Number, err)
-				return domain.ExitConfigError
+			if err := store.AttachArtifact(ctx, repoSlug, created.Number, art); err != nil {
+				return fmt.Errorf("attach artifact %q on item %q (#%d): %w", art.Name, id, created.Number, err)
 			}
 		}
 	}
+	return nil
+}
 
-	report := domain.IssueTreeReport{
-		SchemaVersion: domain.SchemaVersionOutput,
-		OK:            true,
-		DryRun:        false,
-		Repo:          repoSlug,
-		Order:         ordered.Order,
-		Items:         resultMap,
-		Diagnostics:   []domain.Diagnostic{},
+type treeLinker struct {
+	store       domain.WorkItemStore
+	repo        string
+	createdByID map[string]domain.CreatedIssue
+	externalIDs map[int]int64
+}
+
+func (l *treeLinker) blockerID(ctx context.Context, ref ItemRef) (int64, error) {
+	if ref.LocalID != "" {
+		return l.createdByID[ref.LocalID].ID, nil
 	}
-	if err := deps.Renderer.RenderIssueTree(deps.Stdout, report, asJSON); err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: render output: %v\n", err)
-		return domain.ExitConfigError
+	if cached, ok := l.externalIDs[ref.ExternalNumber]; ok {
+		return cached, nil
 	}
-	return domain.ExitOK
+	fetched, err := l.store.GetIssue(ctx, l.repo, ref.ExternalNumber)
+	if err != nil {
+		return 0, err
+	}
+	l.externalIDs[ref.ExternalNumber] = fetched.ID
+	return fetched.ID, nil
+}
+
+func (l *treeLinker) linkTreeItem(ctx context.Context, id string, planned PlannedTreeItem) error {
+	created := l.createdByID[id]
+	if planned.Parent != nil {
+		parentNumber := planned.Parent.ExternalNumber
+		if planned.Parent.LocalID != "" {
+			parentNumber = l.createdByID[planned.Parent.LocalID].Number
+		}
+		if err := l.store.LinkSubIssue(ctx, l.repo, parentNumber, created.ID); err != nil {
+			return fmt.Errorf("link item %q (#%d) under parent #%d: %w", id, created.Number, parentNumber, err)
+		}
+	}
+
+	for _, blockerRef := range planned.BlockedBy {
+		blockerID, err := l.blockerID(ctx, blockerRef)
+		if err != nil {
+			return fmt.Errorf("resolve external blocker #%d for %q: %w", blockerRef.ExternalNumber, id, err)
+		}
+		if err := l.store.LinkBlockedBy(ctx, l.repo, created.Number, blockerID); err != nil {
+			return fmt.Errorf("link blocked-by on item %q (#%d): %w", id, created.Number, err)
+		}
+	}
+	return nil
 }
 
 func resolveContractPaths(bodyOverride string, fieldsOverride string, repoDir string, deps CommandDeps) (string, string, error) {
@@ -960,24 +920,17 @@ func readBodySources(in bodySourceInput, stdin io.Reader) (string, error) {
 	if sources > 1 {
 		return "", errors.New("pass at most one of --body, --body-file, or --stdin")
 	}
-	if in.bodyFileSet {
-		if in.bodyFile == "-" {
-			raw, err := io.ReadAll(stdin)
-			if err != nil {
-				return "", fmt.Errorf("read stdin: %w", err)
-			}
-			return string(raw), nil
-		}
-		raw, err := os.ReadFile(in.bodyFile)
-		if err != nil {
-			return "", fmt.Errorf("read --body-file %q: %w", in.bodyFile, err)
-		}
-		return string(raw), nil
-	}
-	if in.useStdin {
+	if in.useStdin || (in.bodyFileSet && in.bodyFile == "-") {
 		raw, err := io.ReadAll(stdin)
 		if err != nil {
 			return "", fmt.Errorf("read stdin: %w", err)
+		}
+		return string(raw), nil
+	}
+	if in.bodyFileSet {
+		raw, err := os.ReadFile(in.bodyFile)
+		if err != nil {
+			return "", fmt.Errorf("read --body-file %q: %w", in.bodyFile, err)
 		}
 		return string(raw), nil
 	}
@@ -1035,13 +988,8 @@ func parseArtifactFlags(entries []string) ([]domain.IssueArtifactSpec, error) {
 }
 
 func sortedFieldKVs(m map[string]string) []fieldKV {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]fieldKV, 0, len(keys))
-	for _, k := range keys {
+	out := make([]fieldKV, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
 		out = append(out, fieldKV{Name: k, Value: m[k]})
 	}
 	return out
@@ -1051,13 +999,8 @@ func sortedArtifacts(m map[string]string, baseDir string) []domain.IssueArtifact
 	if len(m) == 0 {
 		return nil
 	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]domain.IssueArtifactSpec, 0, len(keys))
-	for _, name := range keys {
+	out := make([]domain.IssueArtifactSpec, 0, len(m))
+	for _, name := range slices.Sorted(maps.Keys(m)) {
 		p := strings.TrimSpace(m[name])
 		if p != "" && baseDir != "" && !filepath.IsAbs(p) {
 			p = filepath.Join(baseDir, p)
@@ -1081,17 +1024,4 @@ func mergeLabels(base []string, extra []string) []string {
 		}
 	}
 	return out
-}
-
-func hasFlag(args []string, name string) bool {
-	prefix := name + "="
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == name || strings.HasPrefix(arg, prefix) {
-			return true
-		}
-	}
-	return false
 }

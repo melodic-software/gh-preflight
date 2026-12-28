@@ -114,6 +114,11 @@ func TestLoaderLayersTemplateAutomationPreflightAndUserConfig(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Contract.Body.RequiredSections, wantSections) {
 		t.Fatalf("RequiredSections = %v, want %v", cfg.Contract.Body.RequiredSections, wantSections)
 	}
+	assertLayeredProviders(t, cfg, manifestDir)
+}
+
+func assertLayeredProviders(t *testing.T, cfg domain.PreflightConfig, manifestDir string) {
+	t.Helper()
 	if len(cfg.DefaultDisabled) != 1 || cfg.DefaultDisabled[0] != "zizmor" {
 		t.Fatalf("DefaultDisabled = %v, want [zizmor]", cfg.DefaultDisabled)
 	}
@@ -270,27 +275,7 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 		t.Fatalf("Load() error: %v", err)
 	}
 
-	if !cfg.Automation.Present {
-		t.Fatalf("expected Automation.Present=true")
-	}
-	if cfg.Automation.WorkTracking == nil || cfg.Automation.WorkTracking.Provider != "github-issues" || cfg.Automation.WorkTracking.StatusField != "Work status" {
-		t.Fatalf("unexpected WorkTracking: %+v", cfg.Automation.WorkTracking)
-	}
-	if cfg.Automation.WorkAdmission == nil || !cfg.Automation.WorkAdmission.IsEnabled() || *cfg.Automation.WorkAdmission.LowWater != 3 || *cfg.Automation.WorkAdmission.HighWater != 12 {
-		t.Fatalf("unexpected WorkAdmission: %+v", cfg.Automation.WorkAdmission)
-	}
-	if !reflect.DeepEqual(cfg.Automation.WorkAdmission.BypassTags, []string{"urgent", "security"}) {
-		t.Fatalf("BypassTags = %v", cfg.Automation.WorkAdmission.BypassTags)
-	}
-	if !cfg.Automation.Stages["code-review"].IsEnabled() || !cfg.Automation.Stages["mutation-testing"].IsDisabled() {
-		t.Fatalf("unexpected Stages: %+v", cfg.Automation.Stages)
-	}
-	if !cfg.Automation.Capabilities["code-agent"].IsEnabled() || cfg.Automation.Capabilities["code-agent"].RefusesEffect("branch-push") {
-		t.Fatalf("unexpected code-agent capability: %+v", cfg.Automation.Capabilities["code-agent"])
-	}
-	if cfg.Automation.Capabilities["deploy-bot"].IsEnabled() {
-		t.Fatalf("expected deploy-bot disabled")
-	}
+	assertAutomationReadiness(t, cfg.Automation)
 
 	wantBodyContract := filepath.Join(userDir, "contracts", "issue-body.json")
 	wantFieldsContract := filepath.Join(userDir, "contracts", "issue-fields.json")
@@ -303,6 +288,31 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	}
 	if cfg.WatchInterval != "45s" {
 		t.Fatalf("WatchInterval = %q, want 45s", cfg.WatchInterval)
+	}
+}
+
+func assertAutomationReadiness(t *testing.T, auto domain.AutomationConfig) {
+	t.Helper()
+	if !auto.Present {
+		t.Fatalf("expected Automation.Present=true")
+	}
+	if auto.WorkTracking == nil || auto.WorkTracking.Provider != "github-issues" || auto.WorkTracking.StatusField != "Work status" {
+		t.Fatalf("unexpected WorkTracking: %+v", auto.WorkTracking)
+	}
+	if auto.WorkAdmission == nil || !auto.WorkAdmission.IsEnabled() || *auto.WorkAdmission.LowWater != 3 || *auto.WorkAdmission.HighWater != 12 {
+		t.Fatalf("unexpected WorkAdmission: %+v", auto.WorkAdmission)
+	}
+	if !reflect.DeepEqual(auto.WorkAdmission.BypassTags, []string{"urgent", "security"}) {
+		t.Fatalf("BypassTags = %v", auto.WorkAdmission.BypassTags)
+	}
+	if !auto.Stages["code-review"].IsEnabled() || !auto.Stages["mutation-testing"].IsDisabled() {
+		t.Fatalf("unexpected Stages: %+v", auto.Stages)
+	}
+	if !auto.Capabilities["code-agent"].IsEnabled() || auto.Capabilities["code-agent"].RefusesEffect("branch-push") {
+		t.Fatalf("unexpected code-agent capability: %+v", auto.Capabilities["code-agent"])
+	}
+	if auto.Capabilities["deploy-bot"].IsEnabled() {
+		t.Fatalf("expected deploy-bot disabled")
 	}
 }
 
@@ -438,12 +448,7 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 		t.Fatalf("Load(repoWithoutTemplate) error: %v", err)
 	}
 	wantDefault := []string{"Summary", "Fix", "Verification", "Related"}
-	if !reflect.DeepEqual(cfgNoTpl.Contract.Body.RequiredSections, wantDefault) {
-		t.Fatalf("RequiredSections = %v, want %v", cfgNoTpl.Contract.Body.RequiredSections, wantDefault)
-	}
-	if cfgNoTpl.Contract.Body.TemplateSource != policyPath {
-		t.Fatalf("TemplateSource = %q, want %q", cfgNoTpl.Contract.Body.TemplateSource, policyPath)
-	}
+	assertTemplate(t, cfgNoTpl.Contract.Body, wantDefault, policyPath)
 	if cfgNoTpl.PRContractPolicy != policyPath {
 		t.Fatalf("PRContractPolicy = %q, want %q", cfgNoTpl.PRContractPolicy, policyPath)
 	}
@@ -460,12 +465,7 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 		t.Fatalf("Load(repoWithTemplate) error: %v", err)
 	}
 	wantOverride := []string{"Summary", "Testing"}
-	if !reflect.DeepEqual(cfgWithTpl.Contract.Body.RequiredSections, wantOverride) {
-		t.Fatalf("RequiredSections = %v, want %v", cfgWithTpl.Contract.Body.RequiredSections, wantOverride)
-	}
-	if cfgWithTpl.Contract.Body.TemplateSource != ".github/PULL_REQUEST_TEMPLATE.md" {
-		t.Fatalf("TemplateSource = %q, want .github/PULL_REQUEST_TEMPLATE.md", cfgWithTpl.Contract.Body.TemplateSource)
-	}
+	assertTemplate(t, cfgWithTpl.Contract.Body, wantOverride, ".github/PULL_REQUEST_TEMPLATE.md")
 
 	// LoadRemote also applies baseline PR policy when remote repo has no PR template.
 	remoteCfg, err := loader.LoadRemote(context.Background(), "acme/no-template", "main", fakeRemoteReader{files: map[string]string{}})
@@ -474,49 +474,6 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 	}
 	if !reflect.DeepEqual(remoteCfg.Contract.Body.RequiredSections, wantDefault) {
 		t.Fatalf("remote RequiredSections = %v, want %v", remoteCfg.Contract.Body.RequiredSections, wantDefault)
-	}
-}
-
-func TestLoaderParsesAutomationRunChecksExclusions(t *testing.T) {
-	repoDir := t.TempDir()
-	automationJSON := `{
-		"checks": {
-			"runChecks": {
-				"markdown": true,
-				"markdownExtraGlobs": "!components/**/fixtures/bad/**",
-				"typosExclude": "components/*/fixtures/bad/",
-				"editorconfigExclude": "components/[^/]+/fixtures/bad/",
-				"shellcheck": false
-			}
-		}
-	}`
-	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(automationJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	loader := &configloader.Loader{
-		UserConfigPath: filepath.Join(t.TempDir(), "nonexistent.json"),
-		EnvLookup:      func(string) string { return "" },
-	}
-	cfg, err := loader.Load(repoDir)
-	if err != nil {
-		t.Fatalf("Load() error: %v", err)
-	}
-	if cfg.Automation.Checks == nil || cfg.Automation.Checks.RunChecks == nil {
-		t.Fatalf("expected Automation.Checks.RunChecks to be parsed, got %+v", cfg.Automation.Checks)
-	}
-	rc := cfg.Automation.Checks.RunChecks
-	if rc.MarkdownExtraGlobs != "!components/**/fixtures/bad/**" {
-		t.Fatalf("MarkdownExtraGlobs = %q", rc.MarkdownExtraGlobs)
-	}
-	if rc.TyposExclude != "components/*/fixtures/bad/" {
-		t.Fatalf("TyposExclude = %q", rc.TyposExclude)
-	}
-	if rc.EditorconfigExclude != "components/[^/]+/fixtures/bad/" {
-		t.Fatalf("EditorconfigExclude = %q", rc.EditorconfigExclude)
-	}
-	if rc.Shellcheck == nil || *rc.Shellcheck {
-		t.Fatalf("expected Shellcheck=false, got %v", rc.Shellcheck)
 	}
 }
 
@@ -671,7 +628,7 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 		wantError bool
 	}{
 		{
-			name: "boolean toggles",
+			name: "boolean toggles and exclusions",
 			raw: `{
   "checks": {
     "runChecks": {
@@ -680,17 +637,21 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
       "editorconfig": true,
       "shellcheck": false,
       "shfmt": false,
-      "typosExclude": " vendor/** "
+      "markdownExtraGlobs": "!components/**/fixtures/bad/**",
+      "typosExclude": " vendor/** ",
+      "editorconfigExclude": "components/[^/]+/fixtures/bad/"
     }
   }
 }`,
 			want: &domain.AutomationRunChecksPolicy{
-				Markdown:     boolVal(true),
-				Typos:        boolVal(false),
-				Editorconfig: boolVal(true),
-				Shellcheck:   boolVal(false),
-				Shfmt:        boolVal(false),
-				TyposExclude: "vendor/**",
+				Markdown:            boolVal(true),
+				Typos:               boolVal(false),
+				Editorconfig:        boolVal(true),
+				Shellcheck:          boolVal(false),
+				Shfmt:               boolVal(false),
+				MarkdownExtraGlobs:  "!components/**/fixtures/bad/**",
+				TyposExclude:        "vendor/**",
+				EditorconfigExclude: "components/[^/]+/fixtures/bad/",
 			},
 		},
 		{
@@ -808,5 +769,15 @@ func TestLoaderDiscoversMarkdownlintInSharedPolicyCheckout(t *testing.T) {
 		if got := cfg.CheckPolicies["markdownlint"]; got != tc.want {
 			t.Errorf("config %s: markdownlint = %q, want %q", tc.config, got, tc.want)
 		}
+	}
+}
+
+func assertTemplate(t *testing.T, body domain.BodyContract, want []string, source string) {
+	t.Helper()
+	if !reflect.DeepEqual(body.RequiredSections, want) {
+		t.Fatalf("RequiredSections = %v, want %v", body.RequiredSections, want)
+	}
+	if body.TemplateSource != source {
+		t.Fatalf("TemplateSource = %q, want %q", body.TemplateSource, source)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *testing.T) {
@@ -56,14 +58,28 @@ func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *test
 		t.Fatalf("InspectLocalWorktrees error: %v", err)
 	}
 
+	assertWorktreeEntries(t, entries)
+
+	assertFreshMain(t, freshness)
+
+	// Inspecting from the ahead linked worktree reports Ahead=1 vs origin/main.
+	_, wtFreshness, err := detector.InspectLocalWorktrees(context.Background(), wtAhead)
+	if err != nil {
+		t.Fatalf("InspectLocalWorktrees(wtAhead) error: %v", err)
+	}
+	if wtFreshness == nil || wtFreshness.Ahead != 1 || wtFreshness.Behind != 0 {
+		t.Errorf("expected wtAhead Ahead=1 Behind=0, got %+v", wtFreshness)
+	}
+}
+
+func assertWorktreeEntries(t *testing.T, entries []domain.WorkspaceEntry) {
+	t.Helper()
 	if len(entries) != 3 {
 		t.Fatalf("expected 3 worktree entries (main + 2 external linked), got %d: %+v", len(entries), entries)
 	}
 
-	byBranch := make(map[string]int)
 	var foundCurrent, foundDirty, foundAhead bool
 	for _, e := range entries {
-		byBranch[e.Branch]++
 		if e.Host != "local" {
 			t.Errorf("expected host=local, got %q", e.Host)
 		}
@@ -77,21 +93,20 @@ func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *test
 			}
 			foundCurrent = true
 		case "feat/dirty":
-			if !e.IsWorktree || e.DirtyCount != 1 || e.CurrentTarget {
-				t.Errorf("unexpected dirty worktree entry: %+v", e)
-			}
+			assertLinkedWorktree(t, e, 1, "dirty")
 			foundDirty = true
 		case "feat/ahead":
-			if !e.IsWorktree || e.DirtyCount != 0 || e.CurrentTarget {
-				t.Errorf("unexpected ahead worktree entry: %+v", e)
-			}
+			assertLinkedWorktree(t, e, 0, "ahead")
 			foundAhead = true
 		}
 	}
 	if !foundCurrent || !foundDirty || !foundAhead {
 		t.Fatalf("missing expected branches: current=%t dirty=%t ahead=%t entries=%+v", foundCurrent, foundDirty, foundAhead, entries)
 	}
+}
 
+func assertFreshMain(t *testing.T, freshness *domain.FreshnessStatus) {
+	t.Helper()
 	if freshness == nil {
 		t.Fatal("expected non-nil FreshnessStatus")
 	}
@@ -104,13 +119,11 @@ func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *test
 	if freshness.LocalHeadOID != freshness.OriginHeadOID || freshness.Ahead != 0 || freshness.Behind != 0 {
 		t.Errorf("expected fresh main checkout, got %+v", freshness)
 	}
+}
 
-	// Inspecting from the ahead linked worktree reports Ahead=1 vs origin/main.
-	_, wtFreshness, err := detector.InspectLocalWorktrees(context.Background(), wtAhead)
-	if err != nil {
-		t.Fatalf("InspectLocalWorktrees(wtAhead) error: %v", err)
-	}
-	if wtFreshness == nil || wtFreshness.Ahead != 1 || wtFreshness.Behind != 0 {
-		t.Errorf("expected wtAhead Ahead=1 Behind=0, got %+v", wtFreshness)
+func assertLinkedWorktree(t *testing.T, e domain.WorkspaceEntry, dirty int, label string) {
+	t.Helper()
+	if !e.IsWorktree || e.DirtyCount != dirty || e.CurrentTarget {
+		t.Errorf("unexpected %s worktree entry: %+v", label, e)
 	}
 }

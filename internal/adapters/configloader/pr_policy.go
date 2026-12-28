@@ -54,18 +54,7 @@ func loadPRContractPolicy(policyPath string) (prContractPolicyFile, error) {
 
 func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContractPolicyFile, source string) {
 	if policy.Title != nil {
-		if types := cleanStringSlice(policy.Title.AllowedTypes); len(types) > 0 {
-			contract.Title.AllowedTypes = types
-			contract.Title.CustomPattern = ""
-			contract.Title.AcceptsRevert = true
-			contract.Title.Source = source
-		}
-		if policy.Title.RequireScope != nil {
-			contract.Title.RequireScope = *policy.Title.RequireScope
-		}
-		if policy.Title.AcceptsRevert != nil {
-			contract.Title.AcceptsRevert = *policy.Title.AcceptsRevert
-		}
+		applyTitlePolicy(&contract.Title, policy.Title, source)
 	}
 
 	if policy.Body == nil {
@@ -101,6 +90,21 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 		contract.Body.NoIssueMarkers = ni
 	}
 	applyNegatedClosers(&contract.Body.NegatedClosers, policy.Body.NegatedClosers)
+}
+
+func applyTitlePolicy(title *domain.TitleContract, policy *prPolicyTitleSection, source string) {
+	if types := cleanStringSlice(policy.AllowedTypes); len(types) > 0 {
+		title.AllowedTypes = types
+		title.CustomPattern = ""
+		title.AcceptsRevert = true
+		title.Source = source
+	}
+	if policy.RequireScope != nil {
+		title.RequireScope = *policy.RequireScope
+	}
+	if policy.AcceptsRevert != nil {
+		title.AcceptsRevert = *policy.AcceptsRevert
+	}
 }
 
 func applyNegatedClosers(dst *domain.NegatedCloserContract, src *prPolicyNegatedClosers) {

@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -188,8 +189,5 @@ func normalizeShfmtPath(raw string) string {
 }
 
 func (p *ShfmtProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return shfmtDefaultBin
+	return cmp.Or(p.Binary, shfmtDefaultBin)
 }

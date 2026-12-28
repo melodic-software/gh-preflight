@@ -111,15 +111,7 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 		t.Fatal("expected ChangedOnly=true propagated to provider RepoContext")
 	}
 
-	foundRules := 0
-	for _, d := range summary.Diagnostics {
-		if d.Rule == domain.RuleUntrustedDisabledCheck && d.Severity == domain.SeverityError {
-			foundRules++
-		}
-	}
-	if foundRules != 3 {
-		t.Fatalf("expected 3 untrusted-disabled-check diagnostics, got %d: %+v", foundRules, summary.Diagnostics)
-	}
+	assertUntrustedDisableErrors(t, summary.Diagnostics)
 
 	// When repo is trusted (via TrustRepoProviders or TrustedRepos), disabling user/env providers is permitted.
 	userProv2 := &spyProvider{desc: userProv.desc}
@@ -162,6 +154,19 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 	}
 }
 
+func assertUntrustedDisableErrors(t *testing.T, diags []domain.Diagnostic) {
+	t.Helper()
+	foundRules := 0
+	for _, d := range diags {
+		if d.Rule == domain.RuleUntrustedDisabledCheck && d.Severity == domain.SeverityError {
+			foundRules++
+		}
+	}
+	if foundRules != 3 {
+		t.Fatalf("expected 3 untrusted-disabled-check diagnostics, got %d: %+v", foundRules, diags)
+	}
+}
+
 func TestDefaultParallelism(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -196,51 +201,32 @@ func TestResolveParallelism(t *testing.T) {
 		}
 	}
 
-	t.Run("bounded default when flag and env unset", func(t *testing.T) {
-		got, err := checkrunner.ResolveParallelism(0, envWith(""), 24)
+	requireParallelism := func(t *testing.T, jobs int, env string, cpus, want int) {
+		t.Helper()
+		got, err := checkrunner.ResolveParallelism(jobs, envWith(env), cpus)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != checkrunner.DefaultMaxParallelChecks {
-			t.Fatalf("got %d, want %d", got, checkrunner.DefaultMaxParallelChecks)
+		if got != want {
+			t.Fatalf("got %d, want %d", got, want)
 		}
+	}
 
-		gotSmall, err := checkrunner.ResolveParallelism(0, envWith("   "), 3)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if gotSmall != 3 {
-			t.Fatalf("got %d, want 3", gotSmall)
-		}
+	t.Run("bounded default when flag and env unset", func(t *testing.T) {
+		requireParallelism(t, 0, "", 24, checkrunner.DefaultMaxParallelChecks)
+
+		requireParallelism(t, 0, "   ", 3, 3)
 	})
 
 	t.Run("env overrides bounded default", func(t *testing.T) {
-		got, err := checkrunner.ResolveParallelism(0, envWith(" 10 "), 24)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != 10 {
-			t.Fatalf("got %d, want 10", got)
-		}
+		requireParallelism(t, 0, " 10 ", 24, 10)
 	})
 
 	t.Run("explicit jobs takes precedence over env", func(t *testing.T) {
-		got, err := checkrunner.ResolveParallelism(2, envWith("9"), 24)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != 2 {
-			t.Fatalf("got %d, want 2", got)
-		}
+		requireParallelism(t, 2, "9", 24, 2)
 
 		// Even if env contains an invalid value, explicit jobs wins.
-		gotOverride, err := checkrunner.ResolveParallelism(3, envWith("invalid"), 24)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if gotOverride != 3 {
-			t.Fatalf("got %d, want 3", gotOverride)
-		}
+		requireParallelism(t, 3, "invalid", 24, 3)
 	})
 
 	t.Run("invalid values return clear errors", func(t *testing.T) {

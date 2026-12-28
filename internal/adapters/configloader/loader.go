@@ -90,11 +90,12 @@ type repoPreflightFile struct {
 
 type automationFile struct {
 	Checks struct {
-		PRContract          *prContractOverride `json:"prContract,omitempty"`
-		Languages           []string            `json:"languages,omitempty"`
-		PrePrCommand        string              `json:"prePrCommand,omitempty"`
-		AffectedTestCommand string              `json:"affectedTestCommand,omitempty"`
-		RunChecks           *runChecksFile      `json:"runChecks,omitempty"`
+		PRContract          *prContractOverride          `json:"prContract,omitempty"`
+		Languages           []string                     `json:"languages,omitempty"`
+		PrePrCommand        string                       `json:"prePrCommand,omitempty"`
+		AffectedTestCommand string                       `json:"affectedTestCommand,omitempty"`
+		RunChecks           *runChecksFile               `json:"runChecks,omitempty"`
+		StaticAnalysis      *domain.StaticAnalysisPolicy `json:"staticAnalysis,omitempty"`
 	} `json:"checks"`
 	Conventions struct {
 		SourceControl struct {
@@ -183,7 +184,7 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 	}
 
 	mergeEnvironment(&cfg, envCfg)
-	discoverMarkdownlintBaseline(&cfg)
+	l.discoverCheckPolicies(&cfg)
 	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
 		return domain.PreflightConfig{}, err
 	}
@@ -191,26 +192,6 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 		return domain.PreflightConfig{}, err
 	}
 	return cfg, nil
-}
-
-func discoverMarkdownlintBaseline(cfg *domain.PreflightConfig) {
-	if cfg.RepoRoot == "" || cfg.PRContractPolicy == "" || cfg.CheckPolicies[domain.MarkdownlintCheckID] != "" {
-		return
-	}
-	if _, err := os.Stat(filepath.Join(cfg.RepoRoot, domain.MarkdownlintConfigFile)); err != nil {
-		return
-	}
-	root, err := resolveEnclosingRepoRoot(filepath.Dir(cfg.PRContractPolicy))
-	if err != nil || root == cfg.RepoRoot {
-		return
-	}
-	base := filepath.Join(root, domain.MarkdownlintConfigFile)
-	if info, err := os.Lstat(base); err == nil && info.Mode().IsRegular() {
-		if cfg.CheckPolicies == nil {
-			cfg.CheckPolicies = make(map[string]string)
-		}
-		cfg.CheckPolicies[domain.MarkdownlintCheckID] = base
-	}
 }
 
 func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightConfig) error {
@@ -246,15 +227,23 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 			}
 			return fmt.Errorf("read %s: %w", candidate, err)
 		}
-		sections := domain.ExtractTemplateSections(string(raw))
-		if len(sections) > 0 {
-			cfg.Contract.Body.RequiredSections = sections
-			cfg.Contract.Body.TemplateSource = candidate
-			cfg.ConfigSources = append(cfg.ConfigSources, candidate)
-		}
+		applyTemplate(raw, candidate, cfg)
 		break
 	}
 
+	return layerRepoPreflight(repoRoot, cfg)
+}
+
+func applyTemplate(raw []byte, candidate string, cfg *domain.PreflightConfig) {
+	sections := domain.ExtractTemplateSections(string(raw))
+	if len(sections) > 0 {
+		cfg.Contract.Body.RequiredSections = sections
+		cfg.Contract.Body.TemplateSource = candidate
+		cfg.ConfigSources = append(cfg.ConfigSources, candidate)
+	}
+}
+
+func layerRepoPreflight(repoRoot string, cfg *domain.PreflightConfig) error {
 	// 4. Optional repository .preflight.json (highest repo-level precedence).
 	preflightPath := filepath.Join(repoRoot, repoPreflightFilename)
 	raw, err := os.ReadFile(preflightPath)
@@ -277,9 +266,7 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 	if repoFile.PRContract != nil {
 		applyPRContractOverride(&cfg.Contract, repoFile.PRContract, repoPreflightFilename)
 	}
-	if len(repoFile.DisabledChecks) > 0 {
-		cfg.DefaultDisabled = append(cfg.DefaultDisabled, repoFile.DisabledChecks...)
-	}
+	cfg.DefaultDisabled = append(cfg.DefaultDisabled, repoFile.DisabledChecks...)
 	for _, spec := range repoFile.Providers {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceRepo
@@ -354,9 +341,7 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 		if cfg.DispatchBindings == nil {
 			cfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(envCfg.DispatchBindings))
 		}
-		for k, v := range envCfg.DispatchBindings {
-			cfg.DispatchBindings[k] = v
-		}
+		maps.Copy(cfg.DispatchBindings, envCfg.DispatchBindings)
 	}
 	if envCfg.WatchInterval != "" {
 		cfg.WatchInterval = envCfg.WatchInterval
@@ -400,11 +385,7 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	for _, spec := range userCfg.Providers {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceUser
-		if spec.ProviderDir == "" {
-			spec.ProviderDir = configDir
-		} else {
-			spec.ProviderDir = expandHomePath(spec.ProviderDir)
-		}
+		spec.ProviderDir = resolveProviderDir(spec.ProviderDir, configDir)
 		spec.ManifestPath = configPath
 		envCfg.ExternalProviders = append(envCfg.ExternalProviders, spec)
 	}
@@ -412,14 +393,67 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	for _, spec := range userCfg.WorkspaceProbeProviders {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceUser
-		if spec.ProviderDir == "" {
-			spec.ProviderDir = configDir
-		} else {
-			spec.ProviderDir = expandHomePath(spec.ProviderDir)
-		}
+		spec.ProviderDir = resolveProviderDir(spec.ProviderDir, configDir)
 		spec.ManifestPath = configPath
 		envCfg.WorkspaceProbeProviders = append(envCfg.WorkspaceProbeProviders, spec)
 	}
+	envCfg.applyPeerSettings(userCfg)
+
+	if err := envCfg.loadUserManifests(userCfg, configDir); err != nil {
+		return err
+	}
+
+	if trimmed := strings.TrimSpace(userCfg.PRContractPolicy); trimmed != "" {
+		envCfg.PRContractPolicy = resolveRelativePath(configDir, trimmed)
+	}
+	if trimmed := strings.TrimSpace(userCfg.IssueBodyContract); trimmed != "" {
+		envCfg.IssueBodyContract = resolveRelativePath(configDir, trimmed)
+	}
+	if trimmed := strings.TrimSpace(userCfg.IssueFieldsContract); trimmed != "" {
+		envCfg.IssueFieldsContract = resolveRelativePath(configDir, trimmed)
+	}
+	if len(userCfg.DispatchBindings) > 0 {
+		if envCfg.DispatchBindings == nil {
+			envCfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
+		}
+		maps.Copy(envCfg.DispatchBindings, userCfg.DispatchBindings)
+	}
+	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
+		envCfg.WatchInterval = trimmed
+	}
+	return envCfg.applyServiceRules(userCfg.RunningServiceRules, configPath)
+}
+
+func (envCfg *loadedEnvironment) applyServiceRules(rules *domain.RunningServiceRules, configPath string) error {
+	if rules != nil {
+		if missing := rules.MissingKeys(); len(missing) > 0 {
+			return fmt.Errorf("user config %s: runningServiceRules needs %s", configPath, strings.Join(missing, ", "))
+		}
+		rules.File = path.Clean(rules.File)
+	}
+	envCfg.RunningServiceRules = rules
+	return nil
+}
+
+func (envCfg *loadedEnvironment) loadUserManifests(userCfg userConfigFile, configDir string) error {
+	for _, manifestPath := range userCfg.ProviderManifests {
+		expanded := resolveRelativePath(configDir, manifestPath)
+		loaded, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
+		if err != nil {
+			return err
+		}
+		envCfg.ExternalProviders = append(envCfg.ExternalProviders, loaded.Providers...)
+		envCfg.ConfigSources = append(envCfg.ConfigSources, expanded)
+		if loaded.PRContractPolicy != "" {
+			envCfg.PRContractPolicy = loaded.PRContractPolicy
+		}
+		envCfg.CheckPolicies = layerCheckPolicies(envCfg.CheckPolicies, loaded.CheckPolicies)
+	}
+	envCfg.CheckPolicies = layerCheckPolicies(envCfg.CheckPolicies, resolveCheckPolicies(configDir, userCfg.CheckPolicies))
+	return nil
+}
+
+func (envCfg *loadedEnvironment) applyPeerSettings(userCfg userConfigFile) {
 	if trimmed := strings.TrimSpace(userCfg.PeerClaimLabel); trimmed != "" {
 		envCfg.PeerClaimLabel = trimmed
 	}
@@ -438,51 +472,6 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 			}
 		}
 	}
-
-	for _, manifestPath := range userCfg.ProviderManifests {
-		expanded := resolveRelativePath(configDir, manifestPath)
-		loaded, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
-		if err != nil {
-			return err
-		}
-		envCfg.ExternalProviders = append(envCfg.ExternalProviders, loaded.Providers...)
-		envCfg.ConfigSources = append(envCfg.ConfigSources, expanded)
-		if loaded.PRContractPolicy != "" {
-			envCfg.PRContractPolicy = loaded.PRContractPolicy
-		}
-		envCfg.CheckPolicies = layerCheckPolicies(envCfg.CheckPolicies, loaded.CheckPolicies)
-	}
-	envCfg.CheckPolicies = layerCheckPolicies(envCfg.CheckPolicies, resolveCheckPolicies(configDir, userCfg.CheckPolicies))
-
-	if trimmed := strings.TrimSpace(userCfg.PRContractPolicy); trimmed != "" {
-		envCfg.PRContractPolicy = resolveRelativePath(configDir, trimmed)
-	}
-	if trimmed := strings.TrimSpace(userCfg.IssueBodyContract); trimmed != "" {
-		envCfg.IssueBodyContract = resolveRelativePath(configDir, trimmed)
-	}
-	if trimmed := strings.TrimSpace(userCfg.IssueFieldsContract); trimmed != "" {
-		envCfg.IssueFieldsContract = resolveRelativePath(configDir, trimmed)
-	}
-	if len(userCfg.DispatchBindings) > 0 {
-		if envCfg.DispatchBindings == nil {
-			envCfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
-		}
-		for k, v := range userCfg.DispatchBindings {
-			envCfg.DispatchBindings[k] = v
-		}
-	}
-	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
-		envCfg.WatchInterval = trimmed
-	}
-	if rules := userCfg.RunningServiceRules; rules != nil {
-		if missing := rules.MissingKeys(); len(missing) > 0 {
-			return fmt.Errorf("user config %s: runningServiceRules needs %s", configPath, strings.Join(missing, ", "))
-		}
-		rules.File = path.Clean(rules.File)
-	}
-	envCfg.RunningServiceRules = userCfg.RunningServiceRules
-
-	return nil
 }
 
 func (l *Loader) readEnvProviders(envCfg *loadedEnvironment) error {
@@ -534,6 +523,13 @@ func layerCheckPolicies(lower map[string]string, higher map[string]string) map[s
 	maps.Copy(layered, lower)
 	maps.Copy(layered, higher)
 	return layered
+}
+
+func resolveProviderDir(declared string, fallback string) string {
+	if declared == "" {
+		return fallback
+	}
+	return expandHomePath(declared)
 }
 
 func resolveRelativePath(baseDir string, rawPath string) string {
@@ -588,11 +584,7 @@ func loadProviderManifest(manifestPath string, source domain.ExternalProviderSou
 	for _, spec := range manifest.Providers {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = source
-		if spec.ProviderDir == "" {
-			spec.ProviderDir = dir
-		} else {
-			spec.ProviderDir = expandHomePath(spec.ProviderDir)
-		}
+		spec.ProviderDir = resolveProviderDir(spec.ProviderDir, dir)
 		spec.ManifestPath = manifestPath
 		specs = append(specs, spec)
 	}
@@ -608,74 +600,84 @@ func loadProviderManifest(manifestPath string, source domain.ExternalProviderSou
 }
 
 func applyPRContractOverride(contract *domain.PullRequestContract, ov *prContractOverride, source string) {
+	applyTitleOverride(&contract.Title, ov, source)
+	applyBodyOverride(&contract.Body, ov, source)
+	applyLifecycleOverride(&contract.Lifecycle, ov)
+}
+
+func applyTitleOverride(title *domain.TitleContract, ov *prContractOverride, source string) {
 	if ov.TitleMode == string(domain.TitleModeOff) {
-		contract.Title.Mode = domain.TitleModeOff
+		title.Mode = domain.TitleModeOff
 	} else if ov.TitleMode == string(domain.TitleModeEnforce) {
-		contract.Title.Mode = domain.TitleModeEnforce
+		title.Mode = domain.TitleModeEnforce
 	}
 	if ov.RequireScope != nil {
-		contract.Title.RequireScope = *ov.RequireScope
+		title.RequireScope = *ov.RequireScope
 	}
 	if types := cleanStringSlice(ov.Types); len(types) > 0 {
-		contract.Title.AllowedTypes = types
-		contract.Title.CustomPattern = ""
-		contract.Title.AcceptsRevert = true
-		contract.Title.Source = source + ".types"
+		title.AllowedTypes = types
+		title.CustomPattern = ""
+		title.AcceptsRevert = true
+		title.Source = source + ".types"
 	}
 	if strings.TrimSpace(ov.CustomPattern) != "" {
-		applyTitlePattern(&contract.Title, strings.TrimSpace(ov.CustomPattern), source+".customPattern")
+		applyTitlePattern(title, strings.TrimSpace(ov.CustomPattern), source+".customPattern")
 	}
 	if ov.AcceptsRevert != nil {
-		contract.Title.AcceptsRevert = *ov.AcceptsRevert
+		title.AcceptsRevert = *ov.AcceptsRevert
 	}
+}
 
+func applyBodyOverride(body *domain.BodyContract, ov *prContractOverride, source string) {
 	if ov.RequiredSections != nil {
-		contract.Body.RequiredSections = cleanStringSlice(ov.RequiredSections)
-		contract.Body.TemplateSource = source
+		body.RequiredSections = cleanStringSlice(ov.RequiredSections)
+		body.TemplateSource = source
 	}
 	if ov.OptionalSections != nil {
-		contract.Body.OptionalSections = cleanStringSlice(ov.OptionalSections)
+		body.OptionalSections = cleanStringSlice(ov.OptionalSections)
 	}
 	if ov.BriefingMaxLines != nil && *ov.BriefingMaxLines > 0 {
-		contract.Body.BriefingMaxLines = *ov.BriefingMaxLines
+		body.BriefingMaxLines = *ov.BriefingMaxLines
 	}
 	if kw := cleanStringSlice(ov.ClosingKeywords); len(kw) > 0 {
-		contract.Body.ClosingKeywords = kw
+		body.ClosingKeywords = kw
 	}
 	if nc := cleanStringSlice(ov.NonClosingMarkers); len(nc) > 0 {
-		contract.Body.NonClosingMarkers = nc
+		body.NonClosingMarkers = nc
 	}
 	if ni := cleanStringSlice(ov.NoIssueMarkers); len(ni) > 0 {
-		contract.Body.NoIssueMarkers = ni
+		body.NoIssueMarkers = ni
 	}
-	applyNegatedClosers(&contract.Body.NegatedClosers, ov.NegatedClosers)
+	applyNegatedClosers(&body.NegatedClosers, ov.NegatedClosers)
 	if strings.TrimSpace(ov.IssueRefPattern) != "" {
-		contract.Body.IssueRefPattern = strings.TrimSpace(ov.IssueRefPattern)
+		body.IssueRefPattern = strings.TrimSpace(ov.IssueRefPattern)
 	}
 	switch domain.LinkMode(ov.LinkageMode) {
 	case domain.LinkModeEnforce, domain.LinkModeAdvisory, domain.LinkModeOff:
-		contract.Body.LinkageMode = domain.LinkMode(ov.LinkageMode)
+		body.LinkageMode = domain.LinkMode(ov.LinkageMode)
 	}
+}
 
+func applyLifecycleOverride(lifecycle *domain.LifecycleContract, ov *prContractOverride) {
 	if ov.Draft == string(domain.DraftPolicyRefuse) {
-		contract.Lifecycle.Draft = domain.DraftPolicyRefuse
+		lifecycle.Draft = domain.DraftPolicyRefuse
 	} else if ov.Draft == string(domain.DraftPolicyAllow) {
-		contract.Lifecycle.Draft = domain.DraftPolicyAllow
+		lifecycle.Draft = domain.DraftPolicyAllow
 	}
 	if strings.TrimSpace(ov.HoldLabel) != "" {
-		contract.Lifecycle.HoldLabel = strings.TrimSpace(ov.HoldLabel)
+		lifecycle.HoldLabel = strings.TrimSpace(ov.HoldLabel)
 	}
 	if ov.EnforceHoldLabel != nil {
-		contract.Lifecycle.EnforceHoldLabel = *ov.EnforceHoldLabel
+		lifecycle.EnforceHoldLabel = *ov.EnforceHoldLabel
 	}
 	if strings.TrimSpace(ov.DoNotMergeLabel) != "" {
-		contract.Lifecycle.DoNotMergeLabel = strings.TrimSpace(ov.DoNotMergeLabel)
+		lifecycle.DoNotMergeLabel = strings.TrimSpace(ov.DoNotMergeLabel)
 	}
 	if ov.AllowForks != nil {
-		contract.Lifecycle.AllowForks = *ov.AllowForks
+		lifecycle.AllowForks = *ov.AllowForks
 	}
 	if authors := cleanStringSlice(ov.ExemptAuthors); len(authors) > 0 {
-		contract.Lifecycle.ExemptAuthors = authors
+		lifecycle.ExemptAuthors = authors
 	}
 }
 
@@ -851,12 +853,13 @@ func buildAutomationConfig(auto *automationFile, source string) domain.Automatio
 	prePrCmd := strings.TrimSpace(auto.Checks.PrePrCommand)
 	affectedCmd := strings.TrimSpace(auto.Checks.AffectedTestCommand)
 	runChecks := auto.Checks.RunChecks.toDomain()
-	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" || runChecks != nil {
+	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" || runChecks != nil || auto.Checks.StaticAnalysis != nil {
 		result.Checks = &domain.AutomationChecksPolicy{
 			Languages:           langs,
 			PrePrCommand:        prePrCmd,
 			AffectedTestCommand: affectedCmd,
 			RunChecks:           runChecks,
+			StaticAnalysis:      auto.Checks.StaticAnalysis,
 		}
 	}
 	if auto.WorkTracking != nil {

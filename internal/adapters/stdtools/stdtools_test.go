@@ -62,7 +62,7 @@ func TestNotApplicableWithoutRepoConfig(t *testing.T) {
 		{name: "actions-lock", probe: stdtools.NewActionsLockProvider().Probe(ctx, repoCtx)},
 		{name: "ast-grep", probe: stdtools.NewAstGrepProvider().Probe(ctx, repoCtx)},
 		{name: "markdownlint", probe: stdtools.NewMarkdownlintProvider("").Probe(ctx, repoCtx)},
-		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider().Probe(ctx, repoCtx)},
+		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider("").Probe(ctx, repoCtx)},
 	}
 	for _, tc := range probes {
 		if tc.probe.Available {
@@ -76,17 +76,20 @@ func TestNotApplicableWithoutRepoConfig(t *testing.T) {
 
 func TestStdtoolsParsers(t *testing.T) {
 	alDiags, ok := stdtools.ParseActionlintJSON(`[{"message":"unknown field","filepath":".github/workflows/ci.yml","line":12,"column":3,"kind":"syntax-check"}]`)
-	if !ok || len(alDiags) != 1 || alDiags[0].Line != 12 || alDiags[0].Rule != "syntax-check" {
+	al := requireParsedDiagnostic(t, "Actionlint", alDiags, ok)
+	if al.Line != 12 || al.Rule != "syntax-check" {
 		t.Fatalf("ParseActionlintJSON got ok=%t diags=%+v", ok, alDiags)
 	}
 
 	zizDiags, ok := stdtools.ParseZizmorJSON(`[{"ident":"unpinned-uses","desc":"unpinned action","url":"https://example.invalid/z","determinations":{"severity":"High"},"locations":[{"symbolic":{"key":{"Local":{"verbatim_path":".github/workflows/ci.yml"}}},"concrete":{"location":{"start_point":{"row":9}}}}]}]`)
-	if !ok || len(zizDiags) != 1 || zizDiags[0].Line != 10 || zizDiags[0].Severity != domain.SeverityError {
+	ziz := requireParsedDiagnostic(t, "Zizmor", zizDiags, ok)
+	if ziz.Line != 10 || ziz.Severity != domain.SeverityError {
 		t.Fatalf("ParseZizmorJSON got ok=%t diags=%+v", ok, zizDiags)
 	}
 
 	sgDiags, ok := stdtools.ParseAstGrepJSON(`[{"ruleId":"no-eval","severity":"warning","message":"avoid eval","file":"src/app.js","range":{"start":{"line":4}}}]`)
-	if !ok || len(sgDiags) != 1 || sgDiags[0].Line != 5 || sgDiags[0].Severity != domain.SeverityWarning {
+	sg := requireParsedDiagnostic(t, "AstGrep", sgDiags, ok)
+	if sg.Line != 5 || sg.Severity != domain.SeverityWarning {
 		t.Fatalf("ParseAstGrepJSON got ok=%t diags=%+v", ok, sgDiags)
 	}
 
@@ -136,14 +139,18 @@ func TestNonzeroToolExitWithEmptyStdoutFailsClosed(t *testing.T) {
 	repoCtx := domain.RepoContext{RepoRoot: tmp}
 	ctx := context.Background()
 
-	if diags, err := (&stdtools.ActionlintProvider{Binary: fakeFailBin}).Run(ctx, []string{".github/workflows/ci.yml"}, repoCtx); err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
-		t.Fatalf("actionlint nonzero empty-stdout should fail closed, got diags=%+v err=%v", diags, err)
-	}
-	if diags, err := (&stdtools.ZizmorProvider{Binary: fakeFailBin}).Run(ctx, []string{".github/workflows/ci.yml"}, repoCtx); err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
-		t.Fatalf("zizmor nonzero empty-stdout should fail closed, got diags=%+v err=%v", diags, err)
-	}
-	if diags, err := (&stdtools.AstGrepProvider{Binaries: []string{fakeFailBin}}).Run(ctx, []string{"main.go"}, repoCtx); err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
-		t.Fatalf("ast-grep nonzero empty-stdout should fail closed, got diags=%+v err=%v", diags, err)
+	for _, tc := range []struct {
+		name, file string
+		provider   domain.CheckProvider
+	}{
+		{"actionlint", ".github/workflows/ci.yml", &stdtools.ActionlintProvider{Binary: fakeFailBin}},
+		{"zizmor", ".github/workflows/ci.yml", &stdtools.ZizmorProvider{Binary: fakeFailBin}},
+		{"ast-grep", "main.go", &stdtools.AstGrepProvider{Binaries: []string{fakeFailBin}}},
+	} {
+		diags, err := tc.provider.Run(ctx, []string{tc.file}, repoCtx)
+		if err != nil || len(diags) != 1 || diags[0].Severity != domain.SeverityError {
+			t.Fatalf("%s nonzero empty-stdout should fail closed, got diags=%+v err=%v", tc.name, diags, err)
+		}
 	}
 	if probe := (&stdtools.AstGrepProvider{Binaries: []string{fakeOtherSG}}).Probe(ctx, repoCtx); probe.Available {
 		t.Fatalf("expected non-ast-grep sg binary to be rejected by Probe, got %+v", probe)
@@ -164,46 +171,26 @@ func TestParseFastBuiltInLintersAndZizmorFastProfile(t *testing.T) {
 
 	typoWord := "t" + "eh"
 	typoDiags := stdtools.ParseTyposJSON(`{"type":"typo","path":"./README.md","line_num":4,"typo":"` + typoWord + `","corrections":["the"]}`)
-	if len(typoDiags) != 1 || typoDiags[0].File != "README.md" || typoDiags[0].Line != 4 {
-		t.Fatalf("unexpected typos diagnostics: %+v", typoDiags)
-	}
+	requireDiagnosticLocation(t, typoDiags, "README.md", 4)
 
 	scDiags, ok := stdtools.ParseShellCheckJSON1(`{"comments":[{"file":"./run.sh","line":7,"level":"warning","code":2086,"message":"Double quote."}]}`)
-	if !ok || len(scDiags) != 1 || scDiags[0].Rule != "SC2086" || scDiags[0].File != "run.sh" {
+	sc := requireParsedDiagnostic(t, "ShellCheck", scDiags, ok)
+	if sc.Rule != "SC2086" || sc.File != "run.sh" {
 		t.Fatalf("unexpected shellcheck diagnostics: ok=%t %+v", ok, scDiags)
 	}
 
 	mdDiags := stdtools.ParseMarkdownlintOutput(`docs/guide.md:12 error MD040/fenced-code-language Fenced code blocks should have a language specified`)
-	if len(mdDiags) != 1 || mdDiags[0].File != "docs/guide.md" || mdDiags[0].Line != 12 || mdDiags[0].Rule != "MD040/fenced-code-language" {
+	requireDiagnosticLocation(t, mdDiags, "docs/guide.md", 12)
+	if mdDiags[0].Rule != "MD040/fenced-code-language" {
 		t.Fatalf("unexpected markdownlint diagnostics: %+v", mdDiags)
 	}
 
 	ecDiags := stdtools.ParseEditorConfigGCC(`pkg/app.go:9:1: error: Wrong indent`)
-	if len(ecDiags) != 1 || ecDiags[0].File != "pkg/app.go" || ecDiags[0].Line != 9 {
-		t.Fatalf("unexpected editorconfig diagnostics: %+v", ecDiags)
-	}
+	requireDiagnosticLocation(t, ecDiags, "pkg/app.go", 9)
 }
 
 func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
-	kept := stdtools.FilterExcludedGlobs(
-		[]string{
-			"README.md",
-			"components/glossary-policy/fixtures/bad/format-violations/GLOSSARY.md",
-			"components/glossary-policy/README.md",
-		},
-		[]string{"components/**/fixtures/bad/**"},
-	)
-	if len(kept) != 2 || kept[0] != "README.md" || kept[1] != "components/glossary-policy/README.md" {
-		t.Fatalf("FilterExcludedGlobs() = %v", kept)
-	}
-
-	dirKept := stdtools.FilterExcludedGlobs(
-		[]string{"components/a/fixtures/bad/sample.txt", "components/a/good.txt"},
-		[]string{"components/*/fixtures/bad/"},
-	)
-	if len(dirKept) != 1 || dirKept[0] != "components/a/good.txt" {
-		t.Fatalf("FilterExcludedGlobs(dir suffix) = %v", dirKept)
-	}
+	assertExcludedGlobs(t)
 
 	repoDir := t.TempDir()
 	badMd := filepath.Join(repoDir, "components", "x", "fixtures", "bad", "sample.md")
@@ -230,17 +217,16 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 		},
 	}
 	ctx := context.Background()
-	if probe := stdtools.NewMarkdownlintProvider("").Probe(ctx, disabledCtx); probe.Available {
-		t.Fatalf("expected markdownlint disabled by automation config, got %+v", probe)
-	}
-	if probe := stdtools.NewTyposProvider("").Probe(ctx, disabledCtx); probe.Available {
-		t.Fatalf("expected typos disabled by automation config, got %+v", probe)
-	}
-	if probe := stdtools.NewEditorConfigProvider().Probe(ctx, disabledCtx); probe.Available {
-		t.Fatalf("expected editorconfig disabled by automation config, got %+v", probe)
-	}
-	if probe := stdtools.NewShellCheckProvider().Probe(ctx, disabledCtx); probe.Available {
-		t.Fatalf("expected shellcheck disabled by automation config, got %+v", probe)
+	for _, provider := range []domain.CheckProvider{
+		stdtools.NewMarkdownlintProvider(""),
+		stdtools.NewTyposProvider(""),
+		stdtools.NewEditorConfigProvider(""),
+		stdtools.NewShellCheckProvider(""),
+	} {
+		if probe := provider.Probe(ctx, disabledCtx); probe.Available {
+			t.Fatalf("expected %s disabled by automation config, got %+v", provider.Descriptor().ID, probe)
+		}
+
 	}
 
 	// Excluded files short-circuit before running the binary, so a failing stub must never be invoked.
@@ -262,13 +248,51 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 		},
 	}
 	badRel := "components/x/fixtures/bad/sample.md"
-	if diags, err := (&stdtools.MarkdownlintProvider{Binary: failBin}).Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
-		t.Fatalf("markdownlint should exclude fixture file, got diags=%+v err=%v", diags, err)
+	for _, provider := range []domain.CheckProvider{
+		&stdtools.MarkdownlintProvider{Binary: failBin},
+		&stdtools.TyposProvider{Binary: failBin},
+		&stdtools.EditorConfigProvider{Binary: failBin},
+	} {
+		if diags, err := provider.Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
+			t.Fatalf("%s should exclude fixture file, got diags=%+v err=%v", provider.Descriptor().ID, diags, err)
+		}
 	}
-	if diags, err := (&stdtools.TyposProvider{Binary: failBin}).Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
-		t.Fatalf("typos should exclude fixture file, got diags=%+v err=%v", diags, err)
+}
+
+func requireParsedDiagnostic(t *testing.T, name string, diags []domain.Diagnostic, ok bool) domain.Diagnostic {
+	t.Helper()
+	if !ok || len(diags) != 1 {
+		t.Fatalf("%s: ok=%t diags=%+v", name, ok, diags)
 	}
-	if diags, err := (&stdtools.EditorConfigProvider{Binary: failBin}).Run(ctx, []string{badRel}, excludedCtx); err != nil || len(diags) != 0 {
-		t.Fatalf("editorconfig should exclude fixture file, got diags=%+v err=%v", diags, err)
+	return diags[0]
+}
+
+func requireDiagnosticLocation(t *testing.T, diags []domain.Diagnostic, file string, line int) {
+	t.Helper()
+	if len(diags) != 1 || diags[0].File != file || diags[0].Line != line {
+		t.Fatalf("expected one diagnostic at %s:%d, got %+v", file, line, diags)
+	}
+}
+
+func assertExcludedGlobs(t *testing.T) {
+	t.Helper()
+	kept := stdtools.FilterExcludedGlobs(
+		[]string{
+			"README.md",
+			"components/glossary-policy/fixtures/bad/format-violations/GLOSSARY.md",
+			"components/glossary-policy/README.md",
+		},
+		[]string{"components/**/fixtures/bad/**"},
+	)
+	if len(kept) != 2 || kept[0] != "README.md" || kept[1] != "components/glossary-policy/README.md" {
+		t.Fatalf("FilterExcludedGlobs() = %v", kept)
+	}
+
+	dirKept := stdtools.FilterExcludedGlobs(
+		[]string{"components/a/fixtures/bad/sample.txt", "components/a/good.txt"},
+		[]string{"components/*/fixtures/bad/"},
+	)
+	if len(dirKept) != 1 || dirKept[0] != "components/a/good.txt" {
+		t.Fatalf("FilterExcludedGlobs(dir suffix) = %v", dirKept)
 	}
 }

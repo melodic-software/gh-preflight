@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -82,37 +83,10 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	visited := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) {
-		visited[f.Name] = true
-	})
+	visited := cliflags.NamesSet(fs)
 
-	titleSet := visited["title"]
-	titleFileSet := visited["title-file"]
-	bodySet := visited["body"]
-	bodyFileSet := visited["body-file"]
-
-	if titleSet && titleFileSet {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight pr: pass at most one of --title or --title-file\n")
-		return domain.ExitConfigError
-	}
-	if !titleSet && !titleFileSet {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight pr: --title or --title-file is required\n")
-		return domain.ExitConfigError
-	}
-
-	bodySources := 0
-	if bodySet {
-		bodySources++
-	}
-	if bodyFileSet {
-		bodySources++
-	}
-	if useStdin {
-		bodySources++
-	}
-	if bodySources > 1 {
-		_, _ = io.WriteString(deps.Stderr, "gh-preflight pr: pass at most one of --body, --body-file, or --stdin\n")
+	if err := validateSources(visited, useStdin); err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
 		return domain.ExitConfigError
 	}
 
@@ -122,7 +96,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	if titleFileSet {
+	if visited["title-file"] {
 		resolvedTitleFile := workdir.ResolvePath(targetRepo, titleFile)
 		rawTitle, readErr := os.ReadFile(resolvedTitleFile)
 		if readErr != nil {
@@ -132,39 +106,25 @@ func RunCLI(args []string, deps CommandDeps) int {
 		title = strings.TrimSpace(string(rawTitle))
 	}
 
-	if bodyFileSet {
-		if bodyFile == "-" {
-			rawBody, readErr := io.ReadAll(deps.Stdin)
-			if readErr != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read stdin: %v\n", readErr)
-				return domain.ExitConfigError
-			}
-			body = string(rawBody)
-		} else {
-			resolvedBodyFile := workdir.ResolvePath(targetRepo, bodyFile)
-			rawBody, readErr := os.ReadFile(resolvedBodyFile)
-			if readErr != nil {
-				_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read --body-file %q: %v\n", bodyFile, readErr)
-				return domain.ExitConfigError
-			}
-			body = string(rawBody)
-		}
-	} else if useStdin {
-		rawBody, readErr := io.ReadAll(deps.Stdin)
-		if readErr != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: unable to read stdin: %v\n", readErr)
+	if visited["body-file"] || useStdin {
+		body, err = readBody(targetRepo, bodyFile, useStdin, deps.Stdin)
+		if err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
 			return domain.ExitConfigError
 		}
-		body = string(rawBody)
 	}
 
+	return checkPullRequest(targetRepo, domain.PullRequestInput{Title: title, Body: body}, asJSON, deps)
+}
+
+func checkPullRequest(targetRepo string, input domain.PullRequestInput, asJSON bool, deps CommandDeps) int {
 	cfg, err := deps.Describer.Load(targetRepo)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
 		return domain.ExitConfigError
 	}
 
-	diags, err := domain.ValidatePullRequest(domain.PullRequestInput{Title: title, Body: body}, cfg.Contract)
+	diags, err := domain.ValidatePullRequest(input, cfg.Contract)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
 		return domain.ExitConfigError
@@ -188,4 +148,48 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitFindings
 	}
 	return domain.ExitOK
+}
+
+func readBody(targetRepo, bodyFile string, useStdin bool, stdin io.Reader) (string, error) {
+	if useStdin || bodyFile == "-" {
+		raw, err := io.ReadAll(stdin)
+		if err != nil {
+			return "", fmt.Errorf("unable to read stdin: %w", err)
+		}
+		return string(raw), nil
+	}
+	raw, err := os.ReadFile(workdir.ResolvePath(targetRepo, bodyFile))
+	if err != nil {
+		return "", fmt.Errorf("unable to read --body-file %q: %w", bodyFile, err)
+	}
+	return string(raw), nil
+}
+
+func validateSources(visited map[string]bool, useStdin bool) error {
+	titleSet := visited["title"]
+	titleFileSet := visited["title-file"]
+	bodySet := visited["body"]
+	bodyFileSet := visited["body-file"]
+
+	if titleSet && titleFileSet {
+		return errors.New("pass at most one of --title or --title-file")
+	}
+	if !titleSet && !titleFileSet {
+		return errors.New("--title or --title-file is required")
+	}
+
+	bodySources := 0
+	if bodySet {
+		bodySources++
+	}
+	if bodyFileSet {
+		bodySources++
+	}
+	if useStdin {
+		bodySources++
+	}
+	if bodySources > 1 {
+		return errors.New("pass at most one of --body, --body-file, or --stdin")
+	}
+	return nil
 }

@@ -51,22 +51,7 @@ func TestValidatePRTitle(t *testing.T) {
 		}
 	}
 
-	// AcceptsRevert=false must reject Revert "..." titles and omit Revert hint from message.
-	noRevert := base
-	noRevert.AcceptsRevert = false
-	diags, err := domain.ValidatePRTitle(`Revert "feat: add preflight command"`, noRevert)
-	if err != nil {
-		t.Fatalf("ValidatePRTitle(noRevert) unexpected error: %v", err)
-	}
-	if len(diags) != 1 || diags[0].Rule != domain.RuleTitleNotConventional {
-		t.Fatalf("expected Revert title rejected when AcceptsRevert=false, got %+v", diags)
-	}
-	if strings.Contains(diags[0].Message, "Revert") {
-		t.Fatalf("expected diagnostic message not to advertise Revert when disallowed, got: %s", diags[0].Message)
-	}
-	if diags, _ := domain.ValidatePRTitle("feat: still valid", noRevert); len(diags) != 0 {
-		t.Fatalf("expected conventional title valid when AcceptsRevert=false, got %+v", diags)
-	}
+	testRevertDisabled(t, base)
 
 	// Scope required mode.
 	scoped := base
@@ -93,6 +78,26 @@ func TestValidatePRTitle(t *testing.T) {
 	off.Mode = domain.TitleModeOff
 	if diags, _ := domain.ValidatePRTitle("", off); len(diags) != 0 {
 		t.Fatalf("expected title mode off to skip checks, got %+v", diags)
+	}
+}
+
+func testRevertDisabled(t *testing.T, base domain.TitleContract) {
+	t.Helper()
+	// AcceptsRevert=false must reject Revert "..." titles and omit Revert hint from message.
+	noRevert := base
+	noRevert.AcceptsRevert = false
+	diags, err := domain.ValidatePRTitle(`Revert "feat: add preflight command"`, noRevert)
+	if err != nil {
+		t.Fatalf("ValidatePRTitle(noRevert) unexpected error: %v", err)
+	}
+	if len(diags) != 1 || diags[0].Rule != domain.RuleTitleNotConventional {
+		t.Fatalf("expected Revert title rejected when AcceptsRevert=false, got %+v", diags)
+	}
+	if strings.Contains(diags[0].Message, "Revert") {
+		t.Fatalf("expected diagnostic message not to advertise Revert when disallowed, got: %s", diags[0].Message)
+	}
+	if diags, _ := domain.ValidatePRTitle("feat: still valid", noRevert); len(diags) != 0 {
+		t.Fatalf("expected conventional title valid when AcceptsRevert=false, got %+v", diags)
 	}
 }
 
@@ -135,33 +140,6 @@ type expectedLinkage struct {
 func TestLinkageLockstepMatrix(t *testing.T) {
 	contract := domain.DefaultPullRequestContract()
 	contract.Body.RequiredSections = []string{"Summary", "Fix", "Verification", "Related"}
-
-	clauseDelimiters := []string{".", "!", "?", ";", ","}
-	nonDelimiters := []string{":", "-", "(", ")", `"`, "/", "[", "]", "*", "&"}
-	suffixHosts := []string{"wo", "ca", "is", "should"}
-	githubClosingKeywords := []string{
-		"close", "closes", "closed",
-		"fix", "fixes", "fixed",
-		"resolve", "resolves", "resolved",
-	}
-
-	type maskSpec struct {
-		name string
-		wrap func(string) string
-	}
-	maskings := []maskSpec{
-		{"html-comment", func(s string) string { return "<!-- " + s + " -->" }},
-		{"multiline-html-comment", func(s string) string { return "<!--\n" + s + "\n-->" }},
-		{"backtick-fence", func(s string) string { return "```\n" + s + "\n```" }},
-		{"tilde-fence", func(s string) string { return "~~~text\n" + s + "\n~~~" }},
-		{"indented-spaces", func(s string) string { return "    " + s }},
-		{"indented-tab", func(s string) string { return "\t" + s }},
-		{"inline-code-single", func(s string) string { return "See `" + s + "` here" }},
-		{"inline-code-double", func(s string) string { return "``" + s + "``" }},
-		{"unclosed-html-comment", func(s string) string { return "<!--\n" + s }},
-		{"unclosed-backtick-fence", func(s string) string { return "```\n" + s }},
-		{"unclosed-tilde-fence", func(s string) string { return "~~~\n" + s }},
-	}
 
 	type sample struct {
 		line   string
@@ -213,6 +191,38 @@ func TestLinkageLockstepMatrix(t *testing.T) {
 		add(marker+"s here", expectedLinkage{})
 	}
 
+	addNegatedClosers(contract, add)
+	addMaskedLinkage(add)
+	triggerExtract := regexp.MustCompile(`\(trigger "([^"]+)"\)`)
+	const sectionsTail = "\n\n## Summary\ns\n\n## Fix\nf\n\n## Verification\nv\n\n## Related\nr\n"
+
+	for idx, tc := range cases {
+		diags, err := domain.ValidatePullRequest(domain.PullRequestInput{
+			Title: "feat: lockstep vector",
+			Body:  tc.line + sectionsTail,
+		}, contract)
+		if err != nil {
+			t.Fatalf("case %d (%q) unexpected error: %v", idx, tc.line, err)
+		}
+
+		gotLinked, gotNegated := linkageFromDiagnostics(diags, triggerExtract)
+		wantLinked := tc.expect.closing || tc.expect.nonClosing || tc.expect.noIssue
+		if gotLinked != wantLinked || gotNegated != tc.expect.negated {
+			t.Fatalf("case %d %q: got (linked=%t, negated=%q), want (linked=%t, negated=%q); diags=%+v",
+				idx, tc.line, gotLinked, gotNegated, wantLinked, tc.expect.negated, diags)
+		}
+	}
+}
+
+func addNegatedClosers(contract domain.PullRequestContract, add func(string, expectedLinkage)) {
+	clauseDelimiters := []string{".", "!", "?", ";", ","}
+	nonDelimiters := []string{":", "-", "(", ")", `"`, "/", "[", "]", "*", "&"}
+	suffixHosts := []string{"wo", "ca", "is", "should"}
+	githubClosingKeywords := []string{
+		"close", "closes", "closed",
+		"fix", "fixes", "fixed",
+		"resolve", "resolves", "resolved",
+	}
 	neg := contract.Body.NegatedClosers
 	triggers := append([]string(nil), neg.TriggerWords...)
 	for _, suffix := range neg.TriggerSuffixes {
@@ -280,6 +290,26 @@ func TestLinkageLockstepMatrix(t *testing.T) {
 		add(strings.ToUpper(form)+" #12", expectedLinkage{closing: true})
 		add(fmt.Sprintf("This does %s %s #12", firstTrigger, form), expectedLinkage{negated: firstTrigger})
 	}
+}
+
+func addMaskedLinkage(add func(string, expectedLinkage)) {
+	type maskSpec struct {
+		name string
+		wrap func(string) string
+	}
+	maskings := []maskSpec{
+		{"html-comment", func(s string) string { return "<!-- " + s + " -->" }},
+		{"multiline-html-comment", func(s string) string { return "<!--\n" + s + "\n-->" }},
+		{"backtick-fence", func(s string) string { return "```\n" + s + "\n```" }},
+		{"tilde-fence", func(s string) string { return "~~~text\n" + s + "\n~~~" }},
+		{"indented-spaces", func(s string) string { return "    " + s }},
+		{"indented-tab", func(s string) string { return "\t" + s }},
+		{"inline-code-single", func(s string) string { return "See `" + s + "` here" }},
+		{"inline-code-double", func(s string) string { return "``" + s + "``" }},
+		{"unclosed-html-comment", func(s string) string { return "<!--\n" + s }},
+		{"unclosed-backtick-fence", func(s string) string { return "```\n" + s }},
+		{"unclosed-tilde-fence", func(s string) string { return "~~~\n" + s }},
+	}
 
 	maskedTargets := []string{
 		"Closes #12",
@@ -293,39 +323,23 @@ func TestLinkageLockstepMatrix(t *testing.T) {
 			add(mask.wrap(text), expectedLinkage{})
 		}
 	}
+}
 
-	sectionsTail := "\n\n## Summary\ns\n\n## Fix\nf\n\n## Verification\nv\n\n## Related\nr\n"
-	triggerExtract := regexp.MustCompile(`\(trigger "([^"]+)"\)`)
-
-	for idx, tc := range cases {
-		body := tc.line + sectionsTail
-		diags, err := domain.ValidatePullRequest(domain.PullRequestInput{
-			Title: "feat: lockstep vector",
-			Body:  body,
-		}, contract)
-		if err != nil {
-			t.Fatalf("case %d (%q) unexpected error: %v", idx, tc.line, err)
+func linkageFromDiagnostics(diags []domain.Diagnostic, triggerExtract *regexp.Regexp) (bool, string) {
+	gotLinked := true
+	gotNegated := ""
+	for _, d := range diags {
+		if d.Rule == domain.RuleClosingKeywordMissing {
+			gotLinked = false
 		}
-
-		gotLinked := true
-		gotNegated := ""
-		for _, d := range diags {
-			if d.Rule == domain.RuleClosingKeywordMissing {
-				gotLinked = false
+		if d.Rule == domain.RuleNegatedClosingKeyword && gotNegated == "" {
+			if m := triggerExtract.FindStringSubmatch(d.Message); m != nil {
+				gotNegated = m[1]
 			}
-			if d.Rule == domain.RuleNegatedClosingKeyword && gotNegated == "" {
-				if m := triggerExtract.FindStringSubmatch(d.Message); m != nil {
-					gotNegated = m[1]
-				}
-			}
-		}
-
-		wantLinked := tc.expect.closing || tc.expect.nonClosing || tc.expect.noIssue
-		if gotLinked != wantLinked || gotNegated != tc.expect.negated {
-			t.Fatalf("case %d %q: got (linked=%t, negated=%q), want (linked=%t, negated=%q); diags=%+v",
-				idx, tc.line, gotLinked, gotNegated, wantLinked, tc.expect.negated, diags)
 		}
 	}
+
+	return gotLinked, gotNegated
 }
 
 func TestAdvisoryLinkageModeIsNonBlocking(t *testing.T) {

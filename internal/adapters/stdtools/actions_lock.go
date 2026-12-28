@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -189,10 +190,7 @@ func ParseActionsLockOutput(stdout string, stderr string, exitCode int) []domain
 }
 
 func (p *ActionsLockProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return "gh"
+	return cmp.Or(p.Binary, "gh")
 }
 
 func mapActionsLockSeverity(raw string) domain.Severity {

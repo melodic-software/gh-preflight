@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/app/checkrunner"
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -129,27 +130,10 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		budgetMs = resolveEnvBudgetMs()
 	}
 
-	jobsSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "jobs" {
-			jobsSet = true
-		}
-	})
-	var jobs int
-	if jobsSet {
-		parsedJobs, parseErr := checkrunner.ParsePositiveJobs(jobsRaw, "--jobs")
-		if parseErr != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", parseErr)
-			return domain.ExitConfigError
-		}
-		jobs = parsedJobs
-	} else {
-		resolvedJobs, resolveErr := checkrunner.ResolveParallelism(0, deps.EnvLookup, runtime.NumCPU())
-		if resolveErr != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", resolveErr)
-			return domain.ExitConfigError
-		}
-		jobs = resolvedJobs
+	jobs, err := resolveJobs(fs, jobsRaw, deps.EnvLookup)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", err)
+		return domain.ExitConfigError
 	}
 
 	targetRepo, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo")
@@ -182,6 +166,13 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitFindings
 	}
 	return domain.ExitOK
+}
+
+func resolveJobs(fs *flag.FlagSet, jobsRaw string, lookup func(string) string) (int, error) {
+	if cliflags.NamesSet(fs)["jobs"] {
+		return checkrunner.ParsePositiveJobs(jobsRaw, "--jobs")
+	}
+	return checkrunner.ResolveParallelism(0, lookup, runtime.NumCPU())
 }
 
 // Execute loads repository configuration and runs the parallel check dispatcher.

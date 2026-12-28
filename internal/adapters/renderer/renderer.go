@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,68 +35,13 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 		fmt.Fprintf(&b, "Config sources: %s\n", strings.Join(report.ConfigSources, ", "))
 	}
 
-	c := report.Contract
-	fmt.Fprintf(&b, "Title (%s, source: %s):\n", c.Title.Mode, c.Title.Source)
-	if c.Title.CustomPattern != "" {
-		fmt.Fprintf(&b, "  pattern: %s\n", c.Title.CustomPattern)
-	} else {
-		scopeLabel := "optional"
-		if c.Title.RequireScope {
-			scopeLabel = "required"
-		}
-		revertLabel := `Revert "..." allowed`
-		if !c.Title.AcceptsRevert {
-			revertLabel = `Revert "..." disallowed`
-		}
-		fmt.Fprintf(&b, "  types: %s (scope: %s, %s)\n", strings.Join(c.Title.AllowedTypes, ", "), scopeLabel, revertLabel)
-	}
-
-	fmt.Fprintf(&b, "Body (linkage: %s, template: %s):\n", c.Body.LinkageMode, c.Body.TemplateSource)
-	if len(c.Body.RequiredSections) > 0 {
-		fmt.Fprintf(&b, "  required sections: %s\n", formatHeadings(c.Body.RequiredSections))
-	} else {
-		b.WriteString("  required sections: (none)\n")
-	}
-	if len(c.Body.OptionalSections) > 0 {
-		fmt.Fprintf(&b, "  optional sections: %s\n", formatHeadings(c.Body.OptionalSections))
-	}
-	if c.Body.BriefingMaxLines > 0 {
-		fmt.Fprintf(&b, "  briefing target: <=%d lines\n", c.Body.BriefingMaxLines)
-	}
-	fmt.Fprintf(&b, "  closing keywords: %s\n", strings.Join(c.Body.ClosingKeywords, ", "))
-	fmt.Fprintf(&b, "  non-closing markers: %s\n", strings.Join(c.Body.NonClosingMarkers, ", "))
-	fmt.Fprintf(&b, "  no-issue markers: %s\n", strings.Join(c.Body.NoIssueMarkers, ", "))
-	if c.Body.IssueRefPattern != "" {
-		fmt.Fprintf(&b, "  issue ref pattern: %s\n", c.Body.IssueRefPattern)
-	}
-
-	fmt.Fprintf(&b, "Lifecycle: draft=%s, hold-label=%s (enforce=%t), do-not-merge=%s\n",
-		c.Lifecycle.Draft, c.Lifecycle.HoldLabel, c.Lifecycle.EnforceHoldLabel, c.Lifecycle.DoNotMergeLabel)
+	writePRContract(&b, report.Contract)
 
 	if report.Automation != nil && report.Automation.Present {
 		writeAutomationSummary(&b, report.Automation)
 	}
 
-	if report.PRContractPolicy != "" {
-		fmt.Fprintf(&b, "PR contract policy: %s\n", report.PRContractPolicy)
-	}
-
-	if len(report.CheckPolicies) > 0 {
-		b.WriteString("Check policies:\n")
-		for _, checkID := range sortedMapKeys(report.CheckPolicies) {
-			fmt.Fprintf(&b, "  %s: %s\n", checkID, report.CheckPolicies[checkID])
-		}
-	}
-
-	if report.IssueBodyContract != "" || report.IssueFieldsContract != "" {
-		b.WriteString("Issue contracts:\n")
-		if report.IssueBodyContract != "" {
-			fmt.Fprintf(&b, "  body: %s\n", report.IssueBodyContract)
-		}
-		if report.IssueFieldsContract != "" {
-			fmt.Fprintf(&b, "  fields: %s\n", report.IssueFieldsContract)
-		}
-	}
+	writePolicySources(&b, report)
 
 	if len(report.DispatchBindings) > 0 {
 		b.WriteString("Dispatch bindings:\n")
@@ -131,6 +77,68 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func writePolicySources(b *strings.Builder, report domain.DescribeReport) {
+	if report.PRContractPolicy != "" {
+		fmt.Fprintf(b, "PR contract policy: %s\n", report.PRContractPolicy)
+	}
+
+	if len(report.CheckPolicies) > 0 {
+		b.WriteString("Check policies:\n")
+		for _, checkID := range sortedMapKeys(report.CheckPolicies) {
+			fmt.Fprintf(b, "  %s: %s\n", checkID, report.CheckPolicies[checkID])
+		}
+	}
+
+	if report.IssueBodyContract != "" || report.IssueFieldsContract != "" {
+		b.WriteString("Issue contracts:\n")
+		if report.IssueBodyContract != "" {
+			fmt.Fprintf(b, "  body: %s\n", report.IssueBodyContract)
+		}
+		if report.IssueFieldsContract != "" {
+			fmt.Fprintf(b, "  fields: %s\n", report.IssueFieldsContract)
+		}
+	}
+}
+
+func writePRContract(b *strings.Builder, c domain.PullRequestContract) {
+	fmt.Fprintf(b, "Title (%s, source: %s):\n", c.Title.Mode, c.Title.Source)
+	if c.Title.CustomPattern != "" {
+		fmt.Fprintf(b, "  pattern: %s\n", c.Title.CustomPattern)
+	} else {
+		scopeLabel := "optional"
+		if c.Title.RequireScope {
+			scopeLabel = "required"
+		}
+		revertLabel := `Revert "..." allowed`
+		if !c.Title.AcceptsRevert {
+			revertLabel = `Revert "..." disallowed`
+		}
+		fmt.Fprintf(b, "  types: %s (scope: %s, %s)\n", strings.Join(c.Title.AllowedTypes, ", "), scopeLabel, revertLabel)
+	}
+
+	fmt.Fprintf(b, "Body (linkage: %s, template: %s):\n", c.Body.LinkageMode, c.Body.TemplateSource)
+	if len(c.Body.RequiredSections) > 0 {
+		fmt.Fprintf(b, "  required sections: %s\n", formatHeadings(c.Body.RequiredSections))
+	} else {
+		b.WriteString("  required sections: (none)\n")
+	}
+	if len(c.Body.OptionalSections) > 0 {
+		fmt.Fprintf(b, "  optional sections: %s\n", formatHeadings(c.Body.OptionalSections))
+	}
+	if c.Body.BriefingMaxLines > 0 {
+		fmt.Fprintf(b, "  briefing target: <=%d lines\n", c.Body.BriefingMaxLines)
+	}
+	fmt.Fprintf(b, "  closing keywords: %s\n", strings.Join(c.Body.ClosingKeywords, ", "))
+	fmt.Fprintf(b, "  non-closing markers: %s\n", strings.Join(c.Body.NonClosingMarkers, ", "))
+	fmt.Fprintf(b, "  no-issue markers: %s\n", strings.Join(c.Body.NoIssueMarkers, ", "))
+	if c.Body.IssueRefPattern != "" {
+		fmt.Fprintf(b, "  issue ref pattern: %s\n", c.Body.IssueRefPattern)
+	}
+
+	fmt.Fprintf(b, "Lifecycle: draft=%s, hold-label=%s (enforce=%t), do-not-merge=%s\n",
+		c.Lifecycle.Draft, c.Lifecycle.HoldLabel, c.Lifecycle.EnforceHoldLabel, c.Lifecycle.DoNotMergeLabel)
 }
 
 func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
@@ -174,6 +182,10 @@ func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
 		}
 		fmt.Fprintf(b, "  workAdmission: %s\n", strings.Join(parts, ", "))
 	}
+	writeStagesAndCapabilities(b, auto)
+}
+
+func writeStagesAndCapabilities(b *strings.Builder, auto *domain.AutomationConfig) {
 	if len(auto.Stages) > 0 {
 		b.WriteString("  stages:\n")
 		for _, name := range sortedMapKeys(auto.Stages) {
@@ -301,13 +313,11 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 		return writeJSON(w, report)
 	}
 	var b strings.Builder
-	if !report.OK {
+	switch {
+	case !report.OK:
 		fmt.Fprintf(&b, "gh-preflight issue create: %d finding(s)\n", len(report.Diagnostics))
 		writeDiagnostics(&b, report.Diagnostics)
-		_, err := io.WriteString(w, b.String())
-		return err
-	}
-	if report.DryRun {
+	case report.DryRun:
 		fmt.Fprintf(&b, "gh-preflight issue create: dry-run ok (%s, type=%s", report.Repo, report.Type)
 		if report.NativeType != "" {
 			fmt.Fprintf(&b, ", nativeType=%s", report.NativeType)
@@ -326,10 +336,9 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 		for _, a := range report.Artifacts {
 			fmt.Fprintf(&b, "  artifact: %s=%s\n", a.Name, a.Path)
 		}
-		_, err := io.WriteString(w, b.String())
-		return err
+	default:
+		fmt.Fprintf(&b, "Created #%d: %s\n", report.Number, report.URL)
 	}
-	fmt.Fprintf(&b, "Created #%d: %s\n", report.Number, report.URL)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -340,24 +349,21 @@ func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, a
 		return writeJSON(w, report)
 	}
 	var b strings.Builder
-	if !report.OK {
+	switch {
+	case !report.OK:
 		fmt.Fprintf(&b, "gh-preflight issue tree: %d finding(s)\n", len(report.Diagnostics))
 		writeDiagnostics(&b, report.Diagnostics)
-		_, err := io.WriteString(w, b.String())
-		return err
-	}
-	if report.DryRun {
+	case report.DryRun:
 		fmt.Fprintf(&b, "gh-preflight issue tree: dry-run ok (%d item(s) in topological order)\n", len(report.Order))
 		for i, id := range report.Order {
 			fmt.Fprintf(&b, "  %d. %s\n", i+1, id)
 		}
-		_, err := io.WriteString(w, b.String())
-		return err
-	}
-	fmt.Fprintf(&b, "gh-preflight issue tree: created %d item(s)\n", len(report.Order))
-	for _, id := range report.Order {
-		node := report.Items[id]
-		fmt.Fprintf(&b, "  - %s -> #%d (%s)\n", id, node.Number, node.URL)
+	default:
+		fmt.Fprintf(&b, "gh-preflight issue tree: created %d item(s)\n", len(report.Order))
+		for _, id := range report.Order {
+			node := report.Items[id]
+			fmt.Fprintf(&b, "  - %s -> #%d (%s)\n", id, node.Number, node.URL)
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -374,12 +380,8 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 		if report.RunURL != "" {
 			fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
 		}
-		if report.Watch && (report.WatchStatus != "" || report.WatchConclusion != "") {
-			if report.DurationMs > 0 {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s, duration=%dms\n", report.WatchStatus, report.WatchConclusion, report.DurationMs)
-			} else {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
-			}
+		if report.Watch {
+			writeWatchResult(&b, report)
 		}
 		writeDiagnostics(&b, report.Diagnostics)
 		_, err := io.WriteString(w, b.String())
@@ -415,12 +417,8 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 			} else {
 				fmt.Fprintf(&b, "  watch: enabled (timeout=%s, interval=%s)\n", report.WatchTimeout, report.WatchInterval)
 			}
-		} else if report.WatchStatus != "" || report.WatchConclusion != "" {
-			if report.DurationMs > 0 {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s, duration=%dms\n", report.WatchStatus, report.WatchConclusion, report.DurationMs)
-			} else {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
-			}
+		} else {
+			writeWatchResult(&b, report)
 		}
 	}
 	_, err := io.WriteString(w, b.String())
@@ -438,23 +436,7 @@ func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bo
 	b.WriteString(report.SummaryLine)
 	b.WriteByte('\n')
 
-	if len(report.Workspaces) > 0 {
-		b.WriteString("Worktrees:\n")
-		for _, ws := range report.Workspaces {
-			tag := ""
-			if ws.CurrentTarget {
-				tag = " (current)"
-			}
-			state := fmt.Sprintf("branch=%s, dirty=%d", ws.Branch, ws.DirtyCount)
-			if ws.Ahead > 0 || ws.Behind > 0 {
-				state += fmt.Sprintf(", ahead=%d, behind=%d", ws.Ahead, ws.Behind)
-			}
-			if ws.Error != "" {
-				state += fmt.Sprintf(", error=%s", ws.Error)
-			}
-			fmt.Fprintf(&b, "  - [%s] %s%s (%s)\n", ws.Host, ws.Path, tag, state)
-		}
-	}
+	writeWorktrees(&b, report.Workspaces)
 
 	if len(report.OpenPRs) > 0 {
 		b.WriteString("Open PRs:\n")
@@ -503,6 +485,37 @@ func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bo
 	return err
 }
 
+func writeWorktrees(b *strings.Builder, workspaces []domain.WorkspaceEntry) {
+	if len(workspaces) > 0 {
+		b.WriteString("Worktrees:\n")
+		for _, ws := range workspaces {
+			tag := ""
+			if ws.CurrentTarget {
+				tag = " (current)"
+			}
+			state := fmt.Sprintf("branch=%s, dirty=%d", ws.Branch, ws.DirtyCount)
+			if ws.Ahead > 0 || ws.Behind > 0 {
+				state += fmt.Sprintf(", ahead=%d, behind=%d", ws.Ahead, ws.Behind)
+			}
+			if ws.Error != "" {
+				state += fmt.Sprintf(", error=%s", ws.Error)
+			}
+			fmt.Fprintf(b, "  - [%s] %s%s (%s)\n", ws.Host, ws.Path, tag, state)
+		}
+	}
+}
+
+func writeWatchResult(b *strings.Builder, report domain.DispatchReport) {
+	if report.WatchStatus == "" && report.WatchConclusion == "" {
+		return
+	}
+	fmt.Fprintf(b, "  watch: status=%s, conclusion=%s", report.WatchStatus, report.WatchConclusion)
+	if report.DurationMs > 0 {
+		fmt.Fprintf(b, ", duration=%dms", report.DurationMs)
+	}
+	b.WriteByte('\n')
+}
+
 func writeDiagnostics(b *strings.Builder, diags []domain.Diagnostic) {
 	for _, d := range diags {
 		location := ""
@@ -541,12 +554,7 @@ func formatIssueNumbers(nums []int) string {
 }
 
 func sortedMapKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m))
 }
 
 func writeJSON(w io.Writer, value any) error {

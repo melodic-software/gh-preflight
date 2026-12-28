@@ -148,41 +148,9 @@ func (c *PeerClient) ReadPeerSnapshots(ctx context.Context, repos []string, clai
 
 	for _, host := range hostOrder {
 		group := byHost[host]
-		query, vars := buildBatchedPeerGraphQL(group, label)
-		payload, err := json.Marshal(map[string]any{
-			"query":     query,
-			"variables": vars,
-		})
+		hostSnaps, rl, err := c.readHostSnapshots(ctx, host, group, label, cutoff)
 		if err != nil {
-			return domain.RemotePeerBatch{}, fmt.Errorf("marshal peer GraphQL payload: %w", err)
-		}
-
-		args := appendHostnameFlag([]string{"api", "graphql", "--input", "-"}, host)
-		stdout, stderr, runErr := c.run(ctx, args, payload)
-		if runErr != nil {
-			if len(bytes.TrimSpace(stdout)) > 0 {
-				if partialSnaps, partialRL, partialErr := parseBatchedPeerGraphQLResponse(stdout, group, cutoff); partialErr == nil {
-					for idx, snap := range partialSnaps {
-						snapshots[idx] = snap
-					}
-					if partialRL != nil {
-						if combinedLimit == nil {
-							combinedLimit = partialRL
-						} else {
-							combinedLimit.Cost += partialRL.Cost
-							combinedLimit.Remaining = partialRL.Remaining
-							combinedLimit.ResetAt = partialRL.ResetAt
-						}
-					}
-					continue
-				}
-			}
-			return domain.RemotePeerBatch{}, formatGHAPIError("peer GraphQL query", "graphql", stderr, runErr)
-		}
-
-		hostSnaps, rl, parseErr := parseBatchedPeerGraphQLResponse(stdout, group, cutoff)
-		if parseErr != nil {
-			return domain.RemotePeerBatch{}, parseErr
+			return domain.RemotePeerBatch{}, err
 		}
 		for idx, snap := range hostSnaps {
 			snapshots[idx] = snap
@@ -202,6 +170,29 @@ func (c *PeerClient) ReadPeerSnapshots(ctx context.Context, repos []string, clai
 		Repos:     snapshots,
 		RateLimit: combinedLimit,
 	}, nil
+}
+
+func (c *PeerClient) readHostSnapshots(ctx context.Context, host string, group []parsedRepoTarget, label string, cutoff time.Time) (map[int]domain.RepoPeerSnapshot, *domain.RateLimitInfo, error) {
+	query, vars := buildBatchedPeerGraphQL(group, label)
+	payload, err := json.Marshal(map[string]any{
+		"query":     query,
+		"variables": vars,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal peer GraphQL payload: %w", err)
+	}
+
+	args := appendHostnameFlag([]string{"api", "graphql", "--input", "-"}, host)
+	stdout, stderr, runErr := c.run(ctx, args, payload)
+	if runErr == nil {
+		return parseBatchedPeerGraphQLResponse(stdout, group, cutoff)
+	}
+	if len(bytes.TrimSpace(stdout)) > 0 {
+		if snaps, rl, err := parseBatchedPeerGraphQLResponse(stdout, group, cutoff); err == nil {
+			return snaps, rl, nil
+		}
+	}
+	return nil, nil, formatGHAPIError("peer GraphQL query", "graphql", stderr, runErr)
 }
 
 func buildBatchedPeerGraphQL(targets []parsedRepoTarget, claimLabel string) (string, map[string]any) {
@@ -295,35 +286,13 @@ func parseBatchedPeerGraphQLResponse(stdout []byte, targets []parsedRepoTarget, 
 		return nil, nil, fmt.Errorf("parse peer GraphQL response: %w", err)
 	}
 
-	aliasErrors := make(map[string]string)
-	var topLevelErrors []string
-	for _, gqlErr := range resp.Errors {
-		msg := strings.TrimSpace(gqlErr.Message)
-		if msg == "" {
-			continue
-		}
-		if len(gqlErr.Path) > 0 {
-			if alias, ok := gqlErr.Path[0].(string); ok {
-				if _, exists := aliasErrors[alias]; !exists {
-					aliasErrors[alias] = msg
-				}
-				continue
-			}
-		}
-		topLevelErrors = append(topLevelErrors, msg)
-	}
+	aliasErrors, topLevelErrors := resp.splitErrors()
 
 	if len(resp.Data) == 0 && len(topLevelErrors) > 0 {
 		return nil, nil, fmt.Errorf("peer GraphQL error: %s", strings.Join(topLevelErrors, "; "))
 	}
 
-	var rateLimit *domain.RateLimitInfo
-	if rawRL, ok := resp.Data["rateLimit"]; ok && len(rawRL) > 0 && string(rawRL) != "null" {
-		var rl domain.RateLimitInfo
-		if err := json.Unmarshal(rawRL, &rl); err == nil {
-			rateLimit = &rl
-		}
-	}
+	rateLimit := resp.rateLimit()
 
 	results := make(map[int]domain.RepoPeerSnapshot, len(targets))
 	for _, target := range targets {
@@ -350,79 +319,7 @@ func parseBatchedPeerGraphQLResponse(stdout []byte, targets []parsedRepoTarget, 
 			continue
 		}
 
-		repoName := node.NameWithOwner
-		if repoName == "" {
-			repoName = target.owner + "/" + target.name
-		}
-		if target.host != "" && !strings.EqualFold(target.host, "github.com") {
-			repoName = target.host + "/" + repoName
-		}
-		snap.Repo = repoName
-		if node.DefaultBranchRef != nil {
-			snap.DefaultBranch = node.DefaultBranchRef.Name
-			if node.DefaultBranchRef.Target != nil {
-				snap.DefaultHeadOID = node.DefaultBranchRef.Target.OID
-			}
-		}
-
-		for _, pr := range node.PullRequests.Nodes {
-			author := ""
-			if pr.Author != nil {
-				author = pr.Author.Login
-			}
-			snap.OpenPRs = append(snap.OpenPRs, domain.PeerPR{
-				Repo:        repoName,
-				Number:      pr.Number,
-				Title:       pr.Title,
-				HeadRefName: pr.HeadRefName,
-				IsDraft:     pr.IsDraft,
-				Author:      author,
-				URL:         pr.URL,
-				UpdatedAt:   pr.UpdatedAt,
-			})
-		}
-
-		for _, iss := range node.Issues.Nodes {
-			snap.ClaimedIssues = append(snap.ClaimedIssues, domain.PeerIssue{
-				Repo:      repoName,
-				Number:    iss.Number,
-				Title:     iss.Title,
-				URL:       iss.URL,
-				UpdatedAt: iss.UpdatedAt,
-			})
-		}
-
-		for _, ref := range node.Refs.Nodes {
-			if ref.Name == "" || ref.Name == snap.DefaultBranch || ref.Target == nil {
-				continue
-			}
-			if ref.Target.CommittedDate == "" {
-				continue
-			}
-			ts, err := time.Parse(time.RFC3339, ref.Target.CommittedDate)
-			if err != nil {
-				continue
-			}
-			if ts.Before(cutoff) {
-				continue
-			}
-			author := ""
-			if ref.Target.Author != nil {
-				if ref.Target.Author.User != nil && ref.Target.Author.User.Login != "" {
-					author = ref.Target.Author.User.Login
-				} else {
-					author = ref.Target.Author.Name
-				}
-			}
-			snap.RecentBranches = append(snap.RecentBranches, domain.RecentBranch{
-				Repo:          repoName,
-				Name:          ref.Name,
-				CommitOID:     ref.Target.OID,
-				CommittedDate: ref.Target.CommittedDate,
-				Author:        author,
-			})
-		}
-
+		snap = node.snapshot(target, cutoff)
 		if msg, hasErr := aliasErrors[target.aliasKey]; hasErr {
 			snap.Error = msg
 		}
@@ -430,4 +327,115 @@ func parseBatchedPeerGraphQLResponse(stdout []byte, targets []parsedRepoTarget, 
 	}
 
 	return results, rateLimit, nil
+}
+
+func (resp graphqlPeerResponse) rateLimit() *domain.RateLimitInfo {
+	if rawRL, ok := resp.Data["rateLimit"]; ok && len(rawRL) > 0 && string(rawRL) != "null" {
+		var rl domain.RateLimitInfo
+		if err := json.Unmarshal(rawRL, &rl); err == nil {
+			return &rl
+		}
+	}
+	return nil
+}
+
+func (node *graphqlRepoNode) snapshot(target parsedRepoTarget, cutoff time.Time) domain.RepoPeerSnapshot {
+	repoName := node.NameWithOwner
+	if repoName == "" {
+		repoName = target.owner + "/" + target.name
+	}
+	if target.host != "" && !strings.EqualFold(target.host, "github.com") {
+		repoName = target.host + "/" + repoName
+	}
+	snap := domain.RepoPeerSnapshot{Repo: repoName}
+	if node.DefaultBranchRef != nil {
+		snap.DefaultBranch = node.DefaultBranchRef.Name
+		if node.DefaultBranchRef.Target != nil {
+			snap.DefaultHeadOID = node.DefaultBranchRef.Target.OID
+		}
+	}
+
+	for _, pr := range node.PullRequests.Nodes {
+		author := ""
+		if pr.Author != nil {
+			author = pr.Author.Login
+		}
+		snap.OpenPRs = append(snap.OpenPRs, domain.PeerPR{
+			Repo:        repoName,
+			Number:      pr.Number,
+			Title:       pr.Title,
+			HeadRefName: pr.HeadRefName,
+			IsDraft:     pr.IsDraft,
+			Author:      author,
+			URL:         pr.URL,
+			UpdatedAt:   pr.UpdatedAt,
+		})
+	}
+
+	for _, iss := range node.Issues.Nodes {
+		snap.ClaimedIssues = append(snap.ClaimedIssues, domain.PeerIssue{
+			Repo:      repoName,
+			Number:    iss.Number,
+			Title:     iss.Title,
+			URL:       iss.URL,
+			UpdatedAt: iss.UpdatedAt,
+		})
+	}
+
+	node.appendRecentBranches(&snap, cutoff)
+	return snap
+}
+
+func (node *graphqlRepoNode) appendRecentBranches(snap *domain.RepoPeerSnapshot, cutoff time.Time) {
+	for _, ref := range node.Refs.Nodes {
+		if ref.Name == "" || ref.Name == snap.DefaultBranch || ref.Target == nil {
+			continue
+		}
+		if ref.Target.CommittedDate == "" {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339, ref.Target.CommittedDate)
+		if err != nil {
+			continue
+		}
+		if ts.Before(cutoff) {
+			continue
+		}
+		author := ""
+		if ref.Target.Author != nil {
+			if ref.Target.Author.User != nil && ref.Target.Author.User.Login != "" {
+				author = ref.Target.Author.User.Login
+			} else {
+				author = ref.Target.Author.Name
+			}
+		}
+		snap.RecentBranches = append(snap.RecentBranches, domain.RecentBranch{
+			Repo:          snap.Repo,
+			Name:          ref.Name,
+			CommitOID:     ref.Target.OID,
+			CommittedDate: ref.Target.CommittedDate,
+			Author:        author,
+		})
+	}
+}
+
+func (resp graphqlPeerResponse) splitErrors() (map[string]string, []string) {
+	aliasErrors := make(map[string]string)
+	var topLevelErrors []string
+	for _, gqlErr := range resp.Errors {
+		msg := strings.TrimSpace(gqlErr.Message)
+		if msg == "" {
+			continue
+		}
+		if len(gqlErr.Path) > 0 {
+			if alias, ok := gqlErr.Path[0].(string); ok {
+				if _, exists := aliasErrors[alias]; !exists {
+					aliasErrors[alias] = msg
+				}
+				continue
+			}
+		}
+		topLevelErrors = append(topLevelErrors, msg)
+	}
+	return aliasErrors, topLevelErrors
 }

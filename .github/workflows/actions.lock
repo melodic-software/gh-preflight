@@ -8,6 +8,9 @@ workflows:
     '.github/workflows/on-command-label.yml': []
     '.github/workflows/on-gardening-schedule.yml': []
     '.github/workflows/on-issue-triage.yml': []
+    '.github/workflows/on-pull-request-review.yml': []
+    '.github/workflows/on-pull-request-unblock.yml': []
+    '.github/workflows/on-red-main-recovery.yml': []
     '.github/workflows/on-work-admission.yml': []
     '.github/workflows/on-work-implement.yml': []
     '.github/workflows/pr-check-contract.yml':
@@ -16,7 +19,7 @@ workflows:
         - 'actions/checkout@v7'
         - 'actions/setup-go@v7'
         - 'golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
-    '.github/workflows/release.yml':
+    '.github/workflows/release-publish-binaries.yml':
         - 'actions/checkout@v7'
         - 'cli/gh-extension-precompile@76961aa3bd1123d0a6fd42d0a41aca0696937c39'
 dependencies:
@@ -62,6 +65,6 @@ dependencies:
         repo_id: 232539879
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-e4204dd8aad500066c620af9616dc44fdce740af'
+        commit: 'sha1-c3853f46755ade877c901c9cffb7b00c8e0529cb'
         owner_id: 58273638
         repo_id: 1277198087

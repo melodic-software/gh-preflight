@@ -40,6 +40,10 @@ func NormalizeRepoSlug(raw string) (host string, ownerRepo string, ok bool) {
 		s = right
 	}
 
+	return normalizeRepoPath(host, s)
+}
+
+func normalizeRepoPath(host, s string) (string, string, bool) {
 	s = strings.TrimPrefix(s, "/")
 	s = strings.TrimSuffix(s, "/")
 	s = strings.TrimSuffix(s, ".git")

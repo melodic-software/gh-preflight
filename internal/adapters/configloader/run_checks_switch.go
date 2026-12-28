@@ -47,6 +47,12 @@ type runChecksFile struct {
 	EditorconfigExclude string       `json:"editorconfigExclude,omitempty"`
 	Shellcheck          *checkSwitch `json:"shellcheck,omitempty"`
 	Shfmt               *checkSwitch `json:"shfmt,omitempty"`
+	Yamllint            *checkSwitch `json:"yamllint,omitempty"`
+	YamllintMode        string       `json:"yamllintMode,omitempty"`
+	Tombi               *checkSwitch `json:"tombi,omitempty"`
+	TombiMode           string       `json:"tombiMode,omitempty"`
+	Hadolint            *checkSwitch `json:"hadolint,omitempty"`
+	HadolintMode        string       `json:"hadolintMode,omitempty"`
 }
 
 func (r *runChecksFile) toDomain() *domain.AutomationRunChecksPolicy {
@@ -68,5 +74,11 @@ func (r *runChecksFile) toDomain() *domain.AutomationRunChecksPolicy {
 		EditorconfigExclude: strings.TrimSpace(r.EditorconfigExclude),
 		Shellcheck:          boolPtr(r.Shellcheck),
 		Shfmt:               boolPtr(r.Shfmt),
+		Yamllint:            boolPtr(r.Yamllint),
+		YamllintMode:        r.YamllintMode,
+		Tombi:               boolPtr(r.Tombi),
+		TombiMode:           r.TombiMode,
+		Hadolint:            boolPtr(r.Hadolint),
+		HadolintMode:        r.HadolintMode,
 	}
 }

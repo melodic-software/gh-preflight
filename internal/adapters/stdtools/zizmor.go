@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -32,6 +33,7 @@ var (
 		".github/zizmor.yaml",
 		".github/zizmor.yml",
 	}
+	zizmorLocalConfigCandidates = []string{".github/zizmor-local.yaml"}
 )
 
 // ZizmorProvider runs offline GitHub Actions security audits via `zizmor --offline`.
@@ -113,7 +115,11 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 		return nil, nil
 	}
 
-	configPath, cleanup, prepErr := prepareZizmorConfig(p.BaselineConfig, resolveRepoZizmorConfig(repoCtx.RepoRoot))
+	configPath, cleanup, prepErr := prepareZizmorConfig(
+		p.BaselineConfig,
+		firstExistingFile(repoCtx.RepoRoot, zizmorConfigCandidates),
+		firstExistingFile(repoCtx.RepoRoot, zizmorLocalConfigCandidates),
+	)
 	if prepErr != nil {
 		return []domain.Diagnostic{
 			{
@@ -182,8 +188,8 @@ func ParseZizmorJSON(stdout string) ([]domain.Diagnostic, bool) {
 	return diags, true
 }
 
-func resolveRepoZizmorConfig(repoRoot string) string {
-	for _, candidate := range zizmorConfigCandidates {
+func firstExistingFile(repoRoot string, candidates []string) string {
+	for _, candidate := range candidates {
 		full := filepath.Join(repoRoot, filepath.FromSlash(candidate))
 		if _, err := os.Stat(full); err == nil {
 			return full
@@ -196,35 +202,38 @@ func resolveRepoZizmorConfig(repoRoot string) string {
 // config on top of the baseline. It writes a temporary file only when the two have to be
 // joined, or when `#<selector>` entries inside `rules.<rule>.ignore` (for example
 // `workflow.yml#job.step`) have to be cut to the form zizmor accepts (`workflow.yml`).
-func prepareZizmorConfig(baselinePath string, repoPath string) (string, func(), error) {
+func prepareZizmorConfig(baselinePath string, repoPaths ...string) (string, func(), error) {
 	noop := func() {}
 	baselinePath = strings.TrimSpace(baselinePath)
-	repoPath = strings.TrimSpace(repoPath)
+	repoPaths = slices.DeleteFunc(slices.Clone(repoPaths), func(path string) bool { return path == "" })
 
-	if baselinePath == "" {
-		return prepareSingleZizmorConfig(repoPath)
+	if baselinePath == "" && len(repoPaths) == 0 {
+		return "", noop, nil
 	}
-	baseline, err := readZizmorConfig(baselinePath)
+	if baselinePath == "" && len(repoPaths) == 1 {
+		return prepareSingleZizmorConfig(repoPaths[0])
+	}
+	joined, err := readZizmorConfig(baselinePath)
 	if err != nil {
 		return "", noop, fmt.Errorf("baseline policy: %w", err)
 	}
-	own, err := readZizmorConfig(repoPath)
-	if err != nil {
-		return "", noop, fmt.Errorf("repository config: %w", err)
+	for _, path := range repoPaths {
+		own, err := readZizmorConfig(path)
+		if err != nil {
+			return "", noop, fmt.Errorf("repository config: %w", err)
+		}
+		joined = joinZizmorConfigs(joined, own)
 	}
-	var joined yaml.Node
-	if err := joined.Encode(joinZizmorConfigs(baseline, own)); err != nil {
+	var encoded yaml.Node
+	if err := encoded.Encode(joined); err != nil {
 		return "", noop, fmt.Errorf("encode joined zizmor config: %w", err)
 	}
-	normalizeZizmorIgnoreSelectors(&joined)
-	return writeZizmorConfig(&joined)
+	normalizeZizmorIgnoreSelectors(&encoded)
+	return writeZizmorConfig(&encoded)
 }
 
 func prepareSingleZizmorConfig(configPath string) (string, func(), error) {
 	noop := func() {}
-	if configPath == "" {
-		return "", noop, nil
-	}
 	// zizmor itself reports a config that cannot be read.
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
@@ -390,8 +399,5 @@ func mapZizmorSeverity(raw string) domain.Severity {
 }
 
 func (p *ZizmorProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return "zizmor"
+	return cmp.Or(p.Binary, "zizmor")
 }

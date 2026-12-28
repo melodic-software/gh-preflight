@@ -23,16 +23,7 @@ func TestWorkItemClientOperations(t *testing.T) {
 	client := &githubcli.WorkItemClient{
 		Runner: func(_ context.Context, _ string, args []string, stdin []byte) ([]byte, []byte, error) {
 			calls = append(calls, recordedCall{args: append([]string(nil), args...), stdin: string(stdin)})
-			switch {
-			case len(args) >= 4 && args[0] == "api" && args[2] == "POST" && strings.HasSuffix(args[3], "/issues"):
-				return []byte(`{"id":9001,"number":42,"html_url":"https://github.com/acme/widget/issues/42"}`), nil, nil
-			case len(args) >= 2 && args[0] == "api" && strings.HasSuffix(args[1], "/issues/7"):
-				return []byte(`{"id":7001,"number":7,"html_url":"https://github.com/acme/widget/issues/7"}`), nil, nil
-			case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "orgs/acme/issue-fields"):
-				return []byte(`[{"id":501,"name":"Priority","data_type":"single_select","options":[{"id":601,"name":"High"}]}]`), nil, nil
-			default:
-				return []byte(`{}`), nil, nil
-			}
+			return workItemResponse(args)
 		},
 	}
 
@@ -47,23 +38,12 @@ func TestWorkItemClientOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateIssue error: %v", err)
 	}
-	if created.ID != 9001 || created.Number != 42 || created.URL != "https://github.com/acme/widget/issues/42" {
-		t.Fatalf("unexpected CreatedIssue: %+v", created)
-	}
-	var createPayload map[string]any
-	if err := json.Unmarshal([]byte(calls[0].stdin), &createPayload); err != nil {
-		t.Fatalf("invalid create payload JSON: %v", err)
-	}
-	if createPayload["type"] != "Feature" {
-		t.Fatalf("expected native type 'Feature', got %v", createPayload["type"])
-	}
+	assertIssueCreated(t, created, calls[0].stdin)
 
 	if err := client.LinkSubIssue(ctx, "acme/widget", 10, 9001); err != nil {
 		t.Fatalf("LinkSubIssue error: %v", err)
 	}
-	if !strings.Contains(calls[1].stdin, `"sub_issue_id":9001`) {
-		t.Fatalf("unexpected sub_issue payload: %s", calls[1].stdin)
-	}
+	assertPayloadContains(t, calls[1].stdin, `"sub_issue_id":9001`)
 
 	blocker, err := client.GetIssue(ctx, "acme/widget", 7)
 	if err != nil || blocker.ID != 7001 {
@@ -73,26 +53,20 @@ func TestWorkItemClientOperations(t *testing.T) {
 	if err := client.LinkBlockedBy(ctx, "acme/widget", 42, 7001); err != nil {
 		t.Fatalf("LinkBlockedBy error: %v", err)
 	}
-	if !strings.Contains(calls[3].stdin, `"issue_id":7001`) {
-		t.Fatalf("unexpected blocked_by payload: %s", calls[3].stdin)
-	}
+	assertPayloadContains(t, calls[3].stdin, `"issue_id":7001`)
 
 	fields, err := client.ListOrgIssueFields(ctx, "", "acme")
 	if err != nil {
 		t.Fatalf("ListOrgIssueFields error: %v", err)
 	}
-	if len(fields) != 1 || fields[0].ID != 501 || len(fields[0].Options) != 1 || fields[0].Options[0].Name != "High" {
-		t.Fatalf("unexpected fields: %+v", fields)
-	}
+	assertPriorityField(t, fields)
 
 	if err := client.SetIssueFieldValues(ctx, "acme/widget", 42, []domain.IssueFieldValue{
 		{FieldID: 501, FieldName: "Priority", OptionID: 601, Value: "High"},
 	}); err != nil {
 		t.Fatalf("SetIssueFieldValues error: %v", err)
 	}
-	if !strings.Contains(calls[5].stdin, `"field_id":501`) || !strings.Contains(calls[5].stdin, `"value":"High"`) {
-		t.Fatalf("unexpected issue-field-values payload: %s", calls[5].stdin)
-	}
+	assertPayloadContains(t, calls[5].stdin, `"field_id":501`, `"value":"High"`)
 
 	if err := client.AttachArtifact(ctx, "acme/widget", 42, domain.IssueArtifactSpec{
 		Name: "spec",
@@ -103,6 +77,40 @@ func TestWorkItemClientOperations(t *testing.T) {
 	wantArtifactArgs := []string{"issue", "artifact", "create", "42", "--body-file", "/tmp/spec.md", "--name", "spec", "-R", "acme/widget"}
 	if !reflect.DeepEqual(calls[6].args, wantArtifactArgs) {
 		t.Fatalf("artifact args = %v, want %v", calls[6].args, wantArtifactArgs)
+	}
+}
+
+func assertPriorityField(t *testing.T, fields []domain.OrgIssueField) {
+	t.Helper()
+	if len(fields) != 1 || fields[0].ID != 501 || len(fields[0].Options) != 1 || fields[0].Options[0].Name != "High" {
+		t.Fatalf("unexpected fields: %+v", fields)
+	}
+}
+
+func assertIssueCreated(t *testing.T, created domain.CreatedIssue, payload string) {
+	t.Helper()
+	if created.ID != 9001 || created.Number != 42 || created.URL != "https://github.com/acme/widget/issues/42" {
+		t.Fatalf("unexpected CreatedIssue: %+v", created)
+	}
+	var createPayload map[string]any
+	if err := json.Unmarshal([]byte(payload), &createPayload); err != nil {
+		t.Fatalf("invalid create payload JSON: %v", err)
+	}
+	if createPayload["type"] != "Feature" {
+		t.Fatalf("expected native type 'Feature', got %v", createPayload["type"])
+	}
+}
+
+func workItemResponse(args []string) ([]byte, []byte, error) {
+	switch {
+	case len(args) >= 4 && args[0] == "api" && args[2] == "POST" && strings.HasSuffix(args[3], "/issues"):
+		return []byte(`{"id":9001,"number":42,"html_url":"https://github.com/acme/widget/issues/42"}`), nil, nil
+	case len(args) >= 2 && args[0] == "api" && strings.HasSuffix(args[1], "/issues/7"):
+		return []byte(`{"id":7001,"number":7,"html_url":"https://github.com/acme/widget/issues/7"}`), nil, nil
+	case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "orgs/acme/issue-fields"):
+		return []byte(`[{"id":501,"name":"Priority","data_type":"single_select","options":[{"id":601,"name":"High"}]}]`), nil, nil
+	default:
+		return []byte(`{}`), nil, nil
 	}
 }
 
@@ -181,23 +189,23 @@ func TestDispatcherGetRepositoryMetadata(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	meta, err := d.GetRepositoryMetadata(ctx, "ghe.example/acme/private-app")
-	if err != nil {
-		t.Fatalf("GetRepositoryMetadata(private) error: %v", err)
-	}
-	if meta.ID != 424242 || meta.Visibility != "private" || !meta.Private {
-		t.Fatalf("unexpected meta: %+v", meta)
+	for _, tc := range []struct {
+		repo string
+		id   int64
+	}{
+		{"ghe.example/acme/private-app", 424242},
+		{"acme/legacy-priv", 525252},
+	} {
+		meta, err := d.GetRepositoryMetadata(ctx, tc.repo)
+		if err != nil {
+			t.Fatalf("GetRepositoryMetadata(%s) error: %v", tc.repo, err)
+		}
+		if meta.ID != tc.id || meta.Visibility != "private" || !meta.Private {
+			t.Fatalf("unexpected meta for %s: %+v", tc.repo, meta)
+		}
 	}
 	if !strings.Contains(strings.Join(calls[0], " "), "--hostname ghe.example") {
 		t.Fatalf("expected --hostname ghe.example in %v", calls[0])
-	}
-
-	legacy, err := d.GetRepositoryMetadata(ctx, "acme/legacy-priv")
-	if err != nil {
-		t.Fatalf("GetRepositoryMetadata(legacy) error: %v", err)
-	}
-	if legacy.ID != 525252 || legacy.Visibility != "private" || !legacy.Private {
-		t.Fatalf("unexpected legacy meta: %+v", legacy)
 	}
 
 	if _, err := d.GetRepositoryMetadata(ctx, "acme/missing"); err == nil {
@@ -212,18 +220,7 @@ func TestWorkItemClientAndDispatcherPreserveExplicitHostname(t *testing.T) {
 	var calls [][]string
 	runner := func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {
 		calls = append(calls, append([]string(nil), args...))
-		switch {
-		case len(args) >= 4 && args[0] == "api" && args[2] == "POST" && strings.HasSuffix(args[3], "/issues"):
-			return []byte(`{"id":9001,"number":42,"html_url":"https://ghe.example/team/project/issues/42"}`), nil, nil
-		case len(args) >= 2 && args[0] == "api" && strings.HasSuffix(args[1], "/issues/7"):
-			return []byte(`{"id":7001,"number":7,"html_url":"https://ghe.example/team/project/issues/7"}`), nil, nil
-		case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "orgs/team/issue-fields"):
-			return []byte(`[{"id":501,"name":"Priority","data_type":"single_select","options":[{"id":601,"name":"High"}]}]`), nil, nil
-		case len(args) >= 2 && args[0] == "api" && strings.Contains(args[1], "contents/automation.json"):
-			return []byte(`{"schemaVersion":1}`), nil, nil
-		default:
-			return []byte(`{}`), nil, nil
-		}
+		return enterpriseResponse(args)
 	}
 
 	ctx := context.Background()
@@ -271,6 +268,21 @@ func TestWorkItemClientAndDispatcherPreserveExplicitHostname(t *testing.T) {
 	}
 }
 
+func enterpriseResponse(args []string) ([]byte, []byte, error) {
+	switch {
+	case len(args) >= 4 && args[0] == "api" && args[2] == "POST" && strings.HasSuffix(args[3], "/issues"):
+		return []byte(`{"id":9001,"number":42,"html_url":"https://ghe.example/team/project/issues/42"}`), nil, nil
+	case len(args) >= 2 && args[0] == "api" && strings.HasSuffix(args[1], "/issues/7"):
+		return []byte(`{"id":7001,"number":7,"html_url":"https://ghe.example/team/project/issues/7"}`), nil, nil
+	case len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "orgs/team/issue-fields"):
+		return []byte(`[{"id":501,"name":"Priority","data_type":"single_select","options":[{"id":601,"name":"High"}]}]`), nil, nil
+	case len(args) >= 2 && args[0] == "api" && strings.Contains(args[1], "contents/automation.json"):
+		return []byte(`{"schemaVersion":1}`), nil, nil
+	default:
+		return []byte(`{}`), nil, nil
+	}
+}
+
 func TestWorkItemClientCheckArtifactSupport(t *testing.T) {
 	ctx := context.Background()
 
@@ -299,80 +311,9 @@ func TestWorkItemClientCheckArtifactSupport(t *testing.T) {
 }
 
 func TestDispatcherWatchRun(t *testing.T) {
-	t.Run("success on default host", func(t *testing.T) {
-		var gotArgs []string
-		var gotEnv []string
-		d := &githubcli.Dispatcher{
-			EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, extraEnv []string) ([]byte, []byte, error) {
-				gotArgs = append([]string(nil), args...)
-				gotEnv = append([]string(nil), extraEnv...)
-				return []byte("✓ Run Task (12345) completed with 'success'\n"), nil, nil
-			},
-		}
+	t.Run("success on default host", testWatchDefaultHost)
 
-		res, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
-			Repo:   "acme/widget",
-			RunID:  "12345",
-			RunURL: "https://github.com/acme/widget/actions/runs/12345",
-		})
-		if err != nil {
-			t.Fatalf("WatchRun error: %v", err)
-		}
-		wantArgs := []string{"run", "watch", "12345", "-R", "acme/widget", "--exit-status"}
-		if !reflect.DeepEqual(gotArgs, wantArgs) {
-			t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
-		}
-		if len(gotEnv) != 0 {
-			t.Fatalf("expected empty extraEnv for default host, got %v", gotEnv)
-		}
-		if res.Status != "completed" || res.Conclusion != "success" || res.ExitCode != 0 {
-			t.Fatalf("unexpected WatchRunResult: %+v", res)
-		}
-	})
-
-	t.Run("propagates GH_HOST and queries gh run view for authoritative conclusion on non-zero exit", func(t *testing.T) {
-		var calls [][]string
-		var envs [][]string
-		d := &githubcli.Dispatcher{
-			EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, extraEnv []string) ([]byte, []byte, error) {
-				calls = append(calls, append([]string(nil), args...))
-				envs = append(envs, append([]string(nil), extraEnv...))
-				if len(args) >= 2 && args[1] == "watch" {
-					return []byte("X Run Task (9988) completed with 'cancelled'\n"), nil, errors.New("exit status 1")
-				}
-				return []byte(`{"status":"completed","conclusion":"cancelled"}`), nil, nil
-			},
-		}
-
-		res, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
-			Repo:   "ghe.example/team/project",
-			RunID:  "9988",
-			RunURL: "https://ghe.example/team/project/actions/runs/9988",
-		})
-		if err != nil {
-			t.Fatalf("WatchRun returned unexpected error for completed non-zero run: %v", err)
-		}
-		if len(calls) != 2 {
-			t.Fatalf("expected 2 gh calls (watch + view), got %d: %v", len(calls), calls)
-		}
-		wantWatchArgs := []string{"run", "watch", "9988", "-R", "ghe.example/team/project", "--exit-status"}
-		if !reflect.DeepEqual(calls[0], wantWatchArgs) {
-			t.Fatalf("watch args = %v, want %v", calls[0], wantWatchArgs)
-		}
-		wantViewArgs := []string{"run", "view", "9988", "-R", "ghe.example/team/project", "--json", "status,conclusion"}
-		if !reflect.DeepEqual(calls[1], wantViewArgs) {
-			t.Fatalf("view args = %v, want %v", calls[1], wantViewArgs)
-		}
-		wantEnv := []string{"GH_HOST=ghe.example"}
-		for i, env := range envs {
-			if !reflect.DeepEqual(env, wantEnv) {
-				t.Fatalf("call[%d] extraEnv = %v, want %v", i, env, wantEnv)
-			}
-		}
-		if res.Status != "completed" || res.Conclusion != "cancelled" || res.ExitCode != 1 {
-			t.Fatalf("unexpected WatchRunResult: %+v", res)
-		}
-	})
+	t.Run("propagates GH_HOST and queries gh run view for authoritative conclusion on non-zero exit", testWatchEnterpriseHost)
 
 	t.Run("returns error when gh run view fails or reports non-completed status", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -471,4 +412,91 @@ func TestDispatcherWatchRun(t *testing.T) {
 			})
 		}
 	})
+}
+
+func assertPayloadContains(t *testing.T, payload string, fragments ...string) {
+	t.Helper()
+	for _, fragment := range fragments {
+		if !strings.Contains(payload, fragment) {
+			t.Fatalf("missing %s in payload: %s", fragment, payload)
+		}
+	}
+}
+
+func testWatchDefaultHost(t *testing.T) {
+	var gotArgs []string
+	var gotEnv []string
+	d := &githubcli.Dispatcher{
+		EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, extraEnv []string) ([]byte, []byte, error) {
+			gotArgs = append([]string(nil), args...)
+			gotEnv = append([]string(nil), extraEnv...)
+			return []byte("✓ Run Task (12345) completed with 'success'\n"), nil, nil
+		},
+	}
+
+	res, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+		Repo:   "acme/widget",
+		RunID:  "12345",
+		RunURL: "https://github.com/acme/widget/actions/runs/12345",
+	})
+	if err != nil {
+		t.Fatalf("WatchRun error: %v", err)
+	}
+	wantArgs := []string{"run", "watch", "12345", "-R", "acme/widget", "--exit-status"}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+	}
+	if len(gotEnv) != 0 {
+		t.Fatalf("expected empty extraEnv for default host, got %v", gotEnv)
+	}
+	assertWatchCompleted(t, res, "success", 0)
+}
+
+func testWatchEnterpriseHost(t *testing.T) {
+	var calls [][]string
+	var envs [][]string
+	d := &githubcli.Dispatcher{
+		EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, extraEnv []string) ([]byte, []byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			envs = append(envs, append([]string(nil), extraEnv...))
+			if len(args) >= 2 && args[1] == "watch" {
+				return []byte("X Run Task (9988) completed with 'cancelled'\n"), nil, errors.New("exit status 1")
+			}
+			return []byte(`{"status":"completed","conclusion":"cancelled"}`), nil, nil
+		},
+	}
+
+	res, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+		Repo:   "ghe.example/team/project",
+		RunID:  "9988",
+		RunURL: "https://ghe.example/team/project/actions/runs/9988",
+	})
+	if err != nil {
+		t.Fatalf("WatchRun returned unexpected error for completed non-zero run: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 gh calls (watch + view), got %d: %v", len(calls), calls)
+	}
+	wantWatchArgs := []string{"run", "watch", "9988", "-R", "ghe.example/team/project", "--exit-status"}
+	if !reflect.DeepEqual(calls[0], wantWatchArgs) {
+		t.Fatalf("watch args = %v, want %v", calls[0], wantWatchArgs)
+	}
+	wantViewArgs := []string{"run", "view", "9988", "-R", "ghe.example/team/project", "--json", "status,conclusion"}
+	if !reflect.DeepEqual(calls[1], wantViewArgs) {
+		t.Fatalf("view args = %v, want %v", calls[1], wantViewArgs)
+	}
+	wantEnv := []string{"GH_HOST=ghe.example"}
+	for i, env := range envs {
+		if !reflect.DeepEqual(env, wantEnv) {
+			t.Fatalf("call[%d] extraEnv = %v, want %v", i, env, wantEnv)
+		}
+	}
+	assertWatchCompleted(t, res, "cancelled", 1)
+}
+
+func assertWatchCompleted(t *testing.T, res domain.WatchRunResult, conclusion string, code int) {
+	t.Helper()
+	if res.Status != "completed" || res.Conclusion != conclusion || res.ExitCode != code {
+		t.Fatalf("unexpected WatchRunResult: %+v", res)
+	}
 }

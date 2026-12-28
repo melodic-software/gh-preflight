@@ -82,45 +82,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 		providers = deps.BuildProvider(cfg, repoCtx)
 	}
 
-	onlySet := toSet(opts.Only)
-	skipSet := toSet(opts.Skip)
-	disabledSet := toSet(cfg.DefaultDisabled)
-	repoTrusted := workdir.IsRepoTrusted(repoCtx.RepoRoot, repoCtx.TrustRepoProviders, repoCtx.TrustedRepos)
-
-	var trustDiags []domain.Diagnostic
-	selected := make([]domain.CheckProvider, 0, len(providers))
-	for _, provider := range providers {
-		desc := provider.Descriptor()
-		if _, skipped := skipSet[desc.ID]; skipped {
-			continue
-		}
-		if len(onlySet) > 0 {
-			if _, ok := onlySet[desc.ID]; !ok {
-				continue
-			}
-		} else {
-			if !supportsProfile(desc.Profiles, profile) {
-				continue
-			}
-			if _, disabled := disabledSet[desc.ID]; disabled {
-				if isSetUpByOperator(desc) && !repoTrusted {
-					// Fail closed: an untrusted repo-local .preflight.json cannot silently
-					// disable user-config or env-registered providers. Keep the provider active
-					// and record a blocking diagnostic.
-					trustDiags = append(trustDiags, domain.Diagnostic{
-						CheckID:     desc.ID,
-						Rule:        domain.RuleUntrustedDisabledCheck,
-						Severity:    domain.SeverityError,
-						Message:     fmt.Sprintf("Refused to allow untrusted repo-local .preflight.json to disable %s provider %q (not in trustedRepos and --trust-repo-providers not set).", desc.Source, desc.ID),
-						Remediation: fmt.Sprintf("Add %q to `trustedRepos` in user config, pass `--trust-repo-providers` (or set `GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1`), or pass `--skip %s` explicitly.", cfg.RepoRoot, desc.ID),
-					})
-				} else {
-					continue
-				}
-			}
-		}
-		selected = append(selected, provider)
-	}
+	selected, trustDiags := selectProviders(providers, cfg, repoCtx, opts)
 
 	runStarted := time.Now()
 	results := make([]domain.CheckResult, len(selected))
@@ -173,6 +135,49 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 		Results:        results,
 		Diagnostics:    allDiags,
 	}, nil
+}
+
+func selectProviders(providers []domain.CheckProvider, cfg domain.PreflightConfig, repoCtx domain.RepoContext, opts Options) ([]domain.CheckProvider, []domain.Diagnostic) {
+	onlySet := toSet(opts.Only)
+	skipSet := toSet(opts.Skip)
+	disabledSet := toSet(cfg.DefaultDisabled)
+	repoTrusted := workdir.IsRepoTrusted(repoCtx.RepoRoot, repoCtx.TrustRepoProviders, repoCtx.TrustedRepos)
+
+	var trustDiags []domain.Diagnostic
+	selected := make([]domain.CheckProvider, 0, len(providers))
+	for _, provider := range providers {
+		desc := provider.Descriptor()
+		if _, skipped := skipSet[desc.ID]; skipped {
+			continue
+		}
+		if len(onlySet) > 0 {
+			if _, ok := onlySet[desc.ID]; !ok {
+				continue
+			}
+		} else {
+			if !supportsProfile(desc.Profiles, repoCtx.Profile) {
+				continue
+			}
+			if _, disabled := disabledSet[desc.ID]; disabled {
+				if isSetUpByOperator(desc) && !repoTrusted {
+					// Fail closed: an untrusted repo-local .preflight.json cannot silently
+					// disable user-config or env-registered providers. Keep the provider active
+					// and record a blocking diagnostic.
+					trustDiags = append(trustDiags, domain.Diagnostic{
+						CheckID:     desc.ID,
+						Rule:        domain.RuleUntrustedDisabledCheck,
+						Severity:    domain.SeverityError,
+						Message:     fmt.Sprintf("Refused to allow untrusted repo-local .preflight.json to disable %s provider %q (not in trustedRepos and --trust-repo-providers not set).", desc.Source, desc.ID),
+						Remediation: fmt.Sprintf("Add %q to `trustedRepos` in user config, pass `--trust-repo-providers` (or set `GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1`), or pass `--skip %s` explicitly.", cfg.RepoRoot, desc.ID),
+					})
+				} else {
+					continue
+				}
+			}
+		}
+		selected = append(selected, provider)
+	}
+	return selected, trustDiags
 }
 
 func isSetUpByOperator(desc domain.ProviderDescriptor) bool {
