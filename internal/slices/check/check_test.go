@@ -160,6 +160,70 @@ func TestCheckParallelDispatchAndCapabilityDegradation(t *testing.T) {
 	}
 }
 
+func TestCheckSeparatesUnverifiedChecksFromFindings(t *testing.T) {
+	stub := func(id string) stubProvider {
+		return stubProvider{
+			desc:  domain.ProviderDescriptor{ID: id, Profiles: []domain.Profile{domain.ProfileFast}},
+			probe: domain.CapabilityProbe{Available: true},
+		}
+	}
+	slow, warns, fails := stub("slow"), stub("warns"), stub("fails")
+	slow.runErr = &domain.UnverifiedError{Reason: "timed out after 1s, not checked", Remediation: "run again"}
+	warns.diags = []domain.Diagnostic{{CheckID: "warns", Severity: domain.SeverityWarning, Message: "advice"}}
+	fails.diags = []domain.Diagnostic{{CheckID: "fails", Severity: domain.SeverityError, Message: "defect"}}
+
+	for _, tc := range []struct {
+		name      string
+		providers []domain.CheckProvider
+		wantCode  int
+		wantText  string
+	}{
+		{"no finding", []domain.CheckProvider{slow, stub("passes"), warns}, domain.ExitUnverified, "gh-preflight check: unverified ("},
+		{"a finding wins", []domain.CheckProvider{slow, fails}, domain.ExitFindings, "gh-preflight check: failed ("},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(args ...string) (int, string) {
+				var stdout, stderr bytes.Buffer
+				code := check.RunCLI(context.Background(), args, check.CommandDeps{
+					Describer:     stubDescriber{cfg: domain.PreflightConfig{RepoRoot: "/tmp/repo"}},
+					Detector:      stubDetector{changed: []string{"main.go"}},
+					BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return tc.providers },
+					Renderer:      renderer.New(),
+					Stdout:        &stdout,
+					Stderr:        &stderr,
+					WorkDir:       "/tmp/repo",
+				})
+				return code, stdout.String()
+			}
+
+			code, text := run("--changed")
+			if code != tc.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tc.wantCode)
+			}
+			for _, want := range []string{tc.wantText, "  [unverified] slow (timed out after 1s, not checked)\n    fix: run again\n"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q in:\n%s", want, text)
+				}
+			}
+
+			code, raw := run("--changed", "--json")
+			var summary domain.RunSummary
+			if err := json.Unmarshal([]byte(raw), &summary); err != nil {
+				t.Fatal(err)
+			}
+			unverified := domain.UnverifiedResults(summary.Results)
+			if code != tc.wantCode || summary.OK || len(unverified) != 1 || unverified[0].CheckID != "slow" {
+				t.Errorf("code=%d ok=%t unverified=%+v", code, summary.OK, unverified)
+			}
+			for _, d := range summary.Diagnostics {
+				if d.CheckID == "slow" {
+					t.Errorf("unverified check must not appear as a finding: %+v", d)
+				}
+			}
+		})
+	}
+}
+
 func TestExecuteEmitsAdvisoryWarningWhenLatencyBudgetExceeded(t *testing.T) {
 	cfg := domain.PreflightConfig{
 		RepoRoot: "/tmp/repo",

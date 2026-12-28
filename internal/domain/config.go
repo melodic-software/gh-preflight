@@ -177,10 +177,11 @@ type DescribeReport struct {
 
 // PullRequestCheckReport is the output model for `gh preflight pr`.
 type PullRequestCheckReport struct {
-	SchemaVersion string       `json:"schemaVersion"`
-	OK            bool         `json:"ok"`
-	RepoRoot      string       `json:"repoRoot,omitempty"`
-	Diagnostics   []Diagnostic `json:"diagnostics"`
+	SchemaVersion string        `json:"schemaVersion"`
+	OK            bool          `json:"ok"`
+	RepoRoot      string        `json:"repoRoot,omitempty"`
+	Diagnostics   []Diagnostic  `json:"diagnostics"`
+	Unverified    []CheckResult `json:"unverified,omitempty"`
 }
 
 // PullRequestScaffoldReport is the output model for `gh preflight pr scaffold`.

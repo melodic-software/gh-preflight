@@ -227,13 +227,20 @@ func (r *Renderer) RenderPRCheck(w io.Writer, report domain.PullRequestCheckRepo
 	if asJSON {
 		return writeJSON(w, report)
 	}
-	if len(report.Diagnostics) == 0 {
+	if len(report.Diagnostics) == 0 && len(report.Unverified) == 0 {
 		_, err := io.WriteString(w, "gh-preflight pr: ok (0 findings)\n")
 		return err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "gh-preflight pr: %d finding(s)\n", len(report.Diagnostics))
+	fmt.Fprintf(&b, "gh-preflight pr: %d finding(s)", len(report.Diagnostics))
+	if len(report.Unverified) > 0 {
+		fmt.Fprintf(&b, ", %d unverified check(s)", len(report.Unverified))
+	}
+	b.WriteByte('\n')
 	writeDiagnostics(&b, report.Diagnostics)
+	for _, res := range report.Unverified {
+		writeUnverified(&b, res)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -261,8 +268,13 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 			scope = fmt.Sprintf("changed files (base: %s)", summary.BaseRef)
 		}
 	}
-	status := "ok"
-	if !summary.OK {
+	var status string
+	switch domain.CheckExitCode(summary.Diagnostics, summary.Results) {
+	case domain.ExitOK:
+		status = "ok"
+	case domain.ExitUnverified:
+		status = "unverified"
+	default:
 		status = "failed"
 	}
 	timing := fmt.Sprintf(", total=%dms", summary.DurationMs)
@@ -279,6 +291,8 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 			fmt.Fprintf(&b, "  [fail] %s (%d finding(s), %dms)\n", res.CheckID, len(res.Diagnostics), res.DurationMs)
 		case domain.StatusSkipped:
 			fmt.Fprintf(&b, "  [skip] %s (%s)\n", res.CheckID, res.Reason)
+		case domain.StatusUnverified:
+			writeUnverified(&b, res)
 		}
 	}
 
@@ -514,6 +528,13 @@ func writeWatchResult(b *strings.Builder, report domain.DispatchReport) {
 		fmt.Fprintf(b, ", duration=%dms", report.DurationMs)
 	}
 	b.WriteByte('\n')
+}
+
+func writeUnverified(b *strings.Builder, res domain.CheckResult) {
+	fmt.Fprintf(b, "  [unverified] %s (%s)\n", res.CheckID, res.Reason)
+	if res.Remediation != "" {
+		fmt.Fprintf(b, "    fix: %s\n", res.Remediation)
+	}
 }
 
 func writeDiagnostics(b *strings.Builder, diags []domain.Diagnostic) {

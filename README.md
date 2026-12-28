@@ -112,6 +112,10 @@ Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent c
 
 Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for a 3-second local hook budget) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
 
+Exit codes: `0` nothing blocks, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but an external provider timed out.
+
+An external provider that exceeds its `timeoutSeconds` is `unverified`: neither a pass nor a finding. In `--json` output, `ok` is `false`, and that check's entry in `results` has `"status": "unverified"`, a `reason` and a `remediation`. The built-in `running-service-rules` check is different: without an answer it [warns and passes](#configuration--external-providers-preflightproviderv1).
+
 ### `gh preflight pr create`
 
 Drop-in wrapper around `gh pr create`:
@@ -120,7 +124,7 @@ Drop-in wrapper around `gh pr create`:
 gh preflight pr create [-C <dir>] [--scaffold] [gh pr create flags...]
 ```
 
-Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. Pass `--scaffold` to emit the repository's contract-compliant PR body skeleton (or combine `--scaffold --editor` to open an interactive editor pre-populated with the scaffold). When `-R`/`--repo` targets a different repository than the current checkout, local git diff checks are skipped and the target repository's contract is loaded remotely instead of applying the current directory's contract. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding), `-C <dir>`, `--repo-dir <dir>`, and `--help` passthrough.
+Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. A finding (exit `1`) or an unverified check (exit `3`) stops it. Pass `--scaffold` to emit the repository's contract-compliant PR body skeleton (or combine `--scaffold --editor` to open an interactive editor pre-populated with the scaffold). When `-R`/`--repo` targets a different repository than the current checkout, local git diff checks are skipped and the target repository's contract is loaded remotely instead of applying the current directory's contract. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding), `-C <dir>`, `--repo-dir <dir>`, and `--help` passthrough.
 
 ### `gh preflight issue`
 
@@ -276,7 +280,7 @@ The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Cha
   }
   ```
 
-- Exit `0`: clean or advisory diagnostics; exit `1`: blocking findings; exit `2` or invalid payload: fail-closed provider error.
+- Exit `0`: clean or advisory diagnostics; exit `1`: blocking findings; exit `2` or invalid payload: fail-closed provider error. A provider that exceeds `timeoutSeconds` is reported as `unverified`, not as a finding.
 
 **Security boundary:** External providers declared in user config or `GH_PREFLIGHT_PROVIDERS` are trusted. External providers declared inside a repository's `.preflight.json` are **never executed** unless the repository is listed in `trustedRepos`, `--trust-repo-providers` is passed, or `GH_PREFLIGHT_TRUST_REPO_PROVIDERS` is set to a truthy value (`1`, `true`, or `yes`) — honored consistently across `describe`, `check`, and `pr create` (failing closed with a diagnostic explaining why). Untrusted repository `.preflight.json` `disabledChecks` entries also cannot silently disable user-config or `GH_PREFLIGHT_PROVIDERS` providers (failing closed while keeping those providers active).
 

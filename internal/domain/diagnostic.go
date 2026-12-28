@@ -7,6 +7,7 @@ const (
 	ExitOK          = 0
 	ExitFindings    = 1
 	ExitConfigError = 2
+	ExitUnverified  = 3
 )
 
 // SchemaVersionExternalProvider is the wire protocol version for external providers.
@@ -28,9 +29,10 @@ const (
 type CheckStatus string
 
 const (
-	StatusPassed  CheckStatus = "passed"
-	StatusFailed  CheckStatus = "failed"
-	StatusSkipped CheckStatus = "skipped"
+	StatusPassed     CheckStatus = "passed"
+	StatusFailed     CheckStatus = "failed"
+	StatusSkipped    CheckStatus = "skipped"
+	StatusUnverified CheckStatus = "unverified"
 )
 
 // Profile selects the cost/depth tier of checks to run.
@@ -70,6 +72,15 @@ type CapabilityUnavailableError struct {
 }
 
 func (e *CapabilityUnavailableError) Error() string {
+	return e.Reason
+}
+
+type UnverifiedError struct {
+	Reason      string
+	Remediation string
+}
+
+func (e *UnverifiedError) Error() string {
 	return e.Reason
 }
 
@@ -168,6 +179,27 @@ func HasBlockingDiagnostics(diags []Diagnostic) bool {
 		}
 	}
 	return false
+}
+
+func UnverifiedResults(results []CheckResult) []CheckResult {
+	var unverified []CheckResult
+	for _, r := range results {
+		if r.Status == StatusUnverified {
+			unverified = append(unverified, r)
+		}
+	}
+	return unverified
+}
+
+func CheckExitCode(diags []Diagnostic, results []CheckResult) int {
+	switch {
+	case HasBlockingDiagnostics(diags):
+		return ExitFindings
+	case len(UnverifiedResults(results)) > 0:
+		return ExitUnverified
+	default:
+		return ExitOK
+	}
 }
 
 func severityRank(s Severity) int {

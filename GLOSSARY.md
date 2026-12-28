@@ -31,3 +31,7 @@ Avoid: listing CLI subcommands as surfaces; declare CLI participation as command
 ## Trust Boundary
 
 The fail-closed separation between trusted operator configuration and untrusted repository-local configuration. Providers declared by a repository never run and cannot silently disable trusted providers unless the operator explicitly trusts that repository; see [External Provider Manifest](README.md#external-provider-manifest-preflightproviderv1).
+
+## Unverified
+
+The outcome of an external check that timed out, or of a `peers` probe that gave no answer. It is neither a pass nor a finding. Distinct from a check skipped by a **Capability Probe**, which never started.
