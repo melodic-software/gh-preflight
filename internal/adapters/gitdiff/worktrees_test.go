@@ -10,22 +10,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-func runTestGit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=Test User",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=Test User",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
-	}
-	return string(out)
-}
-
 func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
@@ -45,28 +29,28 @@ func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *test
 		t.Fatal(err)
 	}
 
-	runTestGit(t, originDir, "init", "--bare", "--initial-branch=main")
-	runTestGit(t, root, "clone", originDir, mainDir)
+	RunTestGit(t, originDir, "init", "--bare", "--initial-branch=main")
+	RunTestGit(t, root, "clone", originDir, mainDir)
 	if err := os.WriteFile(filepath.Join(mainDir, "README.md"), []byte("# demo\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runTestGit(t, mainDir, "add", "README.md")
-	runTestGit(t, mainDir, "commit", "-m", "chore: init")
-	runTestGit(t, mainDir, "push", "-u", "origin", "main")
-	runTestGit(t, mainDir, "remote", "set-head", "origin", "main")
+	RunTestGit(t, mainDir, "add", "README.md")
+	RunTestGit(t, mainDir, "commit", "-m", "chore: init")
+	RunTestGit(t, mainDir, "push", "-u", "origin", "main")
+	RunTestGit(t, mainDir, "remote", "set-head", "origin", "main")
 
 	// Create two linked worktrees in a separate sibling directory (external worktree root).
-	runTestGit(t, mainDir, "worktree", "add", "--no-track", wtDirty, "-b", "feat/dirty", "origin/main")
+	RunTestGit(t, mainDir, "worktree", "add", "--no-track", wtDirty, "-b", "feat/dirty", "origin/main")
 	if err := os.WriteFile(filepath.Join(wtDirty, "uncommitted.txt"), []byte("wip\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	runTestGit(t, mainDir, "worktree", "add", "--no-track", wtAhead, "-b", "feat/ahead", "origin/main")
+	RunTestGit(t, mainDir, "worktree", "add", "--no-track", wtAhead, "-b", "feat/ahead", "origin/main")
 	if err := os.WriteFile(filepath.Join(wtAhead, "feature.txt"), []byte("done\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runTestGit(t, wtAhead, "add", "feature.txt")
-	runTestGit(t, wtAhead, "commit", "-m", "feat: ahead commit")
+	RunTestGit(t, wtAhead, "add", "feature.txt")
+	RunTestGit(t, wtAhead, "commit", "-m", "feat: ahead commit")
 
 	detector := NewGitChangeDetector()
 	entries, freshness, err := detector.InspectLocalWorktrees(context.Background(), mainDir)
