@@ -384,7 +384,6 @@ func (f dispatchFlags) prepareReport(ctx context.Context, deps CommandDeps, loca
 	}
 	diags := inputs.validatePolicies(validation, effectiveCapInput, localCfg.DispatchBindings)
 
-	// Base report shared by the blocked, dry-run, and dispatched outcomes.
 	return domain.DispatchReport{
 		SchemaVersion: domain.SchemaVersionOutput,
 		DryRun:        f.dryRun,

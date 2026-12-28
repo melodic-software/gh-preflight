@@ -525,7 +525,6 @@ func layerCheckPolicies(lower map[string]string, higher map[string]string) map[s
 	return layered
 }
 
-// resolveProviderDir returns the declared provider directory, or fallback when none is declared.
 func resolveProviderDir(declared string, fallback string) string {
 	if declared == "" {
 		return fallback
