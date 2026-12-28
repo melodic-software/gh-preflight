@@ -22,9 +22,9 @@ A check execution depth tier: `fast` for sub-3-second local hooks and `pr create
 
 The rules that a deployed service applies now to a configuration file it reads. They can be older than the newest published rules, so a file that is valid by the newest ones can still be refused.
 
-## Surface
+## Surfaces
 
-A repository concern area that a check provider inspects, such as workflows, code, docs, formatting, config, or security. Distinct from a **Command**, which names the CLI subcommand a check takes part in.
+The repository concern areas that a check provider inspects, such as workflows, code, docs, formatting, config, or security. Distinct from a **Command**, which names the CLI subcommand a check takes part in.
 
 Avoid: listing CLI subcommands as surfaces; declare CLI participation as commands.
 
