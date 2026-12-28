@@ -10,7 +10,6 @@ import (
 )
 
 func TestTombiProvider(t *testing.T) {
-	t.Parallel()
 	checkStaticProvider(t, stdtools.NewTombiProvider(), "tombi",
 		[]string{"a.toml", ".tombi.toml", "pyproject.toml", "nested/Cargo.toml"},
 		[]string{"a.TOML", "tombi.toml.bak", "Cargo.lock"})
@@ -35,7 +34,6 @@ exit 1`)
 }
 
 func TestTombiConfigStdin(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	configs := []string{"tombi.toml", ".tombi.toml", ".config/tombi.toml", "pyproject.toml"}
 	const prefix = "lint\n--offline\n--diagnostics-format\ngithub\n"

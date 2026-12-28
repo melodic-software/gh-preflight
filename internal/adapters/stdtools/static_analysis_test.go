@@ -109,7 +109,6 @@ func singleFinding(t *testing.T, p domain.CheckProvider, repo, file string) doma
 }
 
 func TestStaticAnalysisRequiresSharedPolicy(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	for _, p := range []*stdtools.StaticAnalysisProvider{stdtools.NewYamllintProvider(""), stdtools.NewHadolintProvider("")} {
 		name := "." + p.Descriptor().ID + ".yaml"
@@ -127,7 +126,6 @@ func TestStaticAnalysisRequiresSharedPolicy(t *testing.T) {
 }
 
 func TestStaticAnalysisScannerErrorsBlockEvenInAdvisoryMode(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	writeLintFile(t, repo, "bad.toml", "key = 1")
 	rc := domain.RepoContext{RepoRoot: repo, Checks: &domain.AutomationChecksPolicy{StaticAnalysis: &domain.StaticAnalysisPolicy{Mode: "advisory"}}}

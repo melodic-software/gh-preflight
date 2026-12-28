@@ -9,7 +9,6 @@ import (
 )
 
 func TestYamllintProvider(t *testing.T) {
-	t.Parallel()
 	checkStaticProvider(t, stdtools.NewYamllintProvider(""), "yamllint",
 		[]string{"data.yml", ".github/workflows/build.yaml", "src/vendor2/a.yml"},
 		[]string{"data.YML", "file.yaml.in", ".yamllint", "data.toml"})
@@ -34,7 +33,6 @@ func TestYamllintProvider(t *testing.T) {
 }
 
 func TestYamllintExclusionsAndWarnings(t *testing.T) {
-	t.Parallel()
 	repo := t.TempDir()
 	config := writeLintFile(t, t.TempDir(), ".yamllint.yaml", "extends: default")
 	p := stdtools.NewYamllintProvider(config)

@@ -8,7 +8,6 @@ import (
 )
 
 func TestHadolintProvider(t *testing.T) {
-	t.Parallel()
 	checkStaticProvider(t, stdtools.NewHadolintProvider(""), "hadolint",
 		[]string{"Dockerfile", "src/Dockerfile.dev", "app.Dockerfile", "build/app.dockerfile", "Dockerfile.ci.test"},
 		[]string{"dockerfile", "Containerfile", ".Dockerfile", "Dockerfile.", "foo.DOCKERFILE", "Dockerfile.dev/x", "fooDockerfile"})
