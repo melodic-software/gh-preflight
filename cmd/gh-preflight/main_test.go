@@ -64,6 +64,11 @@ func TestRootRouterCommands(t *testing.T) {
 		if !strings.Contains(out, `"schemaVersion": "gh-preflight.v1"`) {
 			t.Fatalf("unexpected describe output: %s", out)
 		}
+		for _, id := range []string{"yamllint", "tombi", "hadolint"} {
+			if !strings.Contains(out, `"id": "`+id+`"`) {
+				t.Errorf("describe missing built-in %s", id)
+			}
+		}
 	})
 
 	t.Run("pr validation via root router", func(t *testing.T) {

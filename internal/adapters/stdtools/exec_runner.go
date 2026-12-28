@@ -120,6 +120,7 @@ type batchToolSpec struct {
 	ExecRemediation string
 	FailRemediation string
 	SkipOnExitZero  bool
+	Stdin           []byte
 	BuildArgs       func(batch []string) []string
 	ParseOutput     func(out commandOutput) ([]domain.Diagnostic, bool)
 }
@@ -134,7 +135,13 @@ func runBatchedTool(
 	var diags []domain.Diagnostic
 	for start := 0; start < len(files); start += commandBatchSize {
 		end := min(start+commandBatchSize, len(files))
-		out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, spec.BuildArgs(files[start:end])...)
+		out, err := runCommandReq(ctx, commandRequest{
+			WorkDir: repoCtx.RepoRoot,
+			Env:     repoCtx.Env,
+			Bin:     bin,
+			Args:    spec.BuildArgs(files[start:end]),
+			Stdin:   spec.Stdin,
+		})
 		if err != nil {
 			return nil, &domain.CapabilityUnavailableError{
 				Reason:      domain.CapabilityReasonUnavailable + ": " + spec.ToolLabel + " could not be executed",

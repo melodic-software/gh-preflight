@@ -122,6 +122,9 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 			stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
 			stdtools.NewShellCheckProvider(),
 			stdtools.NewShfmtProvider(),
+			stdtools.NewYamllintProvider(cfg.CheckPolicies[domain.YamllintCheckID]),
+			stdtools.NewTombiProvider(),
+			stdtools.NewHadolintProvider(cfg.CheckPolicies[domain.HadolintCheckID]),
 			stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
 			stdtools.NewEditorConfigProvider(),
 		}

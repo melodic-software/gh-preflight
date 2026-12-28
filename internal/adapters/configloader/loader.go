@@ -90,11 +90,12 @@ type repoPreflightFile struct {
 
 type automationFile struct {
 	Checks struct {
-		PRContract          *prContractOverride `json:"prContract,omitempty"`
-		Languages           []string            `json:"languages,omitempty"`
-		PrePrCommand        string              `json:"prePrCommand,omitempty"`
-		AffectedTestCommand string              `json:"affectedTestCommand,omitempty"`
-		RunChecks           *runChecksFile      `json:"runChecks,omitempty"`
+		PRContract          *prContractOverride          `json:"prContract,omitempty"`
+		Languages           []string                     `json:"languages,omitempty"`
+		PrePrCommand        string                       `json:"prePrCommand,omitempty"`
+		AffectedTestCommand string                       `json:"affectedTestCommand,omitempty"`
+		RunChecks           *runChecksFile               `json:"runChecks,omitempty"`
+		StaticAnalysis      *domain.StaticAnalysisPolicy `json:"staticAnalysis,omitempty"`
 	} `json:"checks"`
 	Conventions struct {
 		SourceControl struct {
@@ -183,7 +184,7 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 	}
 
 	mergeEnvironment(&cfg, envCfg)
-	discoverMarkdownlintBaseline(&cfg)
+	l.discoverCheckPolicies(&cfg)
 	if err := validateExternalProviders(cfg.ExternalProviders); err != nil {
 		return domain.PreflightConfig{}, err
 	}
@@ -191,26 +192,6 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 		return domain.PreflightConfig{}, err
 	}
 	return cfg, nil
-}
-
-func discoverMarkdownlintBaseline(cfg *domain.PreflightConfig) {
-	if cfg.RepoRoot == "" || cfg.PRContractPolicy == "" || cfg.CheckPolicies[domain.MarkdownlintCheckID] != "" {
-		return
-	}
-	if _, err := os.Stat(filepath.Join(cfg.RepoRoot, domain.MarkdownlintConfigFile)); err != nil {
-		return
-	}
-	root, err := resolveEnclosingRepoRoot(filepath.Dir(cfg.PRContractPolicy))
-	if err != nil || root == cfg.RepoRoot {
-		return
-	}
-	base := filepath.Join(root, domain.MarkdownlintConfigFile)
-	if info, err := os.Lstat(base); err == nil && info.Mode().IsRegular() {
-		if cfg.CheckPolicies == nil {
-			cfg.CheckPolicies = make(map[string]string)
-		}
-		cfg.CheckPolicies[domain.MarkdownlintCheckID] = base
-	}
 }
 
 func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightConfig) error {
@@ -851,12 +832,13 @@ func buildAutomationConfig(auto *automationFile, source string) domain.Automatio
 	prePrCmd := strings.TrimSpace(auto.Checks.PrePrCommand)
 	affectedCmd := strings.TrimSpace(auto.Checks.AffectedTestCommand)
 	runChecks := auto.Checks.RunChecks.toDomain()
-	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" || runChecks != nil {
+	if len(langs) > 0 || prePrCmd != "" || affectedCmd != "" || runChecks != nil || auto.Checks.StaticAnalysis != nil {
 		result.Checks = &domain.AutomationChecksPolicy{
 			Languages:           langs,
 			PrePrCommand:        prePrCmd,
 			AffectedTestCommand: affectedCmd,
 			RunChecks:           runChecks,
+			StaticAnalysis:      auto.Checks.StaticAnalysis,
 		}
 	}
 	if auto.WorkTracking != nil {
