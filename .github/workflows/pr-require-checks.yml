@@ -48,10 +48,19 @@ jobs:
           - name: Cross-compile matrix
             run: bash scripts/build-cross-compile.sh
 
+  run-checks:
+    name: Run Checks
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@main
+    with:
+      options-json: '{"managed-files-guard":true}'
+
   ci-status:
     name: CI Status
     if: ${{ always() }}
-    needs: [test]
+    needs: [test, run-checks]
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
     cache-mode: none
@@ -63,3 +72,11 @@ jobs:
         run: |
           echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
           exit 1
+
+      # Why: advice until a run on main passes `Run Checks`. Then print `::error` and add `exit 1` to require it.
+      - name: Report shared checks
+        if: ${{ needs.run-checks.result != 'success' }}
+        env:
+          RUN_CHECKS_RESULT: ${{ needs.run-checks.result }}
+        run: |
+          echo "::warning title=Shared checks::Job 'run-checks' did not succeed (result: $RUN_CHECKS_RESULT). It does not block a merge yet. Fix: follow the errors in the Run Checks jobs."
