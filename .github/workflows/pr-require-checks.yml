@@ -50,7 +50,7 @@ jobs:
 
   run-checks:
     name: Run Checks
-    if: &shared-checks-required ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     permissions:
       contents: read
       pull-requests: read
@@ -66,8 +66,6 @@ jobs:
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
     cache-mode: none
-    env:
-      SHARED_CHECKS_REQUIRED: *shared-checks-required
     steps:
       - name: Verify test status
         if: ${{ needs.test.result != 'success' }}
@@ -79,9 +77,10 @@ jobs:
 
       - name: Verify shared checks
         if: >-
-          ${{ needs.run-checks.result == 'failure' ||
-              needs.run-checks.result == 'cancelled' ||
-              (needs.run-checks.result == 'skipped' && env.SHARED_CHECKS_REQUIRED == 'true') }}
+          ${{ needs.run-checks.result != 'success' &&
+              (needs.run-checks.result != 'skipped' ||
+                github.event_name == 'pull_request' ||
+                github.event_name == 'merge_group') }}
         env:
           RUN_CHECKS_RESULT: ${{ needs.run-checks.result }}
         run: |
