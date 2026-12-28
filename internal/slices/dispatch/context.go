@@ -109,23 +109,10 @@ func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 			if trimmed == "" {
 				continue
 			}
-			if containsASCIIControlOrSpace(trimmed) {
-				return nil, fmt.Errorf("invalid --prefetch-url %q: must not contain control characters or whitespace", trimmed)
+			normalized, err := normalizePrefetchURL(trimmed)
+			if err != nil {
+				return nil, err
 			}
-			if strings.Contains(trimmed, ",") {
-				return nil, fmt.Errorf("invalid --prefetch-url %q: pass one HTTPS URL per --prefetch-url flag (commas are not allowed)", trimmed)
-			}
-			parsed, err := url.Parse(trimmed)
-			if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Hostname() == "" || parsed.Opaque != "" {
-				return nil, fmt.Errorf("invalid --prefetch-url %q: expected an HTTPS URL", trimmed)
-			}
-			if !strings.EqualFold(parsed.Scheme, "https") {
-				return nil, fmt.Errorf("invalid --prefetch-url %q: only https: URLs are permitted", trimmed)
-			}
-			if parsed.User != nil {
-				return nil, fmt.Errorf("invalid --prefetch-url %q: embedded credentials are not permitted", trimmed)
-			}
-			normalized := parsed.String()
 			if seen[normalized] {
 				continue
 			}
@@ -141,6 +128,26 @@ func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 		return nil, fmt.Errorf("serialized prefetch URLs exceed maximum length of %d characters (got %d)", MaxPrefetchURLsLen, utf8.RuneCountInString(joined))
 	}
 	return out, nil
+}
+
+func normalizePrefetchURL(trimmed string) (string, error) {
+	if containsASCIIControlOrSpace(trimmed) {
+		return "", fmt.Errorf("invalid --prefetch-url %q: must not contain control characters or whitespace", trimmed)
+	}
+	if strings.Contains(trimmed, ",") {
+		return "", fmt.Errorf("invalid --prefetch-url %q: pass one HTTPS URL per --prefetch-url flag (commas are not allowed)", trimmed)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.Hostname() == "" || parsed.Opaque != "" {
+		return "", fmt.Errorf("invalid --prefetch-url %q: expected an HTTPS URL", trimmed)
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return "", fmt.Errorf("invalid --prefetch-url %q: only https: URLs are permitted", trimmed)
+	}
+	if parsed.User != nil {
+		return "", fmt.Errorf("invalid --prefetch-url %q: embedded credentials are not permitted", trimmed)
+	}
+	return parsed.String(), nil
 }
 
 func decodeJSONStringArray(raw string, label string) ([]string, bool, error) {

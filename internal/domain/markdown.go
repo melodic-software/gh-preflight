@@ -23,84 +23,88 @@ func MaskNonRendered(text string) string {
 	lines := splitLines(text)
 	output := make([]string, 0, len(lines))
 
-	commentOpen := false
-	var fence *activeFence
-	inlineTicks := 0
-
-	for lineIdx, line := range lines {
-		if !commentOpen && inlineTicks == 0 {
-			marker := fenceLinePattern.FindStringSubmatch(line)
-			if fence != nil {
-				output = append(output, "")
-				if marker != nil &&
-					marker[1][0] == fence.char &&
-					len(marker[1]) >= fence.length &&
-					whitespaceOnlyRegex.MatchString(marker[2]) {
-					fence = nil
-				}
-				continue
-			}
-			if marker != nil && (marker[1][0] != '`' || !strings.ContainsRune(marker[2], '`')) {
-				fence = &activeFence{
-					char:   marker[1][0],
-					length: len(marker[1]),
-				}
-				output = append(output, "")
-				continue
-			}
-			if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
-				output = append(output, "")
-				continue
-			}
-		}
-
-		var rendered strings.Builder
-		for idx := 0; idx < len(line); {
-			if commentOpen {
-				closeIdx := strings.Index(line[idx:], "-->")
-				if closeIdx == -1 {
-					idx = len(line)
-					continue
-				}
-				commentOpen = false
-				idx += closeIdx + 3
-				continue
-			}
-
-			if line[idx] == '`' {
-				end := idx + 1
-				for end < len(line) && line[end] == '`' {
-					end++
-				}
-				ticks := end - idx
-				wasInline := inlineTicks > 0
-				if !wasInline && hasClosingTickRun(lines, lineIdx, end, ticks) {
-					inlineTicks = ticks
-				} else if inlineTicks == ticks {
-					inlineTicks = 0
-				}
-				if !wasInline && inlineTicks == 0 {
-					rendered.WriteString(line[idx:end])
-				}
-				idx = end
-				continue
-			}
-
-			if inlineTicks == 0 && strings.HasPrefix(line[idx:], "<!--") {
-				commentOpen = true
-				idx += 4
-				continue
-			}
-
-			if inlineTicks == 0 {
-				rendered.WriteByte(line[idx])
-			}
-			idx++
-		}
-		output = append(output, rendered.String())
+	var state markdownMask
+	for i := range lines {
+		output = append(output, state.renderLine(lines, i))
 	}
-
 	return strings.Join(output, "\n")
+}
+
+type markdownMask struct {
+	commentOpen bool
+	fence       *activeFence
+	inlineTicks int
+}
+
+func (m *markdownMask) renderLine(lines []string, lineIdx int) string {
+	line := lines[lineIdx]
+	if m.maskCodeBlock(line) {
+		return ""
+	}
+	var rendered strings.Builder
+	for idx := 0; idx < len(line); {
+		if m.commentOpen {
+			closeIdx := strings.Index(line[idx:], "-->")
+			if closeIdx == -1 {
+				break
+			}
+			m.commentOpen = false
+			idx += closeIdx + 3
+			continue
+		}
+
+		if line[idx] == '`' {
+			end := tickRunEnd(line, idx)
+			ticks := end - idx
+			wasInline := m.inlineTicks > 0
+			if !wasInline && hasClosingTickRun(lines, lineIdx, end, ticks) {
+				m.inlineTicks = ticks
+			} else if m.inlineTicks == ticks {
+				m.inlineTicks = 0
+			}
+			if !wasInline && m.inlineTicks == 0 {
+				rendered.WriteString(line[idx:end])
+			}
+			idx = end
+			continue
+		}
+
+		if m.inlineTicks == 0 && strings.HasPrefix(line[idx:], "<!--") {
+			m.commentOpen = true
+			idx += 4
+			continue
+		}
+
+		if m.inlineTicks == 0 {
+			rendered.WriteByte(line[idx])
+		}
+		idx++
+	}
+	return rendered.String()
+}
+
+func (m *markdownMask) maskCodeBlock(line string) bool {
+	if m.commentOpen || m.inlineTicks != 0 {
+		return false
+	}
+	marker := fenceLinePattern.FindStringSubmatch(line)
+	if m.fence != nil {
+		if marker != nil &&
+			marker[1][0] == m.fence.char &&
+			len(marker[1]) >= m.fence.length &&
+			whitespaceOnlyRegex.MatchString(marker[2]) {
+			m.fence = nil
+		}
+		return true
+	}
+	if marker != nil && (marker[1][0] != '`' || !strings.ContainsRune(marker[2], '`')) {
+		m.fence = &activeFence{
+			char:   marker[1][0],
+			length: len(marker[1]),
+		}
+		return true
+	}
+	return strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")
 }
 
 // ExtractTemplateSections parses rendered level-2 (`##`) Markdown headings in document order.
@@ -154,10 +158,7 @@ func hasClosingTickRun(lines []string, startLine int, startCol int, ticks int) b
 				i++
 				continue
 			}
-			end := i + 1
-			for end < len(candidate) && candidate[end] == '`' {
-				end++
-			}
+			end := tickRunEnd(candidate, i)
 			if end-i == ticks {
 				return true
 			}
@@ -165,4 +166,12 @@ func hasClosingTickRun(lines []string, startLine int, startCol int, ticks int) b
 		}
 	}
 	return false
+}
+
+func tickRunEnd(line string, start int) int {
+	end := start + 1
+	for end < len(line) && line[end] == '`' {
+		end++
+	}
+	return end
 }

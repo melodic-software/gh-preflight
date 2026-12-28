@@ -50,7 +50,7 @@ jobs:
 
   run-checks:
     name: Run Checks
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: &shared-checks-required ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     permissions:
       contents: read
       pull-requests: read
@@ -66,6 +66,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
     cache-mode: none
+    env:
+      SHARED_CHECKS_REQUIRED: *shared-checks-required
     steps:
       - name: Verify test status
         if: ${{ needs.test.result != 'success' }}
@@ -75,10 +77,13 @@ jobs:
           echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
           exit 1
 
-      # Why: advice until `Run Checks` passes. A failed run on main would keep the lanes that follow it from starting, so it is skipped there.
-      - name: Report shared checks
-        if: ${{ needs.run-checks.result == 'failure' || needs.run-checks.result == 'cancelled' }}
+      - name: Verify shared checks
+        if: >-
+          ${{ needs.run-checks.result == 'failure' ||
+              needs.run-checks.result == 'cancelled' ||
+              (needs.run-checks.result == 'skipped' && env.SHARED_CHECKS_REQUIRED == 'true') }}
         env:
           RUN_CHECKS_RESULT: ${{ needs.run-checks.result }}
         run: |
-          echo "::warning title=Shared checks::Job 'run-checks' did not succeed (result: $RUN_CHECKS_RESULT). It does not block a merge yet. Fix: follow the errors in the Run Checks jobs."
+          echo "Required job 'run-checks' did not succeed (result: $RUN_CHECKS_RESULT)"
+          exit 1

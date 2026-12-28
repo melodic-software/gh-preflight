@@ -156,9 +156,9 @@ func TestIssueValidateTableDriven(t *testing.T) {
 		wantRules []string
 	}{
 		{
-			name: "valid bug with level-3 heading and fenced code",
-			args: []string{"validate", "--contract", contractPath, "--type", "bug", "--title", "Fix cache invalidation race", "--body-file", "-", "--json"},
-			stdin: "### Steps to reproduce\n\n```md\n## Severity\ninvalid-inside-fence\n```\nRun test.\n\n## Severity\n\nhigh\n",
+			name:     "valid bug with level-3 heading and fenced code",
+			args:     []string{"validate", "--contract", contractPath, "--type", "bug", "--title", "Fix cache invalidation race", "--body-file", "-", "--json"},
+			stdin:    "### Steps to reproduce\n\n```md\n## Severity\ninvalid-inside-fence\n```\nRun test.\n\n## Severity\n\nhigh\n",
 			wantExit: domain.ExitOK,
 		},
 		{
@@ -378,6 +378,19 @@ func TestIssueCreateDryRunAndLiveExecution(t *testing.T) {
 	if code != domain.ExitOK {
 		t.Fatalf("live create exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
 	}
+	assertCreatedIssue(t, store, artifactPath)
+
+	var rep domain.IssueCreateReport
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid create JSON: %v", err)
+	}
+	if !rep.OK || rep.Number != 101 || rep.URL != "https://github.com/acme/widget/issues/101" {
+		t.Fatalf("unexpected create report: %+v", rep)
+	}
+}
+
+func assertCreatedIssue(t *testing.T, store *fakeWorkItemStore, artifactPath string) {
+	t.Helper()
 	if len(store.created) != 1 || store.created[0].NativeType != "Task" {
 		t.Fatalf("unexpected created issues: %+v", store.created)
 	}
@@ -392,14 +405,6 @@ func TestIssueCreateDryRunAndLiveExecution(t *testing.T) {
 	}
 	if got := store.artifacts[101]; len(got) != 1 || got[0].Name != "design" || got[0].Path != artifactPath {
 		t.Fatalf("unexpected artifacts: %+v", got)
-	}
-
-	var rep domain.IssueCreateReport
-	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-		t.Fatalf("invalid create JSON: %v", err)
-	}
-	if !rep.OK || rep.Number != 101 || rep.URL != "https://github.com/acme/widget/issues/101" {
-		t.Fatalf("unexpected create report: %+v", rep)
 	}
 }
 

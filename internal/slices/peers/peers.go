@@ -37,25 +37,7 @@ type ExecuteDeps struct {
 // Execute gathers deterministic peer facts across local git worktrees, optional external
 // workspace probes, and one batched GitHub GraphQL query concurrently.
 func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain.PeersReport, error) {
-	claimLabel := strings.TrimSpace(opts.ClaimLabel)
-	if claimLabel == "" {
-		claimLabel = strings.TrimSpace(opts.Config.PeerClaimLabel)
-	}
-	if claimLabel == "" {
-		claimLabel = domain.DefaultPeerClaimLabel
-	}
-
-	recentMinutes := opts.RecentWindowMinutes
-	if recentMinutes <= 0 {
-		recentMinutes = domain.DefaultPeerRecentMinutes
-	}
-
-	repoSlug := normalizeSlug(opts.RepoSlug)
-	if repoSlug == "" && opts.RepoRoot != "" && deps.SlugResolver != nil {
-		if resolved, err := deps.SlugResolver.ResolveSlug(ctx, opts.RepoRoot); err == nil {
-			repoSlug = normalizeSlug(resolved)
-		}
-	}
+	claimLabel, recentMinutes, repoSlug := resolvePeerOptions(ctx, opts, deps.SlugResolver)
 
 	related := resolveRelatedRepos(repoSlug, opts.RelatedRepos, opts.Config.RelatedRepos)
 	batchRepos := buildRepoBatch(repoSlug, related)
@@ -63,23 +45,14 @@ func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain
 		return domain.PeersReport{}, fmt.Errorf("requested %d repositories (target + related), exceeding max batch limit of %d", len(batchRepos), domain.MaxPeerBatchRepos)
 	}
 
-	var probes []domain.ExternalWorkspaceProbe
-	if !opts.NoProviders && deps.BuildProbes != nil && len(opts.Config.WorkspaceProbeProviders) > 0 {
-		repoCtx := domain.RepoContext{
-			RepoRoot:           opts.RepoRoot,
-			TrustRepoProviders: opts.TrustRepoProviders,
-			TrustedRepos:       opts.Config.TrustedRepos,
-		}
-		probes = deps.BuildProbes(opts.Config, repoCtx)
-	}
+	probes := workspaceProbes(opts, deps)
 
 	var (
 		localWorkspaces []domain.WorkspaceEntry
 		localFreshness  *domain.FreshnessStatus
 		localErr        error
 
-		probeResults = make([]domain.WorkspaceProbeResult, len(probes))
-		probeErrs    = make([]error, len(probes))
+		probeResults = make([]probeOutcome, len(probes))
 
 		remoteBatch domain.RemotePeerBatch
 		remoteErr   error
@@ -97,14 +70,15 @@ func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain
 
 	for i, probe := range probes {
 		wg.Add(1)
-		go func(idx int, p domain.ExternalWorkspaceProbe) {
+		go func() {
 			defer wg.Done()
-			probeResults[idx], probeErrs[idx] = p.ProbeWorkspaces(ctx, domain.WorkspaceProbeRequest{
+			result, err := probe.ProbeWorkspaces(ctx, domain.WorkspaceProbeRequest{
 				RepoRoot: opts.RepoRoot,
 				RepoSlug: repoSlug,
 				AllRepos: opts.AllRepos,
 			})
-		}(i, probe)
+			probeResults[i] = probeOutcome{probe, result, err}
+		}()
 	}
 
 	if !opts.NoRemote && len(batchRepos) > 0 && deps.RemoteReader != nil {
@@ -135,65 +109,10 @@ func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain
 		})
 	}
 
-	// Collect and deduplicate workspaces.
-	allowedSlugs, allowedRepoNames := buildRepoFilterSets(batchRepos)
-	seenLocal := make(map[string]struct{}, len(localWorkspaces))
-	for _, ws := range localWorkspaces {
-		key := workspaceDedupKey(ws.Host, ws.Path)
-		seenLocal[key] = struct{}{}
-	}
 	report.Workspaces = append(report.Workspaces, localWorkspaces...)
+	appendProbeResults(&report, batchRepos, opts.AllRepos, probeResults)
 
-	for i, res := range probeResults {
-		if probeErrs[i] != nil {
-			report.Unverified = append(report.Unverified, domain.ProbeFailure{
-				Source: probes[i].ID(),
-				Reason: probeErrs[i].Error(),
-			})
-			continue
-		}
-		report.Unverified = append(report.Unverified, res.Failures...)
-		for _, ws := range res.Workspaces {
-			if !opts.AllRepos && len(allowedSlugs) > 0 && !matchesTargetRepos(ws, allowedSlugs, allowedRepoNames) {
-				continue
-			}
-			key := workspaceDedupKey(ws.Host, ws.Path)
-			if _, exists := seenLocal[key]; exists {
-				continue
-			}
-			seenLocal[key] = struct{}{}
-			report.Workspaces = append(report.Workspaces, ws)
-		}
-	}
-
-	if remoteErr == nil {
-		for _, snap := range remoteBatch.Repos {
-			if snap.Error != "" {
-				report.Unverified = append(report.Unverified, domain.ProbeFailure{
-					Source: "github-graphql/" + snap.Repo,
-					Reason: snap.Error,
-				})
-			}
-			report.OpenPRs = append(report.OpenPRs, snap.OpenPRs...)
-			report.ClaimedIssues = append(report.ClaimedIssues, snap.ClaimedIssues...)
-			report.RecentBranches = append(report.RecentBranches, snap.RecentBranches...)
-
-			if report.Freshness != nil && strings.EqualFold(snap.Repo, repoSlug) && snap.DefaultHeadOID != "" {
-				report.Freshness.RemoteDefaultOID = snap.DefaultHeadOID
-				if report.Freshness.DefaultBranch == "" {
-					report.Freshness.DefaultBranch = snap.DefaultBranch
-				}
-				if report.Freshness.OriginHeadOID != "" && report.Freshness.OriginHeadOID != snap.DefaultHeadOID {
-					report.Freshness.StaleOriginRef = true
-				}
-			}
-		}
-	} else {
-		report.Unverified = append(report.Unverified, domain.ProbeFailure{
-			Source: "github-graphql",
-			Reason: remoteErr.Error(),
-		})
-	}
+	appendRemotePeers(&report, remoteBatch, remoteErr)
 
 	sortReportSlices(&report)
 
@@ -206,6 +125,110 @@ func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain
 	report.Remediations = buildRemediations(&report)
 	report.SummaryLine = formatSummaryLine(&report, otherWorktrees)
 	return report, nil
+}
+
+func appendRemotePeers(report *domain.PeersReport, remoteBatch domain.RemotePeerBatch, remoteErr error) {
+	if remoteErr != nil {
+		report.Unverified = append(report.Unverified, domain.ProbeFailure{
+			Source: "github-graphql",
+			Reason: remoteErr.Error(),
+		})
+		return
+	}
+	for _, snap := range remoteBatch.Repos {
+		if snap.Error != "" {
+			report.Unverified = append(report.Unverified, domain.ProbeFailure{
+				Source: "github-graphql/" + snap.Repo,
+				Reason: snap.Error,
+			})
+		}
+		report.OpenPRs = append(report.OpenPRs, snap.OpenPRs...)
+		report.ClaimedIssues = append(report.ClaimedIssues, snap.ClaimedIssues...)
+		report.RecentBranches = append(report.RecentBranches, snap.RecentBranches...)
+
+		if report.Freshness != nil && strings.EqualFold(snap.Repo, report.Repo) && snap.DefaultHeadOID != "" {
+			report.Freshness.RemoteDefaultOID = snap.DefaultHeadOID
+			if report.Freshness.DefaultBranch == "" {
+				report.Freshness.DefaultBranch = snap.DefaultBranch
+			}
+			if report.Freshness.OriginHeadOID != "" && report.Freshness.OriginHeadOID != snap.DefaultHeadOID {
+				report.Freshness.StaleOriginRef = true
+			}
+		}
+	}
+}
+
+type probeOutcome struct {
+	probe domain.ExternalWorkspaceProbe
+	domain.WorkspaceProbeResult
+	err error
+}
+
+func appendProbeResults(report *domain.PeersReport, batchRepos []string, allRepos bool, probeResults []probeOutcome) {
+	// Collect and deduplicate workspaces.
+	allowedSlugs, allowedRepoNames := buildRepoFilterSets(batchRepos)
+	seenLocal := make(map[string]struct{}, len(report.Workspaces))
+	for _, ws := range report.Workspaces {
+		key := workspaceDedupKey(ws.Host, ws.Path)
+		seenLocal[key] = struct{}{}
+	}
+
+	for _, res := range probeResults {
+		if res.err != nil {
+			report.Unverified = append(report.Unverified, domain.ProbeFailure{
+				Source: res.probe.ID(),
+				Reason: res.err.Error(),
+			})
+			continue
+		}
+		report.Unverified = append(report.Unverified, res.Failures...)
+		for _, ws := range res.Workspaces {
+			if !allRepos && len(allowedSlugs) > 0 && !matchesTargetRepos(ws, allowedSlugs, allowedRepoNames) {
+				continue
+			}
+			key := workspaceDedupKey(ws.Host, ws.Path)
+			if _, exists := seenLocal[key]; exists {
+				continue
+			}
+			seenLocal[key] = struct{}{}
+			report.Workspaces = append(report.Workspaces, ws)
+		}
+	}
+}
+
+func workspaceProbes(opts ExecuteOptions, deps ExecuteDeps) []domain.ExternalWorkspaceProbe {
+	if !opts.NoProviders && deps.BuildProbes != nil && len(opts.Config.WorkspaceProbeProviders) > 0 {
+		repoCtx := domain.RepoContext{
+			RepoRoot:           opts.RepoRoot,
+			TrustRepoProviders: opts.TrustRepoProviders,
+			TrustedRepos:       opts.Config.TrustedRepos,
+		}
+		return deps.BuildProbes(opts.Config, repoCtx)
+	}
+	return nil
+}
+
+func resolvePeerOptions(ctx context.Context, opts ExecuteOptions, resolver domain.RepoSlugResolver) (string, int, string) {
+	claimLabel := strings.TrimSpace(opts.ClaimLabel)
+	if claimLabel == "" {
+		claimLabel = strings.TrimSpace(opts.Config.PeerClaimLabel)
+	}
+	if claimLabel == "" {
+		claimLabel = domain.DefaultPeerClaimLabel
+	}
+
+	recentMinutes := opts.RecentWindowMinutes
+	if recentMinutes <= 0 {
+		recentMinutes = domain.DefaultPeerRecentMinutes
+	}
+
+	repoSlug := normalizeSlug(opts.RepoSlug)
+	if repoSlug == "" && opts.RepoRoot != "" && resolver != nil {
+		if resolved, err := resolver.ResolveSlug(ctx, opts.RepoRoot); err == nil {
+			repoSlug = normalizeSlug(resolved)
+		}
+	}
+	return claimLabel, recentMinutes, repoSlug
 }
 
 func resolveRelatedRepos(primary string, flagValues []string, configMap map[string][]string) []string {

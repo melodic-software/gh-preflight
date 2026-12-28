@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 func TestPeerClientSingleBatchedGraphQLCallWithoutNestedLabels(t *testing.T) {
@@ -110,6 +112,11 @@ func TestPeerClientSingleBatchedGraphQLCallWithoutNestedLabels(t *testing.T) {
 		t.Errorf("unexpected GraphQL variables: %+v", capturedVars)
 	}
 
+	assertPeerSnapshots(t, batch)
+}
+
+func assertPeerSnapshots(t *testing.T, batch domain.RemotePeerBatch) {
+	t.Helper()
 	if batch.RateLimit == nil || batch.RateLimit.Cost != 2 || batch.RateLimit.Remaining != 4998 {
 		t.Fatalf("unexpected rateLimit: %+v", batch.RateLimit)
 	}

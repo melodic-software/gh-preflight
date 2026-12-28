@@ -2,7 +2,8 @@ package dispatch
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -80,51 +81,9 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 		}
 	}
 
-	// 2. Check automation.json capability enabled status and allowedEffects.
 	if in.Automation.Present && in.PolicyCapability != "" {
-		capPolicy, exists := in.Automation.Capabilities[in.PolicyCapability]
-		if !exists {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
-				Rule:        RuleCapabilityDisabled,
-				Severity:    domain.SeverityError,
-				File:        in.Automation.Source,
-				Message:     fmt.Sprintf("Capability %q is not enabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
-				Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
-			})
-		} else if !capPolicy.IsEnabled() {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
-				Rule:        RuleCapabilityDisabled,
-				Severity:    domain.SeverityError,
-				File:        in.Automation.Source,
-				Message:     fmt.Sprintf("Capability %q is disabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
-				Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
-			})
-		} else {
-			for _, reqEffect := range RequiredEffects(in.Mode, in.Hold) {
-				if capPolicy.RefusesEffect(reqEffect) {
-					allowed := "(none)"
-					if len(capPolicy.AllowedEffects) > 0 {
-						allowed = strings.Join(capPolicy.AllowedEffects, ", ")
-					}
-					reason := fmt.Sprintf("mode=%s", in.Mode)
-					if reqEffect == domain.EffectLabel && in.Hold {
-						reason = "--hold"
-					}
-					diags = append(diags, domain.Diagnostic{
-						CheckID:     CheckID,
-						Rule:        RuleEffectNotAllowed,
-						Severity:    domain.SeverityError,
-						File:        in.Automation.Source,
-						Message:     fmt.Sprintf("Capability %q lacks required allowedEffect %q for %s (allowed: %s).", in.PolicyCapability, reqEffect, reason, allowed),
-						Remediation: fmt.Sprintf("Add %q to capabilities.%s.allowedEffects in automation.json, or choose a mode permitted by the repository.", reqEffect, in.PolicyCapability),
-					})
-				}
-			}
-		}
+		diags = append(diags, validateCapability(in)...)
 	}
-
 	// 3. Validate workflow existence, dispatchability, and input schema.
 	if !in.WorkflowFound {
 		diags = append(diags, domain.Diagnostic{
@@ -152,23 +111,66 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 		return diags
 	}
 
-	supportedKeys := make([]string, 0, len(in.WorkflowSchema.Inputs))
-	for k := range in.WorkflowSchema.Inputs {
-		supportedKeys = append(supportedKeys, k)
+	diags = append(diags, validateWorkflowInputs(in)...)
+	domain.SortDiagnostics(diags)
+	return diags
+}
+
+func validateCapability(in ValidationInput) []domain.Diagnostic {
+	var diags []domain.Diagnostic
+	capPolicy, exists := in.Automation.Capabilities[in.PolicyCapability]
+	if !exists {
+		diags = append(diags, domain.Diagnostic{
+			CheckID:     CheckID,
+			Rule:        RuleCapabilityDisabled,
+			Severity:    domain.SeverityError,
+			File:        in.Automation.Source,
+			Message:     fmt.Sprintf("Capability %q is not enabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
+			Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
+		})
+	} else if !capPolicy.IsEnabled() {
+		diags = append(diags, domain.Diagnostic{
+			CheckID:     CheckID,
+			Rule:        RuleCapabilityDisabled,
+			Severity:    domain.SeverityError,
+			File:        in.Automation.Source,
+			Message:     fmt.Sprintf("Capability %q is disabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
+			Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
+		})
+	} else {
+		for _, reqEffect := range RequiredEffects(in.Mode, in.Hold) {
+			if capPolicy.RefusesEffect(reqEffect) {
+				allowed := "(none)"
+				if len(capPolicy.AllowedEffects) > 0 {
+					allowed = strings.Join(capPolicy.AllowedEffects, ", ")
+				}
+				reason := fmt.Sprintf("mode=%s", in.Mode)
+				if reqEffect == domain.EffectLabel && in.Hold {
+					reason = "--hold"
+				}
+				diags = append(diags, domain.Diagnostic{
+					CheckID:     CheckID,
+					Rule:        RuleEffectNotAllowed,
+					Severity:    domain.SeverityError,
+					File:        in.Automation.Source,
+					Message:     fmt.Sprintf("Capability %q lacks required allowedEffect %q for %s (allowed: %s).", in.PolicyCapability, reqEffect, reason, allowed),
+					Remediation: fmt.Sprintf("Add %q to capabilities.%s.allowedEffects in automation.json, or choose a mode permitted by the repository.", reqEffect, in.PolicyCapability),
+				})
+			}
+		}
 	}
-	sort.Strings(supportedKeys)
+	return diags
+}
+
+func validateWorkflowInputs(in ValidationInput) []domain.Diagnostic {
+	var diags []domain.Diagnostic
+	supportedKeys := slices.Sorted(maps.Keys(in.WorkflowSchema.Inputs))
 	supportedSummary := "(none)"
 	if len(supportedKeys) > 0 {
 		supportedSummary = strings.Join(supportedKeys, ", ")
 	}
 
-	requestedKeys := make([]string, 0, len(in.RequestedInputs))
-	for k := range in.RequestedInputs {
-		requestedKeys = append(requestedKeys, k)
-	}
-	sort.Strings(requestedKeys)
-
-	for _, key := range requestedKeys {
+	for _, key := range slices.Sorted(maps.Keys(in.RequestedInputs)) {
 		val := in.RequestedInputs[key]
 		spec, exists := in.WorkflowSchema.Inputs[key]
 		if !exists {
@@ -221,8 +223,6 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 			}
 		}
 	}
-
-	domain.SortDiagnostics(diags)
 	return diags
 }
 

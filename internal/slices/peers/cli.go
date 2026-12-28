@@ -126,15 +126,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		cfg = loaded
 	}
 
-	effectiveRepoRoot := cfg.RepoRoot
-	if strings.TrimSpace(repoOverride) != "" && effectiveRepoRoot != "" && deps.SlugResolver != nil {
-		if localSlug, slugErr := deps.SlugResolver.ResolveSlug(ctx, effectiveRepoRoot); slugErr == nil {
-			if !strings.EqualFold(normalizeSlug(localSlug), normalizeSlug(repoOverride)) {
-				// Targeting a different repository via -R: do not mix cwd's local worktrees into the remote target.
-				effectiveRepoRoot = ""
-			}
-		}
-	}
+	effectiveRepoRoot := matchingRepoRoot(ctx, cfg.RepoRoot, repoOverride, deps.SlugResolver)
 
 	report, execErr := Execute(ctx, ExecuteOptions{
 		RepoRoot:            effectiveRepoRoot,
@@ -167,4 +159,16 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitFindings
 	}
 	return domain.ExitOK
+}
+
+func matchingRepoRoot(ctx context.Context, root, repoOverride string, resolver domain.RepoSlugResolver) string {
+	if strings.TrimSpace(repoOverride) != "" && root != "" && resolver != nil {
+		if localSlug, slugErr := resolver.ResolveSlug(ctx, root); slugErr == nil {
+			if !strings.EqualFold(normalizeSlug(localSlug), normalizeSlug(repoOverride)) {
+				// Targeting a different repository via -R: do not mix cwd's local worktrees into the remote target.
+				return ""
+			}
+		}
+	}
+	return root
 }

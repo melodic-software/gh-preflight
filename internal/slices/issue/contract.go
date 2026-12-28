@@ -267,18 +267,7 @@ func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diag
 				})
 			}
 		}
-		for _, prefix := range policy.ForbiddenPrefixes {
-			p := strings.TrimSpace(prefix)
-			if p != "" && strings.HasPrefix(strings.ToLower(trimmed), strings.ToLower(p)) {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleTitleForbiddenPrefix,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Issue title %q starts with forbidden prefix %q.", trimmed, p),
-					Remediation: fmt.Sprintf("Remove the %q prefix from the issue title.", p),
-				})
-			}
-		}
+		diags = append(diags, forbiddenPrefixDiagnostics(trimmed, policy.ForbiddenPrefixes)...)
 		if strings.TrimSpace(policy.Pattern) != "" {
 			re, err := regexp.Compile(policy.Pattern)
 			if err != nil {
@@ -297,6 +286,23 @@ func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diag
 	}
 
 	return diags, nil
+}
+
+func forbiddenPrefixDiagnostics(trimmed string, prefixes []string) []domain.Diagnostic {
+	var diags []domain.Diagnostic
+	for _, prefix := range prefixes {
+		p := strings.TrimSpace(prefix)
+		if p != "" && strings.HasPrefix(strings.ToLower(trimmed), strings.ToLower(p)) {
+			diags = append(diags, domain.Diagnostic{
+				CheckID:     CheckID,
+				Rule:        RuleTitleForbiddenPrefix,
+				Severity:    domain.SeverityError,
+				Message:     fmt.Sprintf("Issue title %q starts with forbidden prefix %q.", trimmed, p),
+				Remediation: fmt.Sprintf("Remove the %q prefix from the issue title.", p),
+			})
+		}
+	}
+	return diags
 }
 
 // RenderSectionsBody builds a markdown issue body from a sections map in contract heading order.
