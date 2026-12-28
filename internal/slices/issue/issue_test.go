@@ -332,7 +332,7 @@ func TestIssueCreateDryRunAndLiveExecution(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := issue.RunCLI(context.Background(), []string{
 		"create", "-R", "acme/widget", "--contract", contractPath,
-		"--type", "task", "--title", "Add issue preflight command",
+		"--type", "task", "-title", "Add issue preflight command",
 		"--body", validBody,
 		"--parent", "12",
 		"--blocked-by", "5,6",

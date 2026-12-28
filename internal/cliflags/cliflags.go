@@ -1,6 +1,9 @@
 package cliflags
 
-import "strings"
+import (
+	"flag"
+	"strings"
+)
 
 type StringSlice []string
 
@@ -11,15 +14,8 @@ func (s *StringSlice) Set(v string) error {
 	return nil
 }
 
-func Present(args []string, name string) bool {
-	prefix := name + "="
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == name || strings.HasPrefix(arg, prefix) {
-			return true
-		}
-	}
-	return false
+func NamesSet(parsed *flag.FlagSet) map[string]bool {
+	names := make(map[string]bool)
+	parsed.Visit(func(f *flag.Flag) { names[f.Name] = true })
+	return names
 }

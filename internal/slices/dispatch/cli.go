@@ -116,7 +116,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	exec, err := f.prepare(ctx, args, deps)
+	exec, err := f.prepare(ctx, cliflags.NamesSet(fs), deps)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
 		return domain.ExitConfigError
@@ -187,7 +187,7 @@ type dispatchFlags struct {
 	extraInputs      cliflags.StringSlice
 }
 
-func (f dispatchFlags) prepare(ctx context.Context, args []string, deps CommandDeps) (watchExecution, error) {
+func (f dispatchFlags) prepare(ctx context.Context, set map[string]bool, deps CommandDeps) (watchExecution, error) {
 	f.modeFlag = strings.TrimSpace(f.modeFlag)
 	switch f.modeFlag {
 	case ModeReadonly, ModeDraftPR, ModePR:
@@ -199,7 +199,7 @@ func (f dispatchFlags) prepare(ctx context.Context, args []string, deps CommandD
 	if err != nil {
 		return watchExecution{}, err
 	}
-	watchIntervalSet := cliflags.Present(args, "--watch-interval")
+	watchIntervalSet := set["watch-interval"]
 	watchInterval := defaultWatchInterval
 	if watchIntervalSet {
 		watchInterval, err = parseWatchInterval(f.watchIntervalRaw, "--watch-interval")
@@ -213,7 +213,7 @@ func (f dispatchFlags) prepare(ctx context.Context, args []string, deps CommandD
 		return watchExecution{}, err
 	}
 
-	inputs, err := f.parseInputs(args, localDir, deps.Stdin)
+	inputs, err := f.parseInputs(set, localDir, deps.Stdin)
 	if err != nil {
 		return watchExecution{}, err
 	}
@@ -243,9 +243,9 @@ func (f dispatchFlags) prepare(ctx context.Context, args []string, deps CommandD
 	return exec, err
 }
 
-func (f dispatchFlags) parseInputs(args []string, localDir string, stdin io.Reader) (inputBuildArgs, error) {
-	instructionsSet := cliflags.Present(args, "--instructions")
-	instructionsFileSet := cliflags.Present(args, "--instructions-file")
+func (f dispatchFlags) parseInputs(set map[string]bool, localDir string, stdin io.Reader) (inputBuildArgs, error) {
+	instructionsSet := set["instructions"]
+	instructionsFileSet := set["instructions-file"]
 	if instructionsSet && instructionsFileSet {
 		return inputBuildArgs{}, errors.New("pass at most one of --instructions or --instructions-file")
 	}
@@ -274,19 +274,19 @@ func (f dispatchFlags) parseInputs(args []string, localDir string, stdin io.Read
 	}
 	return inputBuildArgs{
 		capability:       strings.TrimSpace(f.capabilityFlag),
-		capabilitySet:    cliflags.Present(args, "--capability"),
+		capabilitySet:    set["capability"],
 		mode:             f.modeFlag,
-		modeSet:          cliflags.Present(args, "--mode"),
+		modeSet:          set["mode"],
 		hold:             f.holdFlag,
 		instructions:     f.instructions,
 		instructionsSet:  instructionsSet || instructionsFileSet,
 		issueArtifact:    strings.TrimSpace(f.issueArtifact),
-		issueArtifactSet: cliflags.Present(args, "--issue-artifact"),
+		issueArtifactSet: set["issue-artifact"],
 		prefetchURLs:     normalizedPrefetchURLs,
 		excludePaths:     strings.TrimSpace(f.excludePaths),
-		excludePathsSet:  cliflags.Present(args, "--exclude-paths"),
+		excludePathsSet:  set["exclude-paths"],
 		baseBranch:       strings.TrimSpace(f.baseBranch),
-		baseBranchSet:    cliflags.Present(args, "--base-branch"),
+		baseBranchSet:    set["base-branch"],
 		extraInputs:      parsedExtraInputs,
 	}, nil
 }

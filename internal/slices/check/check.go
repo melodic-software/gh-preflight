@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/app/checkrunner"
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -168,13 +169,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 }
 
 func resolveJobs(fs *flag.FlagSet, jobsRaw string, lookup func(string) string) (int, error) {
-	jobsSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "jobs" {
-			jobsSet = true
-		}
-	})
-	if jobsSet {
+	if cliflags.NamesSet(fs)["jobs"] {
 		return checkrunner.ParsePositiveJobs(jobsRaw, "--jobs")
 	}
 	return checkrunner.ResolveParallelism(0, lookup, runtime.NumCPU())

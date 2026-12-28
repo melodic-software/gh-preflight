@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -82,10 +83,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	visited := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) {
-		visited[f.Name] = true
-	})
+	visited := cliflags.NamesSet(fs)
 
 	if err := validateSources(visited, useStdin); err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)

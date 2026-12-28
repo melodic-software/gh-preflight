@@ -103,7 +103,6 @@ func runValidate(args []string, deps CommandDeps) int {
 		useStdin     bool
 		repoDir      string
 		asJSON       bool
-		showHelp     bool
 	)
 
 	fs.StringVar(&contractPath, "contract", "", "")
@@ -114,24 +113,9 @@ func runValidate(args []string, deps CommandDeps) int {
 	fs.BoolVar(&useStdin, "stdin", false, "")
 	fs.StringVar(&repoDir, "repo", "", "")
 	fs.BoolVar(&asJSON, "json", false, "")
-	fs.BoolVar(&showHelp, "help", false, "")
-	fs.BoolVar(&showHelp, "h", false, "")
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, _ = io.WriteString(deps.Stdout, validateUsageText)
-			return domain.ExitOK
-		}
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
-		return domain.ExitConfigError
-	}
-	if showHelp {
-		_, _ = io.WriteString(deps.Stdout, validateUsageText)
-		return domain.ExitOK
-	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
-		return domain.ExitConfigError
+	if code, done := parseIssueFlags(fs, args, validateUsageText, deps); done {
+		return code
 	}
 
 	if strings.TrimSpace(issueType) == "" {
@@ -139,12 +123,13 @@ func runValidate(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	titleProvided := cliflags.Present(args, "--title")
+	set := cliflags.NamesSet(fs)
+	titleProvided := set["title"]
 	resolvedBody, err := readBodySources(bodySourceInput{
 		body:        body,
-		bodySet:     cliflags.Present(args, "--body"),
+		bodySet:     set["body"],
 		bodyFile:    bodyFile,
-		bodyFileSet: cliflags.Present(args, "--body-file"),
+		bodyFileSet: set["body-file"],
 		useStdin:    useStdin,
 	}, deps.Stdin)
 	if err != nil {
@@ -214,11 +199,11 @@ func parseIssueFlags(fs *flag.FlagSet, args []string, usage string, deps Command
 	return 0, false
 }
 
-func validateCreateFlags(args []string, issueType string, parentNum int) error {
+func validateCreateFlags(set map[string]bool, issueType string, parentNum int) error {
 	if strings.TrimSpace(issueType) == "" {
 		return errors.New("--type is required")
 	}
-	if !cliflags.Present(args, "--title") {
+	if !set["title"] {
 		return errors.New("--title is required")
 	}
 	if parentNum < 0 {
@@ -274,16 +259,17 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 		return code
 	}
 
-	if err := validateCreateFlags(args, issueType, parentNum); err != nil {
+	set := cliflags.NamesSet(fs)
+	if err := validateCreateFlags(set, issueType, parentNum); err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
 		return domain.ExitConfigError
 	}
 
 	resolvedBody, err := readBodySources(bodySourceInput{
 		body:        body,
-		bodySet:     cliflags.Present(args, "--body"),
+		bodySet:     set["body"],
 		bodyFile:    bodyFile,
-		bodyFileSet: cliflags.Present(args, "--body-file"),
+		bodyFileSet: set["body-file"],
 	}, deps.Stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
