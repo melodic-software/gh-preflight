@@ -37,10 +37,10 @@ Flags:
   -h, --help               Show this help message
 
 Exit codes:
-  0  Every check that ran passed
+  0  Nothing blocks
   1  At least one blocking finding
   2  Usage or configuration error
-  3  No blocking finding, but a check gave no answer (for example, it timed out)
+  3  No blocking finding, but an external provider timed out
 `
 )
 

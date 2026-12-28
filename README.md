@@ -112,9 +112,9 @@ Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent c
 
 Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for a 3-second local hook budget) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
 
-Exit codes: `0` every check that ran passed, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but a check gave no answer.
+Exit codes: `0` nothing blocks, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but an external provider timed out.
 
-A check that gives no answer, such as an external provider that exceeds its `timeoutSeconds`, is `unverified`: neither a pass nor a finding. In `--json` output, `ok` is `false`, and that check's entry in `results` has `"status": "unverified"`, a `reason` and a `remediation`.
+An external provider that exceeds its `timeoutSeconds` is `unverified`: neither a pass nor a finding. In `--json` output, `ok` is `false`, and that check's entry in `results` has `"status": "unverified"`, a `reason` and a `remediation`. The built-in `running-service-rules` check is different: without an answer it [warns and passes](#configuration--external-providers-preflightproviderv1).
 
 ### `gh preflight pr create`
 

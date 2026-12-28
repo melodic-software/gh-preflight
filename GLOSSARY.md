@@ -34,4 +34,4 @@ The fail-closed separation between trusted operator configuration and untrusted 
 
 ## Unverified
 
-The outcome of a check or probe that was attempted but gave no answer, for example because it timed out. It is neither a pass nor a finding. Distinct from a check skipped by a **Capability Probe**, which never started.
+The outcome of an external check that timed out, or of a `peers` probe that gave no answer. It is neither a pass nor a finding. Distinct from a check skipped by a **Capability Probe**, which never started.
