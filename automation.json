@@ -25,10 +25,7 @@
     "pull-request-merging": { "enabled": true }
   },
   "capabilities": {
-    "ad-hoc-agent": {
-      "enabled": true,
-      "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
-    }
+    "ad-hoc-agent": { "enabled": true }
   },
   "workAdmission": {
     "enabled": true,
