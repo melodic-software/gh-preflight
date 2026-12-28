@@ -138,3 +138,27 @@ func TestStaticAnalysisScannerErrorsBlockEvenInAdvisoryMode(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticAnalysisExclusionBracesAreLiteral(t *testing.T) {
+	repo := t.TempDir()
+	files := []string{"conf/a.toml", "conf/b.toml", "conf/{a,b}.toml"}
+	for _, file := range files {
+		writeLintFile(t, repo, file, "key = 1\n")
+	}
+	p := stdtools.NewTombiProvider()
+	p.Binary = lintStub(t, repo, "exit 0")
+	rc := domain.RepoContext{RepoRoot: repo, Checks: &domain.AutomationChecksPolicy{StaticAnalysis: &domain.StaticAnalysisPolicy{
+		Tools: map[string]domain.StaticAnalysisToolPolicy{"tombi": {Exclude: []domain.StaticAnalysisExclusion{{Glob: "conf/{a,b}.toml"}}}},
+	}}}
+	if diags, err := p.Run(context.Background(), files, rc); err != nil || len(diags) != 0 {
+		t.Fatalf("Run = %+v, %v", diags, err)
+	}
+	log, err := os.ReadFile(filepath.Join(repo, "args.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, scanned, _ := strings.Cut(string(log), "--\n")
+	if want := "conf/a.toml\nconf/b.toml\n"; scanned != want {
+		t.Fatalf("scanned files = %q, want %q", scanned, want)
+	}
+}

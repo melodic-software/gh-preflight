@@ -266,6 +266,7 @@ func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, disp
 		stdtools.NewShfmtProvider(),
 		stdtools.NewYamllintProvider(cfg.CheckPolicies[domain.YamllintCheckID]),
 		stdtools.NewTombiProvider(),
+		stdtools.NewJSONSyntaxProvider(),
 		stdtools.NewHadolintProvider(cfg.CheckPolicies[domain.HadolintCheckID]),
 		stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
 		stdtools.NewEditorConfigProvider(cfg.CheckPolicies[stdtools.EditorConfigCheckID]),

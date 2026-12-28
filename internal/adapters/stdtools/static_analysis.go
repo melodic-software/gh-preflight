@@ -72,8 +72,7 @@ func (p *StaticAnalysisProvider) Run(ctx context.Context, files []string, repo d
 	}
 	policy := repo.Checks.StaticAnalysisTool(p.id)
 	exclusions := compileExclusions(policy.Exclude)
-	targets := filterExistingFiles(repo.RepoRoot, files)
-	targets = slices.DeleteFunc(targets, func(file string) bool { return exclusions.matches(file, "") })
+	targets := exclusions.scannableFiles(repo.RepoRoot, files)
 	if len(targets) == 0 {
 		return nil, nil
 	}
@@ -106,10 +105,7 @@ func (p *StaticAnalysisProvider) Run(ctx context.Context, files []string, repo d
 			continue
 		}
 		d.File = findingPath(d.File, repo.RepoRoot)
-		d.Severity = domain.SeverityError
-		if policy.Mode == domain.StaticAnalysisAdvisory {
-			d.Severity = domain.SeverityWarning
-		}
+		d.Severity = findingSeverity(policy)
 	}
 	return slices.DeleteFunc(diags, func(d domain.Diagnostic) bool {
 		return d.File != "" && exclusions.matches(d.File, d.Rule)
@@ -148,6 +144,13 @@ func (p *StaticAnalysisProvider) scan(ctx context.Context, repo domain.RepoConte
 	return diags, nil
 }
 
+func findingSeverity(policy domain.StaticAnalysisToolPolicy) domain.Severity {
+	if policy.Mode == domain.StaticAnalysisAdvisory {
+		return domain.SeverityWarning
+	}
+	return domain.SeverityError
+}
+
 func findingPath(file, root string) string {
 	file = strings.ReplaceAll(file, `\`, "/")
 	root = strings.TrimRight(strings.ReplaceAll(root, `\`, "/"), "/")
@@ -165,10 +168,16 @@ type scannerExclusions []struct {
 func compileExclusions(entries []domain.StaticAnalysisExclusion) scannerExclusions {
 	out := make(scannerExclusions, len(entries))
 	for i, entry := range entries {
-		out[i].pattern, _ = domain.CompileGlob(strings.TrimPrefix(strings.TrimSpace(entry.Glob), "./"))
+		glob := strings.TrimPrefix(strings.TrimSpace(entry.Glob), "./")
+		out[i].pattern, _ = domain.CompileGlob(escapeBraces(glob))
 		out[i].rule = strings.TrimSpace(entry.Rule)
 	}
 	return out
+}
+
+func escapeBraces(glob string) string {
+	// Why: CI matches braces literally. CompileGlob has no backslash escape, but its one-item group "{{}" is a literal "{".
+	return strings.ReplaceAll(glob, "{", "{{}")
 }
 
 func (e scannerExclusions) matches(file, rule string) bool {
@@ -178,4 +187,8 @@ func (e scannerExclusions) matches(file, rule string) bool {
 		}
 	}
 	return false
+}
+
+func (e scannerExclusions) scannableFiles(root string, files []string) []string {
+	return slices.DeleteFunc(filterExistingFiles(root, files), func(file string) bool { return e.matches(file, "") })
 }

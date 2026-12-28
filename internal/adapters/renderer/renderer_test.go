@@ -223,6 +223,7 @@ func TestRenderCheckSummary(t *testing.T) {
 		},
 		Diagnostics: []domain.Diagnostic{
 			{CheckID: "typos", Severity: domain.SeverityError, File: "README.md", Line: 4, Message: "bad spelling"},
+			{CheckID: "json-syntax", Severity: domain.SeverityError, File: "a.json", Line: 2, Column: 5, Message: "bad value"},
 		},
 	}
 
@@ -238,6 +239,7 @@ func TestRenderCheckSummary(t *testing.T) {
 		"  [skip] shellcheck (no matching files)",
 		"\nDiagnostics:\n",
 		"  [error] README.md:4 typos: bad spelling",
+		"  [error] a.json:2:5 json-syntax: bad value",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("RenderCheckSummary missing %q in:\n%s", want, out)
