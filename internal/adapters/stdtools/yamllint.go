@@ -20,10 +20,12 @@ var yamllintFinding = regexp.MustCompile(`^(.+?):([0-9]+):[0-9]+:[ \t]+\[(?:erro
 
 func NewYamllintProvider(config string) *StaticAnalysisProvider {
 	return &StaticAnalysisProvider{
+		staticAnalysisCheck: staticAnalysisCheck{
+			id:      domain.YamllintCheckID,
+			summary: "Lints YAML files with shared yamllint rules",
+			globs:   []string{yamllintGlob},
+		},
 		Binary:        yamllintBinary,
-		id:            domain.YamllintCheckID,
-		summary:       "Lints YAML files with shared yamllint rules",
-		globs:         []string{yamllintGlob},
 		configFile:    domain.YamllintConfigFile,
 		configPath:    config,
 		args:          []string{scannerFormatFlag, yamllintFormat, yamllintConfigFlag, config},

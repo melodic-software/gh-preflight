@@ -3,6 +3,7 @@ package stdtools_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,7 @@ func TestJSONSyntaxAcceptsOneValue(t *testing.T) {
 		"number":             "42",
 		"boolean":            "true",
 		"null":               "null",
+		"replacement rune":   `"\uFFFD"`,
 		"BOM":                "\xEF\xBB\xBF{}",
 		"outer whitespace":   " \t\r\n{}\r\n\t ",
 		"BOM and whitespace": "\xEF\xBB\xBF\n[1]\n",
@@ -73,7 +75,12 @@ func TestJSONSyntaxReportsPosition(t *testing.T) {
 		{"characters before the fault", `{"é": x}`, 1, 7, "invalid character 'x'"},
 		{"fault after BOM", "\xEF\xBB\xBF{x}", 1, 2, "invalid character 'x'"},
 		{"second BOM", "\xEF\xBB\xBF\xEF\xBB\xBF{}", 1, 1, "invalid character"},
-		{"truncated", "{\n  \"a\": [1\n\n", 2, 10, "unexpected end of JSON input"},
+		{"truncated", "{\n  \"a\": [1\n\n", 4, 1, "unexpected end of JSON input"},
+		{"truncated with CRLF", "{\r\n  \"a\": [1\r\n", 3, 1, "unexpected end of JSON input"},
+		{"truncated without a final newline", "{\n  \"é\": [1", 2, 10, "unexpected end of JSON input"},
+		{"invalid UTF-8 in a string", "{\n  \"é\": \"x\xFFy\"\n}", 2, 10, "invalid UTF-8 byte 0xff"},
+		{"stray UTF-8 continuation byte", "{\"a\": \"\x80\"}", 1, 8, "invalid UTF-8 byte 0x80"},
+		{"cut-off UTF-8 character", "[\"\uFFFD\xC3\"]", 1, 4, "invalid UTF-8 byte 0xc3"},
 		{"second value", "{} {}", 1, 4, "unexpected '{' after the root JSON value"},
 		{"trailing text", "{\n}\n  trailing", 3, 3, "unexpected 't' after the root JSON value"},
 		{"unfinished second value", "[1]\n[", 2, 1, "unexpected '[' after the root JSON value"},
@@ -109,6 +116,40 @@ func TestJSONSyntaxSkipsMissingAndNonRegularFiles(t *testing.T) {
 	got, err := stdtools.NewJSONSyntaxProvider().Run(context.Background(), files, domain.RepoContext{RepoRoot: repo})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("Run = %+v, %v", got, err)
+	}
+}
+
+func TestJSONSyntaxReadErrorHidesRepositoryRoot(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Chmod(writeLintFile(t, repo, "dir/a.json", "{}"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(filepath.Join(repo, "dir/a.json")); err == nil {
+		t.Skip("file modes do not restrict this user")
+	}
+	_, err := stdtools.NewJSONSyntaxProvider().Run(context.Background(), []string{"dir/a.json"}, domain.RepoContext{RepoRoot: repo})
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "dir/a.json") || strings.Contains(err.Error(), repo) {
+		t.Fatalf("Run error = %v, want a permission error that names only dir/a.json", err)
+	}
+}
+
+type contextDeletingFileWhenChecked struct {
+	context.Context
+	file string
+}
+
+func (c contextDeletingFileWhenChecked) Err() error {
+	_ = os.Remove(c.file)
+	return c.Context.Err()
+}
+
+func TestJSONSyntaxSkipsFileDeletedAfterFiltering(t *testing.T) {
+	repo := t.TempDir()
+	ctx := contextDeletingFileWhenChecked{context.Background(), writeLintFile(t, repo, "a.json", "{")}
+	writeLintFile(t, repo, "b.json", "{")
+	got, err := stdtools.NewJSONSyntaxProvider().Run(ctx, []string{"a.json", "b.json"}, domain.RepoContext{RepoRoot: repo})
+	if err != nil || len(got) != 1 || got[0].File != "b.json" {
+		t.Fatalf("Run = %+v, %v, want one finding in b.json", got, err)
 	}
 }
 

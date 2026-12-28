@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"slices"
+	"io/fs"
 	"unicode/utf8"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -18,34 +16,21 @@ import (
 const (
 	jsonSyntaxCheckID     = "json-syntax"
 	jsonSyntaxInvalidRule = "invalid-json"
-	jsonSyntaxRemediation = "Correct the file so that it holds exactly one strict JSON value, without comments or trailing commas."
+	jsonSyntaxRemediation = "Correct the file so that it holds exactly one strict JSON value in UTF-8, without comments or trailing commas."
 	jsonWhitespace        = " \t\r\n"
 	utf8BOM               = "\xEF\xBB\xBF"
 )
 
-var jsonSyntaxGlobs = []string{"**/*.json"}
-
-type JSONSyntaxProvider struct{}
+type JSONSyntaxProvider struct {
+	staticAnalysisCheck
+}
 
 func NewJSONSyntaxProvider() *JSONSyntaxProvider {
-	return &JSONSyntaxProvider{}
-}
-
-func (p *JSONSyntaxProvider) Descriptor() domain.ProviderDescriptor {
-	return domain.ProviderDescriptor{
-		ID:        jsonSyntaxCheckID,
-		Summary:   "Checks that JSON files hold exactly one valid JSON value",
-		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Commands:  []string{"describe", "check"},
-		Surfaces:  []string{"config"},
-		FileGlobs: slices.Clone(jsonSyntaxGlobs),
-		Trusted:   true,
-		Source:    "built-in",
-	}
-}
-
-func (p *JSONSyntaxProvider) MatchFiles(files []string) []string {
-	return FilterExcludedGlobs(domain.MatchGlobs(files, jsonSyntaxGlobs), []string{scannerSkippedDirs})
+	return &JSONSyntaxProvider{staticAnalysisCheck{
+		id:      jsonSyntaxCheckID,
+		summary: "Checks that JSON files hold exactly one valid JSON value",
+		globs:   []string{"**/*.json"},
+	}}
 }
 
 func (p *JSONSyntaxProvider) Probe(_ context.Context, repo domain.RepoContext) domain.CapabilityProbe {
@@ -63,7 +48,10 @@ func (p *JSONSyntaxProvider) Run(ctx context.Context, files []string, repo domai
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		content, err := os.ReadFile(filepath.Join(repo.RepoRoot, filepath.FromSlash(file)))
+		content, err := readRepoFile(repo.RepoRoot, file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -93,6 +81,10 @@ type jsonFault struct {
 }
 
 func findJSONFault(content []byte) *jsonFault {
+	// Why: encoding/json accepts invalid UTF-8 inside strings.
+	if offset, found := firstInvalidUTF8(content); found {
+		return &jsonFault{offset: offset, message: fmt.Sprintf("invalid UTF-8 byte %#02x", content[offset])}
+	}
 	dec := json.NewDecoder(bytes.NewReader(content))
 	var value json.RawMessage
 	if err := dec.Decode(&value); err != nil {
@@ -110,22 +102,35 @@ func findJSONFault(content []byte) *jsonFault {
 	}
 }
 
+func firstInvalidUTF8(content []byte) (offset int, found bool) {
+	if utf8.Valid(content) {
+		return 0, false
+	}
+	for {
+		r, size := utf8.DecodeRune(content[offset:])
+		if r == utf8.RuneError && size <= 1 {
+			return offset, true
+		}
+		offset += size
+	}
+}
+
 func decodeFault(content []byte, err error) *jsonFault {
 	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 		bytesReadThroughFault := int(syntax.Offset)
-		return &jsonFault{offset: max(bytesReadThroughFault-1, 0), message: syntax.Error()}
+		offset := max(bytesReadThroughFault-1, 0)
+		for offset > 0 && offset < len(content) && !utf8.RuneStart(content[offset]) {
+			offset--
+		}
+		return &jsonFault{offset: offset, message: syntax.Error()}
 	}
-	end := len(bytes.TrimRight(content, jsonWhitespace))
 	if errors.Is(err, io.EOF) {
-		return &jsonFault{offset: end, message: "file is empty, expected a JSON value"}
+		return &jsonFault{message: "file is empty, expected a JSON value"}
 	}
-	return &jsonFault{offset: end, message: "unexpected end of JSON input"}
+	return &jsonFault{offset: len(content), message: "unexpected end of JSON input"}
 }
 
 func textPosition(content []byte, offset int) (line, column int) {
-	for offset > 0 && offset < len(content) && !utf8.RuneStart(content[offset]) {
-		offset--
-	}
 	before := content[:min(offset, len(content))]
 	lineStart := bytes.LastIndexByte(before, '\n') + 1
 	return bytes.Count(before, []byte("\n")) + 1, utf8.RuneCount(before[lineStart:]) + 1

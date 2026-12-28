@@ -68,7 +68,7 @@ func CompileGlob(pattern string) (*regexp.Regexp, error) {
 			b.WriteString(")")
 			i += closeIdx + 2
 		default:
-			b.WriteString(regexp.QuoteMeta(string(norm[i])))
+			b.WriteString(regexp.QuoteMeta(norm[i : i+1]))
 			i++
 		}
 	}
