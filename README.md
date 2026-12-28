@@ -206,7 +206,7 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 - User config and provider manifests can set it. A repository's `.preflight.json` cannot.
 - If the named file is missing or not valid, the check fails.
 
-`runningServiceRules` lets `check` find settings that a deployed service does not know yet and would refuse. All four keys are required, and only the user config can set them.
+`runningServiceRules` lets `check` find settings that a deployed service does not know yet and would refuse. All four keys are required: while one is missing, every command that reads the user config stops and names it. Only the user config can set them, and an untrusted repository cannot disable the check.
 
 - `address`: receives a `POST` without a token or a body. The check ignores the HTTP status, because a refusal is the normal answer. The JSON answer names the rules in use, and the top-level sections of the file that the service does not read:
 

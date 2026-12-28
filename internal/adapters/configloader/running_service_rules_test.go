@@ -63,10 +63,20 @@ func TestRunningServiceRulesComeOnlyFromUserConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("the file matches a changed path however it is written", func(t *testing.T) {
+		cfg, err := load(t, strings.Replace(complete, `"service.json"`, `"./service.json"`, 1), `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.RunningServiceRules.File != "service.json" {
+			t.Fatalf("File = %q, want service.json", cfg.RunningServiceRules.File)
+		}
+	})
+
 	t.Run("an incomplete block is refused", func(t *testing.T) {
 		_, err := load(t, strings.Replace(complete, "schemaPath", "schema", 1), `{}`)
-		if err == nil || !strings.Contains(err.Error(), "no complete runningServiceRules") {
-			t.Fatalf("Load() error = %v, want it to name the incomplete block", err)
+		if err == nil || !strings.Contains(err.Error(), "needs schemaPath") {
+			t.Fatalf("Load() error = %v, want it to name the missing key", err)
 		}
 	})
 }

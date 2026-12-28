@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -473,8 +474,11 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
 		envCfg.WatchInterval = trimmed
 	}
-	if rules := userCfg.RunningServiceRules; rules != nil && !rules.IsComplete() {
-		return fmt.Errorf("user config %s sets no complete runningServiceRules", configPath)
+	if rules := userCfg.RunningServiceRules; rules != nil {
+		if missing := rules.MissingKeys(); len(missing) > 0 {
+			return fmt.Errorf("user config %s: runningServiceRules needs %s", configPath, strings.Join(missing, ", "))
+		}
+		rules.File = path.Clean(rules.File)
 	}
 	envCfg.RunningServiceRules = userCfg.RunningServiceRules
 

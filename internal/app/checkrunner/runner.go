@@ -103,7 +103,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 				continue
 			}
 			if _, disabled := disabledSet[desc.ID]; disabled {
-				if isUserOrEnvExternal(desc) && !repoTrusted {
+				if isSetUpByOperator(desc) && !repoTrusted {
 					// Fail closed: an untrusted repo-local .preflight.json cannot silently
 					// disable user-config or env-registered providers. Keep the provider active
 					// and record a blocking diagnostic.
@@ -175,10 +175,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 	}, nil
 }
 
-func isUserOrEnvExternal(desc domain.ProviderDescriptor) bool {
-	if !desc.External {
-		return false
-	}
+func isSetUpByOperator(desc domain.ProviderDescriptor) bool {
 	src := domain.ExternalProviderSource(desc.Source)
 	return src == domain.ExternalSourceUser || src == domain.ExternalSourceEnv
 }

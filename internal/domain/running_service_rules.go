@@ -1,7 +1,5 @@
 package domain
 
-import "slices"
-
 type RunningServiceRules struct {
 	Address          string `json:"address"`
 	File             string `json:"file"`
@@ -9,6 +7,17 @@ type RunningServiceRules struct {
 	SchemaPath       string `json:"schemaPath"`
 }
 
-func (r RunningServiceRules) IsComplete() bool {
-	return !slices.Contains([]string{r.Address, r.File, r.SchemaRepository, r.SchemaPath}, "")
+func (r RunningServiceRules) MissingKeys() []string {
+	var missing []string
+	for _, setting := range []struct{ key, value string }{
+		{"address", r.Address},
+		{"file", r.File},
+		{"schemaRepository", r.SchemaRepository},
+		{"schemaPath", r.SchemaPath},
+	} {
+		if setting.value == "" {
+			missing = append(missing, setting.key)
+		}
+	}
+	return missing
 }

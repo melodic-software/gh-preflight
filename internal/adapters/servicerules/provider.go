@@ -42,7 +42,7 @@ func (p *Provider) Descriptor() domain.ProviderDescriptor {
 		Surfaces:  []string{"config"},
 		FileGlobs: []string{p.rules.File},
 		Trusted:   true,
-		Source:    "built-in",
+		Source:    string(domain.ExternalSourceUser),
 	}
 }
 

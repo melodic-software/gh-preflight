@@ -161,8 +161,7 @@ func TestSettingsAreHeldToTheRulesOfTheRunningService(t *testing.T) {
 
 func TestUnansweredQuestionWarnsAndPasses(t *testing.T) {
 	const settings = `{"version":1,"setup":{}}`
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
+	const nothingListens = "http://127.0.0.1:1"
 	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		waitPastTheLimit(r.Context())
 	}))
@@ -175,7 +174,7 @@ func TestUnansweredQuestionWarnsAndPasses(t *testing.T) {
 		address string
 		reason  string
 	}{
-		"unreachable":              {address: closed.URL, reason: "refused"},
+		"unreachable":              {address: nothingListens, reason: "refused"},
 		"silent":                   {address: silent.URL, reason: "deadline exceeded"},
 		"no contract":              {address: serviceAnswering(t, `{"error":"denied"}`), reason: "states no rules"},
 		"no JSON":                  {address: serviceAnswering(t, `<html></html>`), reason: "states no rules"},
