@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -96,17 +95,8 @@ func (p *PowerShellAnalyzerProvider) resolveSettingsPath(repoRoot string) (strin
 	if policy == "" {
 		return "", nil
 	}
-	if info, err := os.Stat(policy); err != nil || info.IsDir() {
-		message := "Cannot access the PSScriptAnalyzer policy file."
-		if err == nil {
-			message = "The PSScriptAnalyzer policy path is a directory."
-		}
-		return "", []domain.Diagnostic{{
-			CheckID:     PowerShellAnalyzerCheckID,
-			Severity:    domain.SeverityError,
-			Message:     message,
-			Remediation: "Set checkPolicies." + PowerShellAnalyzerCheckID + " to an existing settings file.",
-		}}
+	if diags := validatePolicyFile(PowerShellAnalyzerCheckID, policy); len(diags) != 0 {
+		return "", diags
 	}
 	return policy, nil
 }

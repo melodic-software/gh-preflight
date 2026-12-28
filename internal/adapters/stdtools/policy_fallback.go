@@ -1,9 +1,12 @@
 package stdtools
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 func findRepoFile(repoRoot string, candidates []string) string {
@@ -21,4 +24,21 @@ func resolveFallbackPolicy(repoRoot string, repoCandidates []string, policyPath 
 		return ""
 	}
 	return strings.TrimSpace(policyPath)
+}
+
+func validatePolicyFile(checkID, policy string) []domain.Diagnostic {
+	info, err := os.Stat(policy)
+	if err == nil && !info.IsDir() {
+		return nil
+	}
+	detail := fmt.Sprintf("%v", err)
+	if err == nil {
+		detail = fmt.Sprintf("%s is a directory", policy)
+	}
+	return []domain.Diagnostic{{
+		CheckID:     checkID,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf("failed to read %s policy: %s", checkID, detail),
+		Remediation: fmt.Sprintf("Verify the checkPolicies.%s path points to an existing file.", checkID),
+	}}
 }

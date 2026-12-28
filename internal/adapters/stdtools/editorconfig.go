@@ -2,7 +2,6 @@ package stdtools
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -106,17 +105,8 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 	options := []string{"-format", "gcc"}
 	if policy := resolveFallbackPolicy(repoCtx.RepoRoot, editorconfigConfigCandidates, p.PolicyPath); policy != "" {
 		// Why: editorconfig-checker does not reliably fail on a missing or directory -config path.
-		if info, err := os.Stat(policy); err != nil || info.IsDir() {
-			detail := fmt.Sprintf("%v", err)
-			if err == nil {
-				detail = fmt.Sprintf("%s is a directory", policy)
-			}
-			return []domain.Diagnostic{{
-				CheckID:     EditorConfigCheckID,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("failed to read editorconfig policy: %s", detail),
-				Remediation: "Verify the checkPolicies path for editorconfig.",
-			}}, nil
+		if diags := validatePolicyFile(EditorConfigCheckID, policy); len(diags) != 0 {
+			return diags, nil
 		}
 		options = append(options, "-config", policy)
 	}
