@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	// EditorConfigCheckID identifies the editorconfig check, for example in checkPolicies.
 	EditorConfigCheckID     = "editorconfig"
 	editorconfigPrimaryBin  = "editorconfig-checker"
 	editorconfigAliasBin    = "ec"
@@ -36,8 +35,6 @@ type EditorConfigProvider struct {
 	PolicyPath string
 }
 
-// NewEditorConfigProvider returns an EditorConfigProvider. policyPath is the shared checker
-// config for a repository without its own, or empty for none.
 func NewEditorConfigProvider(policyPath string) *EditorConfigProvider {
 	return &EditorConfigProvider{PolicyPath: policyPath}
 }
@@ -108,7 +105,7 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 
 	options := []string{"-format", "gcc"}
 	if policy := resolveFallbackPolicy(repoCtx.RepoRoot, editorconfigConfigCandidates, p.PolicyPath); policy != "" {
-		// editorconfig-checker is not relied on to reject a missing or directory config path.
+		// Why: editorconfig-checker does not reliably fail on a missing or directory -config path.
 		if info, err := os.Stat(policy); err != nil || info.IsDir() {
 			detail := fmt.Sprintf("%v", err)
 			if err == nil {

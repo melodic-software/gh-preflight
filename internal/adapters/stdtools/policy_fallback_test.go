@@ -16,9 +16,9 @@ import (
 type providerRun func(context.Context, []string, domain.RepoContext) ([]domain.Diagnostic, error)
 
 type policyFallbackCase struct {
-	file       string // fmt pattern for the matched files
+	file       string
 	candidates []string
-	flag       []string // arguments that carry the policy
+	flag       []string
 	run        func(bin string) providerRun
 }
 
@@ -55,10 +55,9 @@ func runProvider(t *testing.T, run providerRun, root string, files ...string) []
 	return diags
 }
 
-// assertPolicyFallback checks that every batch carries the policy flag, and that each
-// repository config file suppresses it.
-func assertPolicyFallback(t *testing.T, tc policyFallbackCase) {
+func verifyPolicyFallback(t *testing.T, tc policyFallbackCase) int {
 	t.Helper()
+	checked := 0
 	for _, own := range append([]string{""}, tc.candidates...) {
 		t.Run("repo config "+own, func(t *testing.T) {
 			tmp := t.TempDir()
@@ -71,7 +70,6 @@ func assertPolicyFallback(t *testing.T, tc policyFallbackCase) {
 				writeFixture(t, tmp, own, "\n")
 			}
 			recorded := filepath.Join(tmp, "recorded-args")
-			// One line of arguments per batch; exit 0 with an empty JSON list.
 			stub := writeStub(t, tmp, "echo \"$*\" >> \""+recorded+"\"\necho '[]'")
 			runProvider(t, tc.run(stub), tmp, files...)
 
@@ -92,5 +90,7 @@ func assertPolicyFallback(t *testing.T, tc policyFallbackCase) {
 				}
 			}
 		})
+		checked++
 	}
+	return checked
 }

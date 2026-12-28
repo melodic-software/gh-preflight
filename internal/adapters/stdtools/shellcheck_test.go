@@ -89,7 +89,7 @@ func TestShellCheckPolicyAgainstInstalledShellCheck(t *testing.T) {
 }
 
 func TestShellCheckPolicyFallback(t *testing.T) {
-	assertPolicyFallback(t, policyFallbackCase{
+	got := verifyPolicyFallback(t, policyFallbackCase{
 		file:       "s%d.sh",
 		candidates: []string{".shellcheckrc", "shellcheckrc"},
 		flag:       []string{"--rcfile=/policies/shellcheckrc"},
@@ -99,4 +99,7 @@ func TestShellCheckPolicyFallback(t *testing.T) {
 			return p.Run
 		},
 	})
+	if got != 3 {
+		t.Fatalf("checked %d cases, want 3", got)
+	}
 }

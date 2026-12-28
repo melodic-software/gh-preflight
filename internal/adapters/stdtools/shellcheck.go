@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	// ShellCheckCheckID identifies the shellcheck check, for example in checkPolicies.
 	ShellCheckCheckID     = "shellcheck"
 	shellcheckDefaultBin  = "shellcheck"
 	shellcheckRemediation = "Install shellcheck on PATH to lint shell scripts."
@@ -29,8 +28,6 @@ type ShellCheckProvider struct {
 	PolicyPath string
 }
 
-// NewShellCheckProvider returns a ShellCheckProvider. policyPath is the shared rcfile for
-// a repository without its own, or empty for none.
 func NewShellCheckProvider(policyPath string) *ShellCheckProvider {
 	return &ShellCheckProvider{Binary: shellcheckDefaultBin, PolicyPath: policyPath}
 }

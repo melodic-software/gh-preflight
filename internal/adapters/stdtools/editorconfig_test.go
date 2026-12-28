@@ -11,7 +11,7 @@ import (
 func TestEditorConfigPolicyFallback(t *testing.T) {
 	tmp := t.TempDir()
 	policy := writeFixture(t, tmp, "policy/checker.json", "{}\n")
-	assertPolicyFallback(t, policyFallbackCase{
+	got := verifyPolicyFallback(t, policyFallbackCase{
 		file:       "f%d.txt",
 		candidates: []string{".editorconfig-checker.json", ".ecrc"},
 		flag:       []string{"-config", policy},
@@ -21,6 +21,9 @@ func TestEditorConfigPolicyFallback(t *testing.T) {
 			return p.Run
 		},
 	})
+	if got != 3 {
+		t.Fatalf("checked %d cases, want 3", got)
+	}
 }
 
 func TestEditorConfigProbeAcceptsPolicy(t *testing.T) {

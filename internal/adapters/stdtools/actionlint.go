@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	// ActionlintCheckID identifies the actionlint check, for example in checkPolicies.
 	ActionlintCheckID     = "actionlint"
 	actionlintRemediation = "Install actionlint on PATH to lint GitHub Actions workflows."
 )
@@ -33,8 +32,6 @@ type ActionlintProvider struct {
 	PolicyPath string
 }
 
-// NewActionlintProvider returns an ActionlintProvider. policyPath is the shared config for
-// a repository without its own, or empty for none.
 func NewActionlintProvider(policyPath string) *ActionlintProvider {
 	return &ActionlintProvider{Binary: "actionlint", PolicyPath: policyPath}
 }

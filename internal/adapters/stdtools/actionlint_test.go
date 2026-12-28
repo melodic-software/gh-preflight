@@ -7,7 +7,7 @@ import (
 )
 
 func TestActionlintPolicyFallback(t *testing.T) {
-	assertPolicyFallback(t, policyFallbackCase{
+	got := verifyPolicyFallback(t, policyFallbackCase{
 		file:       ".github/workflows/w%d.yml",
 		candidates: []string{".github/actionlint.yaml", ".github/actionlint.yml"},
 		flag:       []string{"-config-file", "/policies/actionlint.yaml"},
@@ -17,6 +17,9 @@ func TestActionlintPolicyFallback(t *testing.T) {
 			return p.Run
 		},
 	})
+	if got != 3 {
+		t.Fatalf("checked %d cases, want 3", got)
+	}
 }
 
 func TestActionlintPolicyAgainstInstalledActionlint(t *testing.T) {
