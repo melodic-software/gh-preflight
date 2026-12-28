@@ -1,13 +1,14 @@
-package stdtools_test
+package stdtools
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/melodic-software/gh-preflight/internal/adapters/stdtools"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
@@ -33,7 +34,7 @@ func TestShellCheckFollowsSourcedFiles(t *testing.T) {
 	}
 	run := func(file string) []domain.Diagnostic {
 		t.Helper()
-		diags, err := stdtools.NewShellCheckProvider().Run(
+		diags, err := NewShellCheckProvider("").Run(
 			context.Background(), []string{file}, domain.RepoContext{RepoRoot: repo})
 		if err != nil {
 			t.Fatal(err)
@@ -46,5 +47,59 @@ func TestShellCheckFollowsSourcedFiles(t *testing.T) {
 	}
 	if diags := run("scripts/missing.sh"); len(diags) != 1 || diags[0].Rule != "SC1091" {
 		t.Errorf("a sourced file that is missing must still be reported as SC1091, got %+v", diags)
+	}
+}
+
+func TestShellCheckPolicyAgainstInstalledShellCheck(t *testing.T) {
+	version, err := exec.Command("shellcheck", "--help").CombinedOutput()
+	if errors.Is(err, exec.ErrNotFound) {
+		t.Skip("shellcheck is not on PATH")
+	}
+	if !strings.Contains(string(version), "--rcfile") {
+		t.Skip("shellcheck is older than 0.10.0 and has no --rcfile")
+	}
+	repo := t.TempDir()
+	policy := filepath.Join(t.TempDir(), "shellcheckrc")
+	for path, body := range map[string]string{
+		filepath.Join(repo, "a.sh"): "#!/usr/bin/env bash\necho '$HOME'\necho \"$HOME\"\n",
+		policy:                      "disable=SC2016\nenable=require-variable-braces\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(policyPath string) []domain.Diagnostic {
+		t.Helper()
+		diags, err := NewShellCheckProvider(policyPath).Run(
+			context.Background(), []string{"a.sh"}, domain.RepoContext{RepoRoot: repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return diags
+	}
+	if diags := run(""); len(diags) != 1 || diags[0].Rule != "SC2016" {
+		t.Fatalf("expected SC2016 without the policy, got %+v", diags)
+	}
+	if diags := run(policy); len(diags) != 1 || diags[0].Rule != "SC2250" {
+		t.Fatalf("expected the policy to disable SC2016 and enable SC2250, got %+v", diags)
+	}
+	if diags := run(policy + ".missing"); len(diags) == 0 {
+		t.Fatal("expected an error for a missing policy file")
+	}
+}
+
+func TestShellCheckPolicyFallback(t *testing.T) {
+	got := verifyPolicyFallback(t, policyFallbackCase{
+		file:       "s%d.sh",
+		candidates: []string{".shellcheckrc", "shellcheckrc"},
+		flag:       []string{"--rcfile=/policies/shellcheckrc"},
+		run: func(bin string) providerRun {
+			p := NewShellCheckProvider("/policies/shellcheckrc")
+			p.Binary = bin
+			return p.Run
+		},
+	})
+	if got != 3 {
+		t.Fatalf("checked %d cases, want 3", got)
 	}
 }

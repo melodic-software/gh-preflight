@@ -62,7 +62,7 @@ func TestNotApplicableWithoutRepoConfig(t *testing.T) {
 		{name: "actions-lock", probe: stdtools.NewActionsLockProvider().Probe(ctx, repoCtx)},
 		{name: "ast-grep", probe: stdtools.NewAstGrepProvider().Probe(ctx, repoCtx)},
 		{name: "markdownlint", probe: stdtools.NewMarkdownlintProvider("").Probe(ctx, repoCtx)},
-		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider().Probe(ctx, repoCtx)},
+		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider("").Probe(ctx, repoCtx)},
 	}
 	for _, tc := range probes {
 		if tc.probe.Available {
@@ -236,10 +236,10 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 	if probe := stdtools.NewTyposProvider("").Probe(ctx, disabledCtx); probe.Available {
 		t.Fatalf("expected typos disabled by automation config, got %+v", probe)
 	}
-	if probe := stdtools.NewEditorConfigProvider().Probe(ctx, disabledCtx); probe.Available {
+	if probe := stdtools.NewEditorConfigProvider("").Probe(ctx, disabledCtx); probe.Available {
 		t.Fatalf("expected editorconfig disabled by automation config, got %+v", probe)
 	}
-	if probe := stdtools.NewShellCheckProvider().Probe(ctx, disabledCtx); probe.Available {
+	if probe := stdtools.NewShellCheckProvider("").Probe(ctx, disabledCtx); probe.Available {
 		t.Fatalf("expected shellcheck disabled by automation config, got %+v", probe)
 	}
 
