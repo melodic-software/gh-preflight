@@ -59,9 +59,9 @@ gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
   - `exhausted`: that variable holds any other value.
   - `unknown`: the signal is not configured, not shared with the repository, or not readable. The reason goes to stderr and the exit code stays `0`.
 - `changesAllowed`: whether the repository's policy lets the `--capability` push a branch and open a pull request.
-  - `true`: the capability is enabled, and its `allowedEffects` include both or are omitted, which limits nothing.
+  - `true`: the capability is enabled, and its `allowedEffects` include both.
   - `false`: the capability is disabled, or its `allowedEffects` leave either out.
-  - `null`: no `--capability` was given, or the policy does not say whether it is enabled. The automation's own rules then decide.
+  - `null`: the automation's own default decides, because no `--capability` was given, or the policy does not say whether it is enabled or which `allowedEffects` it has.
   - Stage and activity switches are not considered, so the automation can still refuse.
 
 A missing or unreadable repository, or a malformed policy, exits non-zero with no output.
@@ -140,7 +140,7 @@ Validate repository capability/stage policies (`automation.json`) and target `wo
 gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--dry-run] [--json]
 ```
 
-Fails fast locally if the capability or stage is disabled, required `allowedEffects` (`branch-push`, `pull-request-write`, or `label` for `--hold`) are missing, or requested inputs are unsupported by the target workflow.
+Fails fast locally if the capability or stage is disabled, the listed `allowedEffects` leave out a required one (`branch-push`, `pull-request-write`, or `label` for `--hold`), or requested inputs are unsupported by the target workflow.
 
 ### `gh preflight peers`
 

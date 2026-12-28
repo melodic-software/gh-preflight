@@ -285,7 +285,7 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	if !cfg.Automation.Stages["code-review"].IsEnabled() || !cfg.Automation.Stages["mutation-testing"].IsDisabled() {
 		t.Fatalf("unexpected Stages: %+v", cfg.Automation.Stages)
 	}
-	if !cfg.Automation.Capabilities["code-agent"].IsEnabled() || !cfg.Automation.Capabilities["code-agent"].HasEffect("branch-push") {
+	if !cfg.Automation.Capabilities["code-agent"].IsEnabled() || cfg.Automation.Capabilities["code-agent"].RefusesEffect("branch-push") {
 		t.Fatalf("unexpected code-agent capability: %+v", cfg.Automation.Capabilities["code-agent"])
 	}
 	if cfg.Automation.Capabilities["deploy-bot"].IsEnabled() {

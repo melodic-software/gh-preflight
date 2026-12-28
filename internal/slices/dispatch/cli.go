@@ -29,7 +29,7 @@ Flags:
       --capability <cap>         Capability or dispatchBindings alias to run
       --stage <name>             Optional automation.json stage name to verify is enabled
       --mode <mode>              Execution mode: readonly, draft-pr, or pr (default: readonly)
-      --hold                     Request hold label (requires 'label' in allowedEffects and workflow support)
+      --hold                     Request hold label (needs workflow support, and 'label' in allowedEffects when that is listed)
       --instructions <text>      Task instructions text
       --instructions-file <path> Read task instructions from file ('-' for stdin)
       --issue-artifact <ref>     GitHub Issue Artifact reference
