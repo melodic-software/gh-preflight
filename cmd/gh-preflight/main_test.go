@@ -207,7 +207,7 @@ func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, strin
 
 func assertStaticAnalysisProviders(t *testing.T, output string) {
 	t.Helper()
-	for _, id := range []string{"yamllint", "tombi", "hadolint"} {
+	for _, id := range []string{"yamllint", "tombi", "json-syntax", "hadolint"} {
 		if !strings.Contains(output, `"id": "`+id+`"`) {
 			t.Errorf("describe missing built-in %s", id)
 		}

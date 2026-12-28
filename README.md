@@ -100,12 +100,13 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `shfmt`: Checks changed `*.sh`/`*.bash` script formatting in read-only diff mode with `shfmt` (respecting `.editorconfig`).
 - `yamllint` checks `*.yaml` and `*.yml` against [shared rules](#configuration--external-providers-preflightproviderv1).
 - `tombi` lints `*.toml` offline. It reads root configuration files through stdin so they cannot exclude themselves.
+- `json-syntax` checks that each `*.json` file holds exactly one strict JSON value in valid UTF-8. It needs no external tool.
 - `hadolint` checks `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` and `*.dockerfile` against [shared rules](#configuration--external-providers-preflightproviderv1).
 - `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
 - `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
 - `running-service-rules`: Validates a configuration file with the rules that the service reading it uses now. It is off until `runningServiceRules` is set in the [user config](#configuration--external-providers-preflightproviderv1).
 
-For `yamllint`, `tombi` and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode` and `exclude` (entries with `glob`, `reason` and an optional `rule`). An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. Advisory findings are warnings. Other findings block locally. CI handles comparisons with the base branch.
+For `yamllint`, `tombi` and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode` and `exclude` (entries with `glob`, `reason` and an optional `rule`). Braces in `glob` are literal. An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. To turn `json-syntax` off, pass `--skip json-syntax` or add it to `disabledChecks` in the repository's `.preflight.json`. `checks.staticAnalysis.mode` sets the default mode for all four checks. Advisory findings are warnings. Other findings block locally. CI handles comparisons with the base branch.
 
 Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent checks (precedence: `--jobs` > `GH_PREFLIGHT_JOBS` > bounded default `min(CPU, 6)`, minimum `1`).
 
@@ -267,6 +268,7 @@ The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Cha
         "severity": "error",
         "file": ".github/workflows/ci.yml",
         "line": 12,
+        "column": 3,
         "message": "Description of the finding",
         "remediation": "How to fix it"
       }

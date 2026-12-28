@@ -138,3 +138,37 @@ func TestStaticAnalysisScannerErrorsBlockEvenInAdvisoryMode(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticAnalysisExclusionBracesAreLiteral(t *testing.T) {
+	files := []string{"conf/a.toml", "conf/b.toml", "conf/é.toml", "conf/{a,b}.toml", "conf/{a,é}.toml"}
+	for _, tc := range []struct{ name, glob, excluded string }{
+		{"ASCII", "conf/{a,b}.toml", "conf/{a,b}.toml"},
+		{"Unicode", "conf/{a,é}.toml", "conf/{a,é}.toml"},
+		{"leading dot slash", "./conf/{a,b}.toml", "conf/{a,b}.toml"},
+		{"backslashes", `.\conf\{a,b}.toml`, "conf/{a,b}.toml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			for _, file := range files {
+				writeLintFile(t, repo, file, "key = 1\n")
+			}
+			p := stdtools.NewTombiProvider()
+			p.Binary = lintStub(t, repo, "exit 0")
+			rc := domain.RepoContext{RepoRoot: repo, Checks: &domain.AutomationChecksPolicy{StaticAnalysis: &domain.StaticAnalysisPolicy{
+				Tools: map[string]domain.StaticAnalysisToolPolicy{"tombi": {Exclude: []domain.StaticAnalysisExclusion{{Glob: tc.glob}}}},
+			}}}
+			if diags, err := p.Run(context.Background(), files, rc); err != nil || len(diags) != 0 {
+				t.Fatalf("Run = %+v, %v", diags, err)
+			}
+			log, err := os.ReadFile(filepath.Join(repo, "args.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, scanned, _ := strings.Cut(string(log), "--\n")
+			want := slices.DeleteFunc(slices.Clone(files), func(file string) bool { return file == tc.excluded })
+			if got := strings.Split(strings.TrimSpace(scanned), "\n"); !slices.Equal(got, want) {
+				t.Fatalf("scanned files = %q, want %q", got, want)
+			}
+		})
+	}
+}

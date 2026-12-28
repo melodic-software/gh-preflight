@@ -57,3 +57,20 @@ func TestCompileGlobEdgeCases(t *testing.T) {
 		t.Fatalf("expected literal unclosed brace match")
 	}
 }
+
+func TestCompileGlobKeepsMultibyteCharacters(t *testing.T) {
+	files := []string{"conf/a.toml", "conf/é.toml", "conf/{a,é}.toml", "日本/é.toml", "conf/Ã©.toml"}
+	want := map[string][]string{
+		"conf/{a,é}.toml":   {"conf/a.toml", "conf/é.toml"},
+		"conf/{{}a,é}.toml": {"conf/{a,é}.toml"},
+		"conf/é.toml":       {"conf/é.toml"},
+		"日本/?.toml":         {"日本/é.toml"},
+	}
+	got := map[string][]string{}
+	for pattern := range want {
+		got[pattern] = domain.MatchGlobs(files, []string{pattern})
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("MatchGlobs() = %q, want %q", got, want)
+	}
+}

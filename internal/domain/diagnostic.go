@@ -80,6 +80,7 @@ type Diagnostic struct {
 	Severity    Severity `json:"severity"`
 	File        string   `json:"file,omitempty"`
 	Line        int      `json:"line,omitempty"`
+	Column      int      `json:"column,omitempty"`
 	Message     string   `json:"message"`
 	Remediation string   `json:"remediation,omitempty"`
 }
@@ -134,7 +135,7 @@ type RunSummary struct {
 	Diagnostics    []Diagnostic  `json:"diagnostics"`
 }
 
-// SortDiagnostics sorts diagnostics deterministically by severity, file, line, checkId, rule, message.
+// SortDiagnostics sorts diagnostics deterministically by severity, file, line, column, checkId, rule, message.
 func SortDiagnostics(diags []Diagnostic) {
 	sort.SliceStable(diags, func(i, j int) bool {
 		if severityRank(diags[i].Severity) != severityRank(diags[j].Severity) {
@@ -145,6 +146,9 @@ func SortDiagnostics(diags []Diagnostic) {
 		}
 		if diags[i].Line != diags[j].Line {
 			return diags[i].Line < diags[j].Line
+		}
+		if diags[i].Column != diags[j].Column {
+			return diags[i].Column < diags[j].Column
 		}
 		if diags[i].CheckID != diags[j].CheckID {
 			return diags[i].CheckID < diags[j].CheckID

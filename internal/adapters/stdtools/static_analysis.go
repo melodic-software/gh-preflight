@@ -3,6 +3,7 @@ package stdtools
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,34 +21,38 @@ const (
 	scannerSkippedDirs  = "**/{node_modules,vendor,fixtures,testdata,__snapshots__,__pycache__,.venv,.git}/**"
 )
 
+type staticAnalysisCheck struct {
+	id      string
+	summary string
+	globs   []string
+}
+
+func (c staticAnalysisCheck) Descriptor() domain.ProviderDescriptor {
+	return domain.ProviderDescriptor{
+		ID:        c.id,
+		Summary:   c.summary,
+		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
+		Commands:  []string{"describe", "check"},
+		Surfaces:  []string{"config"},
+		FileGlobs: slices.Clone(c.globs),
+		Trusted:   true,
+		Source:    "built-in",
+	}
+}
+
+func (c staticAnalysisCheck) MatchFiles(files []string) []string {
+	return FilterExcludedGlobs(domain.MatchGlobs(files, c.globs), []string{scannerSkippedDirs})
+}
+
 type StaticAnalysisProvider struct {
+	staticAnalysisCheck
 	Binary        string
-	id            string
-	summary       string
-	globs         []string
 	args          []string
 	configFile    string
 	configPath    string
 	findingsExits []int
 	parse         func(commandOutput) []domain.Diagnostic
 	stdinArgs     func(string) []string
-}
-
-func (p *StaticAnalysisProvider) Descriptor() domain.ProviderDescriptor {
-	return domain.ProviderDescriptor{
-		ID:        p.id,
-		Summary:   p.summary,
-		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
-		Commands:  []string{"describe", "check"},
-		Surfaces:  []string{"config"},
-		FileGlobs: slices.Clone(p.globs),
-		Trusted:   true,
-		Source:    "built-in",
-	}
-}
-
-func (p *StaticAnalysisProvider) MatchFiles(files []string) []string {
-	return FilterExcludedGlobs(domain.MatchGlobs(files, p.globs), []string{scannerSkippedDirs})
 }
 
 func (p *StaticAnalysisProvider) installHint() string {
@@ -72,8 +77,7 @@ func (p *StaticAnalysisProvider) Run(ctx context.Context, files []string, repo d
 	}
 	policy := repo.Checks.StaticAnalysisTool(p.id)
 	exclusions := compileExclusions(policy.Exclude)
-	targets := filterExistingFiles(repo.RepoRoot, files)
-	targets = slices.DeleteFunc(targets, func(file string) bool { return exclusions.matches(file, "") })
+	targets := exclusions.scannableFiles(repo.RepoRoot, files)
 	if len(targets) == 0 {
 		return nil, nil
 	}
@@ -106,10 +110,7 @@ func (p *StaticAnalysisProvider) Run(ctx context.Context, files []string, repo d
 			continue
 		}
 		d.File = findingPath(d.File, repo.RepoRoot)
-		d.Severity = domain.SeverityError
-		if policy.Mode == domain.StaticAnalysisAdvisory {
-			d.Severity = domain.SeverityWarning
-		}
+		d.Severity = findingSeverity(policy)
 	}
 	return slices.DeleteFunc(diags, func(d domain.Diagnostic) bool {
 		return d.File != "" && exclusions.matches(d.File, d.Rule)
@@ -133,7 +134,7 @@ func (p *StaticAnalysisProvider) scan(ctx context.Context, repo domain.RepoConte
 		return nil, err
 	}
 	for _, file := range configs {
-		content, err := os.ReadFile(filepath.Join(repo.RepoRoot, file))
+		content, err := readRepoFile(repo.RepoRoot, file)
 		if err != nil {
 			return nil, err
 		}
@@ -146,6 +147,18 @@ func (p *StaticAnalysisProvider) scan(ctx context.Context, repo domain.RepoConte
 		diags = append(diags, got...)
 	}
 	return diags, nil
+}
+
+func readRepoFile(repoRoot, file string) ([]byte, error) {
+	// Why: DirFS errors name the relative path, so they never expose the checkout location.
+	return fs.ReadFile(os.DirFS(repoRoot), filepath.ToSlash(file))
+}
+
+func findingSeverity(policy domain.StaticAnalysisToolPolicy) domain.Severity {
+	if policy.Mode == domain.StaticAnalysisAdvisory {
+		return domain.SeverityWarning
+	}
+	return domain.SeverityError
 }
 
 func findingPath(file, root string) string {
@@ -165,10 +178,16 @@ type scannerExclusions []struct {
 func compileExclusions(entries []domain.StaticAnalysisExclusion) scannerExclusions {
 	out := make(scannerExclusions, len(entries))
 	for i, entry := range entries {
-		out[i].pattern, _ = domain.CompileGlob(strings.TrimPrefix(strings.TrimSpace(entry.Glob), "./"))
+		glob := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(entry.Glob), `\`, "/"), "./")
+		out[i].pattern, _ = domain.CompileGlob(escapeBraces(glob))
 		out[i].rule = strings.TrimSpace(entry.Rule)
 	}
 	return out
+}
+
+func escapeBraces(glob string) string {
+	// Why: CI matches braces literally. CompileGlob has no backslash escape, but its one-item group "{{}" is a literal "{".
+	return strings.ReplaceAll(glob, "{", "{{}")
 }
 
 func (e scannerExclusions) matches(file, rule string) bool {
@@ -178,4 +197,8 @@ func (e scannerExclusions) matches(file, rule string) bool {
 		}
 	}
 	return false
+}
+
+func (e scannerExclusions) scannableFiles(root string, files []string) []string {
+	return slices.DeleteFunc(filterExistingFiles(root, files), func(file string) bool { return e.matches(file, "") })
 }

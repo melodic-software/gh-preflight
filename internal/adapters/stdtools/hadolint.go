@@ -20,10 +20,12 @@ const (
 
 func NewHadolintProvider(config string) *StaticAnalysisProvider {
 	return &StaticAnalysisProvider{
+		staticAnalysisCheck: staticAnalysisCheck{
+			id:      domain.HadolintCheckID,
+			summary: "Lints Dockerfiles with shared hadolint rules",
+			globs:   []string{dockerfileGlob, dockerfileSuffixGlob, dockerfilePrefixGlob},
+		},
 		Binary:        hadolintBinary,
-		id:            domain.HadolintCheckID,
-		summary:       "Lints Dockerfiles with shared hadolint rules",
-		globs:         []string{dockerfileGlob, dockerfileSuffixGlob, dockerfilePrefixGlob},
 		configFile:    domain.HadolintConfigFile,
 		configPath:    config,
 		args:          []string{scannerFormatFlag, hadolintFormat, hadolintConfigFlag, config},

@@ -523,6 +523,9 @@ func writeDiagnostics(b *strings.Builder, diags []domain.Diagnostic) {
 			location = d.File
 			if d.Line > 0 {
 				location = fmt.Sprintf("%s:%d", d.File, d.Line)
+				if d.Column > 0 {
+					location = fmt.Sprintf("%s:%d", location, d.Column)
+				}
 			}
 			location += " "
 		}

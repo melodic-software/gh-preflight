@@ -30,10 +30,12 @@ var (
 
 func NewTombiProvider() *StaticAnalysisProvider {
 	return &StaticAnalysisProvider{
+		staticAnalysisCheck: staticAnalysisCheck{
+			id:      domain.TombiCheckID,
+			summary: "Lints TOML files offline with tombi",
+			globs:   []string{tombiGlob},
+		},
 		Binary:        tombiBinary,
-		id:            domain.TombiCheckID,
-		summary:       "Lints TOML files offline with tombi",
-		globs:         []string{tombiGlob},
 		args:          []string{tombiLint, tombiOfflineFlag, tombiFormatFlag, tombiFormat},
 		findingsExits: []int{scannerFindingsExit},
 		stdinArgs:     tombiStdinArgs,
