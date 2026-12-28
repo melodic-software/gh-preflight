@@ -12,7 +12,7 @@ A single check that `gh-preflight` can run, either built in or supplied external
 
 ## Command
 
-A `gh preflight` subcommand, such as `describe`, `check`, or `pr`, that a check provider can take part in. Distinct from a **Surface**, which names the repository area a check inspects.
+A `gh preflight` subcommand, such as `describe`, `check`, or `pr`, that a check provider can take part in. Distinct from **Surfaces**, which name the repository areas a check inspects.
 
 ## Profile
 
