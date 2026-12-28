@@ -1,22 +1,22 @@
 # Glossary
 
-Repository-local ubiquitous language for `gh-preflight`.
+Repository-local ubiquitous language for `gh-preflight`. Exact flags, config keys, environment variables, and file locations live in the [README](README.md).
 
 ## Capability Probe
 
-A fast pre-execution check (`CapabilityProbe`) that verifies whether a provider's underlying binary and repository prerequisites are present before running. Missing prerequisites degrade gracefully to `skipped` (`capability-unavailable` or `not-applicable`) rather than failing closed on developer machines.
+A fast check, made before a check provider runs, of whether the tool and repository prerequisites it needs are present. A missing prerequisite skips the check instead of failing it, so developer machines without every tool still get a usable run.
 
 ## Check Provider
 
-An executable unit implementing `domain.CheckProvider` (either built-in under `internal/adapters/` or external via `preflight.provider.v1`). Providers declare which `Commands` they participate in, which `Profiles` include them, and which repository `Surfaces` and `FileGlobs` they govern.
+A single check that `gh-preflight` can run, either built in or supplied externally through a provider manifest. Each provider declares the commands it takes part in, the profiles that include it, and the surfaces and files it governs; see [External Provider Manifest](README.md#external-provider-manifest-preflightproviderv1).
 
 ## Command
 
-A CLI subcommand surface (`describe`, `check`, `pr`, `issue`, `dispatch`, `peers`) in which a provider participates. Represented by `ProviderDescriptor.Commands` (distinct from repository concern `Surfaces`).
+A `gh preflight` subcommand, such as `describe`, `check`, or `pr`, that a check provider can take part in. Distinct from a **Surface**, which names the repository area a check inspects.
 
 ## Profile
 
-A check execution depth tier (`fast` for sub-3s local hooks and `pr create`, `full` for comprehensive pre-PR and CI runs).
+A check execution depth tier: `fast` for sub-3-second local hooks and `pr create`, `full` for comprehensive pre-PR and CI runs.
 
 ## Running Service Rules
 
@@ -24,10 +24,10 @@ The rules that a deployed service applies now to a configuration file it reads. 
 
 ## Surface
 
-A repository concern area inspected by a check provider (for example `workflows`, `code`, `docs`, `formatting`, `config`, `security`). Represented by `ProviderDescriptor.Surfaces` and external provider manifest `surfaces` (distinct from CLI `Commands`).
+A repository concern area that a check provider inspects, such as workflows, code, docs, formatting, config, or security. Distinct from a **Command**, which names the CLI subcommand a check takes part in.
 
-Avoid: using `surfaces` to list CLI command names (`describe`, `check`); use `commands` for CLI participation.
+Avoid: listing CLI subcommands as surfaces; declare CLI participation as commands.
 
 ## Trust Boundary
 
-The fail-closed separation between trusted operator configuration (user config `~/.config/gh-preflight/config.json`, `GH_PREFLIGHT_PROVIDERS` manifests) and untrusted repository-local `.preflight.json`. Repo-local external providers never execute and cannot silently disable trusted providers unless the repo is explicitly trusted via `trustedRepos`, `--trust-repo-providers`, or `GH_PREFLIGHT_TRUST_REPO_PROVIDERS`.
+The fail-closed separation between trusted operator configuration and untrusted repository-local configuration. Providers declared by a repository never run and cannot silently disable trusted providers unless the operator explicitly trusts that repository; see [External Provider Manifest](README.md#external-provider-manifest-preflightproviderv1).

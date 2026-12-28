@@ -268,6 +268,10 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 
 **Security boundary:** External providers declared in user config or `GH_PREFLIGHT_PROVIDERS` are trusted. External providers declared inside a repository's `.preflight.json` are **never executed** unless the repository is listed in `trustedRepos`, `--trust-repo-providers` is passed, or `GH_PREFLIGHT_TRUST_REPO_PROVIDERS` is set to a truthy value (`1`, `true`, or `yes`) — honored consistently across `describe`, `check`, and `pr create` (failing closed with a diagnostic explaining why). Untrusted repository `.preflight.json` `disabledChecks` entries also cannot silently disable user-config or `GH_PREFLIGHT_PROVIDERS` providers (failing closed while keeping those providers active).
 
+## Glossary
+
+Repository-local domain vocabulary lives in [`GLOSSARY.md`](GLOSSARY.md).
+
 ## License
 
 [MIT](LICENSE)

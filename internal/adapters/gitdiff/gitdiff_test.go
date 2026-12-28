@@ -12,31 +12,14 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-func runGitCmd(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=Test",
-		"GIT_AUTHOR_EMAIL=test@example.invalid",
-		"GIT_COMMITTER_NAME=Test",
-		"GIT_COMMITTER_EMAIL=test@example.invalid",
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
-}
-
 func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
 
 	repo := t.TempDir()
-	runGitCmd(t, repo, "init", "-b", "main")
-	runGitCmd(t, repo, "config", "core.autocrlf", "false")
+	gitdiff.RunTestGit(t, repo, "init", "-b", "main")
+	gitdiff.RunTestGit(t, repo, "config", "core.autocrlf", "false")
 
 	if err := os.WriteFile(filepath.Join(repo, "clean.txt"), []byte("line1\nline2\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -44,21 +27,21 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "crlf.txt"), []byte("line1\r\nline2\r\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGitCmd(t, repo, "add", ".")
-	runGitCmd(t, repo, "commit", "-m", "initial")
+	gitdiff.RunTestGit(t, repo, "add", ".")
+	gitdiff.RunTestGit(t, repo, "commit", "-m", "initial")
 
 	// Create feature branch with committed, staged, unstaged, and untracked changes.
-	runGitCmd(t, repo, "checkout", "-b", "feat/test")
+	gitdiff.RunTestGit(t, repo, "checkout", "-b", "feat/test")
 	if err := os.WriteFile(filepath.Join(repo, "committed.txt"), []byte("ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGitCmd(t, repo, "add", "committed.txt")
-	runGitCmd(t, repo, "commit", "-m", "feat: add committed file")
+	gitdiff.RunTestGit(t, repo, "add", "committed.txt")
+	gitdiff.RunTestGit(t, repo, "commit", "-m", "feat: add committed file")
 
 	if err := os.WriteFile(filepath.Join(repo, "staged.txt"), []byte("staged\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGitCmd(t, repo, "add", "staged.txt")
+	gitdiff.RunTestGit(t, repo, "add", "staged.txt")
 
 	if err := os.WriteFile(filepath.Join(repo, "clean.txt"), []byte("line1\nmodified\n"), 0o600); err != nil {
 		t.Fatal(err)
