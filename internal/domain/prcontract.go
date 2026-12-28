@@ -373,8 +373,6 @@ func validateSections(rendered string, rawBody string, contract BodyContract) []
 	return diags
 }
 
-// findSection reports whether any of the headings is present, and whether any
-// present one has content.
 func findSection(rendered string, rawBody string, headings []string) (found bool, populated bool) {
 	for _, heading := range headings {
 		content, ok := extractSection(rendered, rawBody, heading)
@@ -386,9 +384,6 @@ func findSection(rendered string, rawBody string, headings []string) (found bool
 	return found, false
 }
 
-// acceptedAliases returns the alias headings that may stand in for a required
-// section. An alias that the effective contract declares as a section of its own
-// (a repository template can do so) does not count.
 func acceptedAliases(section string, contract BodyContract) []string {
 	var accepted []string
 	for canonical, aliases := range contract.SectionAliases {
@@ -404,8 +399,6 @@ func acceptedAliases(section string, contract BodyContract) []string {
 	return accepted
 }
 
-// ContainsHeading reports whether headings includes target, ignoring case as
-// section matching does.
 func ContainsHeading(headings []string, target string) bool {
 	for _, heading := range headings {
 		if strings.EqualFold(heading, target) {

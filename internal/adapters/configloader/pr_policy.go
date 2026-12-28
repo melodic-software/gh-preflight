@@ -102,13 +102,9 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 	return nil
 }
 
-// resolveSectionAliases trims the policy aliases and keys them by the declared
-// spelling of their required section. Every alias must be a heading that no
-// section or other alias already claims.
 func resolveSectionAliases(raw map[string][]string, body domain.BodyContract) (map[string][]string, error) {
 	claimed := append(append([]string(nil), body.RequiredSections...), body.OptionalSections...)
 	out := make(map[string][]string, len(raw))
-	// Sorted so that the first reported error is stable.
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		canonical := strings.TrimSpace(key)
 		index := slices.IndexFunc(body.RequiredSections, func(section string) bool {

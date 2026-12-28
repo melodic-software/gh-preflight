@@ -16,7 +16,7 @@ func TestValidatePRBodySectionAliases(t *testing.T) {
 		aliases  map[string][]string
 		required []string
 		sections string
-		wantRule string // empty means no diagnostics
+		wantRule string
 	}{
 		{name: "populated canonical", aliases: fixAliases, sections: "## Fix\nDone.\n"},
 		{name: "populated alias", aliases: fixAliases, sections: "## Changes\nDone.\n"},
@@ -62,8 +62,6 @@ func TestValidatePRBodySectionAliases(t *testing.T) {
 	}
 }
 
-// A repository template or override can redeclare an alias heading as its own
-// section; that heading must then no longer stand in for the canonical one.
 func TestValidatePRBodyIgnoresAliasThatIsADeclaredSection(t *testing.T) {
 	for _, tc := range []struct{ required, optional []string }{
 		{required: []string{"Fix", "Changes"}},
