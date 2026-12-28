@@ -7,14 +7,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
@@ -64,14 +66,6 @@ type CommandDeps struct {
 	Stdout       io.Writer
 	Stderr       io.Writer
 	WorkDir      string
-}
-
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
 }
 
 // RunCLI dispatches `gh preflight issue <validate|create|tree>`.
@@ -145,12 +139,12 @@ func runValidate(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	titleProvided := hasFlag(args, "--title")
+	titleProvided := cliflags.Present(args, "--title")
 	resolvedBody, err := readBodySources(bodySourceInput{
 		body:        body,
-		bodySet:     hasFlag(args, "--body"),
+		bodySet:     cliflags.Present(args, "--body"),
 		bodyFile:    bodyFile,
-		bodyFileSet: hasFlag(args, "--body-file"),
+		bodyFileSet: cliflags.Present(args, "--body-file"),
 		useStdin:    useStdin,
 	}, deps.Stdin)
 	if err != nil {
@@ -212,10 +206,10 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 		dryRun             bool
 		asJSON             bool
 		showHelp           bool
-		fieldFlags         stringSliceFlag
-		blockedByFlags     stringSliceFlag
-		artifactFlags      stringSliceFlag
-		labelFlags         stringSliceFlag
+		fieldFlags         cliflags.StringSlice
+		blockedByFlags     cliflags.StringSlice
+		artifactFlags      cliflags.StringSlice
+		labelFlags         cliflags.StringSlice
 	)
 
 	fs.StringVar(&repoOverride, "R", "", "")
@@ -257,7 +251,7 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue create: --type is required\n")
 		return domain.ExitConfigError
 	}
-	if !hasFlag(args, "--title") {
+	if !cliflags.Present(args, "--title") {
 		_, _ = io.WriteString(deps.Stderr, "gh-preflight issue create: --title is required\n")
 		return domain.ExitConfigError
 	}
@@ -268,9 +262,9 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 
 	resolvedBody, err := readBodySources(bodySourceInput{
 		body:        body,
-		bodySet:     hasFlag(args, "--body"),
+		bodySet:     cliflags.Present(args, "--body"),
 		bodyFile:    bodyFile,
-		bodyFileSet: hasFlag(args, "--body-file"),
+		bodyFileSet: cliflags.Present(args, "--body-file"),
 	}, deps.Stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
@@ -544,8 +538,7 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 
 	// 1. Validate DAG structure & topological order before anything else.
 	ordered, dagDiags := BuildTreePlan(plan)
-	var allDiags []domain.Diagnostic
-	allDiags = append(allDiags, dagDiags...)
+	allDiags := dagDiags
 
 	// 2. Check if any item uses org fields or artifacts; preflight capabilities once up front.
 	anyFields := false
@@ -695,10 +688,7 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 	if dryRun {
 		dryItems := make(map[string]domain.IssueTreeNodeResult, len(ordered.Order))
 		for _, id := range ordered.Order {
-			dryItems[id] = domain.IssueTreeNodeResult{
-				Number: 0,
-				URL:    "",
-			}
+			dryItems[id] = domain.IssueTreeNodeResult{}
 		}
 		report := domain.IssueTreeReport{
 			SchemaVersion: domain.SchemaVersionOutput,
@@ -960,24 +950,17 @@ func readBodySources(in bodySourceInput, stdin io.Reader) (string, error) {
 	if sources > 1 {
 		return "", errors.New("pass at most one of --body, --body-file, or --stdin")
 	}
-	if in.bodyFileSet {
-		if in.bodyFile == "-" {
-			raw, err := io.ReadAll(stdin)
-			if err != nil {
-				return "", fmt.Errorf("read stdin: %w", err)
-			}
-			return string(raw), nil
-		}
-		raw, err := os.ReadFile(in.bodyFile)
-		if err != nil {
-			return "", fmt.Errorf("read --body-file %q: %w", in.bodyFile, err)
-		}
-		return string(raw), nil
-	}
-	if in.useStdin {
+	if in.useStdin || (in.bodyFileSet && in.bodyFile == "-") {
 		raw, err := io.ReadAll(stdin)
 		if err != nil {
 			return "", fmt.Errorf("read stdin: %w", err)
+		}
+		return string(raw), nil
+	}
+	if in.bodyFileSet {
+		raw, err := os.ReadFile(in.bodyFile)
+		if err != nil {
+			return "", fmt.Errorf("read --body-file %q: %w", in.bodyFile, err)
 		}
 		return string(raw), nil
 	}
@@ -1035,13 +1018,8 @@ func parseArtifactFlags(entries []string) ([]domain.IssueArtifactSpec, error) {
 }
 
 func sortedFieldKVs(m map[string]string) []fieldKV {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]fieldKV, 0, len(keys))
-	for _, k := range keys {
+	out := make([]fieldKV, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
 		out = append(out, fieldKV{Name: k, Value: m[k]})
 	}
 	return out
@@ -1051,13 +1029,8 @@ func sortedArtifacts(m map[string]string, baseDir string) []domain.IssueArtifact
 	if len(m) == 0 {
 		return nil
 	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]domain.IssueArtifactSpec, 0, len(keys))
-	for _, name := range keys {
+	out := make([]domain.IssueArtifactSpec, 0, len(m))
+	for _, name := range slices.Sorted(maps.Keys(m)) {
 		p := strings.TrimSpace(m[name])
 		if p != "" && baseDir != "" && !filepath.IsAbs(p) {
 			p = filepath.Join(baseDir, p)
@@ -1081,17 +1054,4 @@ func mergeLabels(base []string, extra []string) []string {
 		}
 	}
 	return out
-}
-
-func hasFlag(args []string, name string) bool {
-	prefix := name + "="
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == name || strings.HasPrefix(arg, prefix) {
-			return true
-		}
-	}
-	return false
 }

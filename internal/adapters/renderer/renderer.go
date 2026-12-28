@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -301,13 +302,11 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 		return writeJSON(w, report)
 	}
 	var b strings.Builder
-	if !report.OK {
+	switch {
+	case !report.OK:
 		fmt.Fprintf(&b, "gh-preflight issue create: %d finding(s)\n", len(report.Diagnostics))
 		writeDiagnostics(&b, report.Diagnostics)
-		_, err := io.WriteString(w, b.String())
-		return err
-	}
-	if report.DryRun {
+	case report.DryRun:
 		fmt.Fprintf(&b, "gh-preflight issue create: dry-run ok (%s, type=%s", report.Repo, report.Type)
 		if report.NativeType != "" {
 			fmt.Fprintf(&b, ", nativeType=%s", report.NativeType)
@@ -326,10 +325,9 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 		for _, a := range report.Artifacts {
 			fmt.Fprintf(&b, "  artifact: %s=%s\n", a.Name, a.Path)
 		}
-		_, err := io.WriteString(w, b.String())
-		return err
+	default:
+		fmt.Fprintf(&b, "Created #%d: %s\n", report.Number, report.URL)
 	}
-	fmt.Fprintf(&b, "Created #%d: %s\n", report.Number, report.URL)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -340,24 +338,21 @@ func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, a
 		return writeJSON(w, report)
 	}
 	var b strings.Builder
-	if !report.OK {
+	switch {
+	case !report.OK:
 		fmt.Fprintf(&b, "gh-preflight issue tree: %d finding(s)\n", len(report.Diagnostics))
 		writeDiagnostics(&b, report.Diagnostics)
-		_, err := io.WriteString(w, b.String())
-		return err
-	}
-	if report.DryRun {
+	case report.DryRun:
 		fmt.Fprintf(&b, "gh-preflight issue tree: dry-run ok (%d item(s) in topological order)\n", len(report.Order))
 		for i, id := range report.Order {
 			fmt.Fprintf(&b, "  %d. %s\n", i+1, id)
 		}
-		_, err := io.WriteString(w, b.String())
-		return err
-	}
-	fmt.Fprintf(&b, "gh-preflight issue tree: created %d item(s)\n", len(report.Order))
-	for _, id := range report.Order {
-		node := report.Items[id]
-		fmt.Fprintf(&b, "  - %s -> #%d (%s)\n", id, node.Number, node.URL)
+	default:
+		fmt.Fprintf(&b, "gh-preflight issue tree: created %d item(s)\n", len(report.Order))
+		for _, id := range report.Order {
+			node := report.Items[id]
+			fmt.Fprintf(&b, "  - %s -> #%d (%s)\n", id, node.Number, node.URL)
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -374,12 +369,8 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 		if report.RunURL != "" {
 			fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
 		}
-		if report.Watch && (report.WatchStatus != "" || report.WatchConclusion != "") {
-			if report.DurationMs > 0 {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s, duration=%dms\n", report.WatchStatus, report.WatchConclusion, report.DurationMs)
-			} else {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
-			}
+		if report.Watch {
+			writeWatchResult(&b, report)
 		}
 		writeDiagnostics(&b, report.Diagnostics)
 		_, err := io.WriteString(w, b.String())
@@ -415,12 +406,8 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 			} else {
 				fmt.Fprintf(&b, "  watch: enabled (timeout=%s, interval=%s)\n", report.WatchTimeout, report.WatchInterval)
 			}
-		} else if report.WatchStatus != "" || report.WatchConclusion != "" {
-			if report.DurationMs > 0 {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s, duration=%dms\n", report.WatchStatus, report.WatchConclusion, report.DurationMs)
-			} else {
-				fmt.Fprintf(&b, "  watch: status=%s, conclusion=%s\n", report.WatchStatus, report.WatchConclusion)
-			}
+		} else {
+			writeWatchResult(&b, report)
 		}
 	}
 	_, err := io.WriteString(w, b.String())
@@ -503,6 +490,17 @@ func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bo
 	return err
 }
 
+func writeWatchResult(b *strings.Builder, report domain.DispatchReport) {
+	if report.WatchStatus == "" && report.WatchConclusion == "" {
+		return
+	}
+	fmt.Fprintf(b, "  watch: status=%s, conclusion=%s", report.WatchStatus, report.WatchConclusion)
+	if report.DurationMs > 0 {
+		fmt.Fprintf(b, ", duration=%dms", report.DurationMs)
+	}
+	b.WriteByte('\n')
+}
+
 func writeDiagnostics(b *strings.Builder, diags []domain.Diagnostic) {
 	for _, d := range diags {
 		location := ""
@@ -541,12 +539,7 @@ func formatIssueNumbers(nums []int) string {
 }
 
 func sortedMapKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m))
 }
 
 func writeJSON(w io.Writer, value any) error {

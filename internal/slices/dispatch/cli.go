@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -66,14 +68,6 @@ type CommandDeps struct {
 	Now             func() time.Time
 }
 
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
 // RunCLI executes the `gh preflight dispatch` vertical slice.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("dispatch", flag.ContinueOnError)
@@ -100,9 +94,9 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		dryRun           bool
 		asJSON           bool
 		showHelp         bool
-		contextRepos     stringSliceFlag
-		prefetchURLs     stringSliceFlag
-		extraInputs      stringSliceFlag
+		contextRepos     cliflags.StringSlice
+		prefetchURLs     cliflags.StringSlice
+		extraInputs      cliflags.StringSlice
 	)
 
 	fs.StringVar(&repoOverride, "R", "", "")
@@ -161,7 +155,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
 		return domain.ExitConfigError
 	}
-	watchIntervalSet := hasFlag(args, "--watch-interval")
+	watchIntervalSet := cliflags.Present(args, "--watch-interval")
 	watchInterval := defaultWatchInterval
 	if watchIntervalSet {
 		watchInterval, err = parseWatchInterval(watchIntervalRaw, "--watch-interval")
@@ -171,8 +165,8 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		}
 	}
 
-	instructionsSet := hasFlag(args, "--instructions")
-	instructionsFileSet := hasFlag(args, "--instructions-file")
+	instructionsSet := cliflags.Present(args, "--instructions")
+	instructionsFileSet := cliflags.Present(args, "--instructions-file")
 	localDir, err := workdir.ResolveFlag(deps.WorkDir, chDir, repoDir, "--repo-dir")
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight dispatch: %v\n", err)
@@ -344,23 +338,23 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		binding:            binding,
 		schema:             wfSchema,
 		capability:         strings.TrimSpace(capabilityFlag),
-		capabilitySet:      hasFlag(args, "--capability"),
+		capabilitySet:      cliflags.Present(args, "--capability"),
 		mode:               modeFlag,
-		modeSet:            hasFlag(args, "--mode"),
+		modeSet:            cliflags.Present(args, "--mode"),
 		hold:               holdFlag,
 		instructions:       instructions,
 		instructionsSet:    instructionsSet || instructionsFileSet,
 		issueArtifact:      strings.TrimSpace(issueArtifact),
-		issueArtifactSet:   hasFlag(args, "--issue-artifact"),
+		issueArtifactSet:   cliflags.Present(args, "--issue-artifact"),
 		contextRepos:       contextResolution.Repos,
 		contextRepoIDs:     contextResolution.IDs,
 		emitContextIDs:     contextResolution.Emit,
 		rawContextSupplied: rawContextSupplied,
 		prefetchURLs:       normalizedPrefetchURLs,
 		excludePaths:       strings.TrimSpace(excludePaths),
-		excludePathsSet:    hasFlag(args, "--exclude-paths"),
+		excludePathsSet:    cliflags.Present(args, "--exclude-paths"),
 		baseBranch:         strings.TrimSpace(baseBranch),
-		baseBranchSet:      hasFlag(args, "--base-branch"),
+		baseBranchSet:      cliflags.Present(args, "--base-branch"),
 		extraInputs:        parsedExtraInputs,
 	})
 
@@ -438,43 +432,30 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		watchIntervalLabel = watchInterval.String()
 	}
 
+	// Base report shared by the blocked, dry-run, and dispatched outcomes.
+	report := domain.DispatchReport{
+		SchemaVersion: domain.SchemaVersionOutput,
+		DryRun:        dryRun,
+		Repo:          targetRepo,
+		Workflow:      workflowName,
+		Ref:           refFlag,
+		Capability:    reportCap,
+		Mode:          effectiveMode,
+		Hold:          effectiveHold,
+		Watch:         watchFlag,
+		WatchTimeout:  watchTimeoutLabel,
+		WatchInterval: watchIntervalLabel,
+		Inputs:        requestedInputs,
+		Diagnostics:   []domain.Diagnostic{},
+	}
+
 	if domain.HasBlockingDiagnostics(diags) {
-		report := domain.DispatchReport{
-			SchemaVersion: domain.SchemaVersionOutput,
-			OK:            false,
-			DryRun:        dryRun,
-			Repo:          targetRepo,
-			Workflow:      workflowName,
-			Ref:           refFlag,
-			Capability:    reportCap,
-			Mode:          effectiveMode,
-			Hold:          effectiveHold,
-			Watch:         watchFlag,
-			WatchTimeout:  watchTimeoutLabel,
-			WatchInterval: watchIntervalLabel,
-			Inputs:        requestedInputs,
-			Diagnostics:   diags,
-		}
+		report.Diagnostics = diags
 		return renderDispatchOutcome(report, asJSON, deps)
 	}
 
 	if dryRun {
-		report := domain.DispatchReport{
-			SchemaVersion: domain.SchemaVersionOutput,
-			OK:            true,
-			DryRun:        true,
-			Repo:          targetRepo,
-			Workflow:      workflowName,
-			Ref:           refFlag,
-			Capability:    reportCap,
-			Mode:          effectiveMode,
-			Hold:          effectiveHold,
-			Watch:         watchFlag,
-			WatchTimeout:  watchTimeoutLabel,
-			WatchInterval: watchIntervalLabel,
-			Inputs:        requestedInputs,
-			Diagnostics:   []domain.Diagnostic{},
-		}
+		report.OK = true
 		return renderDispatchOutcome(report, asJSON, deps)
 	}
 
@@ -494,25 +475,10 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	runID, _ := domain.ExtractWorkflowRunID(result.RunURL)
-	report := domain.DispatchReport{
-		SchemaVersion: domain.SchemaVersionOutput,
-		OK:            true,
-		DryRun:        false,
-		Repo:          targetRepo,
-		Workflow:      workflowName,
-		Ref:           strings.TrimSpace(refFlag),
-		Capability:    reportCap,
-		Mode:          effectiveMode,
-		Hold:          effectiveHold,
-		Watch:         watchFlag,
-		WatchTimeout:  watchTimeoutLabel,
-		WatchInterval: watchIntervalLabel,
-		Inputs:        requestedInputs,
-		RunID:         runID,
-		RunURL:        result.RunURL,
-		Diagnostics:   []domain.Diagnostic{},
-	}
+	report.OK = true
+	report.Ref = strings.TrimSpace(refFlag)
+	report.RunID, _ = domain.ExtractWorkflowRunID(result.RunURL)
+	report.RunURL = result.RunURL
 
 	if watchFlag {
 		return watchDispatchedRun(ctx, watchExecution{
@@ -654,18 +620,7 @@ func buildInputs(a inputBuildArgs) map[string]string {
 	}
 
 	resolveKey := func(logical string, candidates ...string) string {
-		if mapped, ok := a.binding.InputMap[logical]; ok && strings.TrimSpace(mapped) != "" {
-			return strings.TrimSpace(mapped)
-		}
-		for _, c := range candidates {
-			if _, exists := a.schema.Inputs[c]; exists {
-				return c
-			}
-		}
-		if len(candidates) > 0 {
-			return candidates[0]
-		}
-		return logical
+		return resolveInputKey(a.binding, a.schema, logical, candidates...)
 	}
 
 	if a.capabilitySet && a.capability != "" {
@@ -679,14 +634,9 @@ func buildInputs(a inputBuildArgs) map[string]string {
 		}
 	}
 
-	if a.modeSet {
-		key := resolveKey("mode", "mode")
-		out[key] = a.mode
-	} else if hasSchemaInput(a.schema, resolveKey("mode", "mode")) {
-		key := resolveKey("mode", "mode")
-		if _, exists := out[key]; !exists {
-			out[key] = a.mode
-		}
+	modeKey := resolveKey("mode", "mode")
+	if _, exists := out[modeKey]; a.modeSet || (!exists && hasSchemaInput(a.schema, modeKey)) {
+		out[modeKey] = a.mode
 	}
 
 	if a.hold {
@@ -702,17 +652,6 @@ func buildInputs(a inputBuildArgs) map[string]string {
 	if a.issueArtifactSet {
 		key := resolveKey("issue_artifact", "issue_artifact_ref", "issue_artifact")
 		out[key] = a.issueArtifact
-	}
-
-	if len(a.contextRepos) > 0 {
-		key := resolveKey("context_repos", "context_repos")
-		out[key] = strings.Join(a.contextRepos, ",")
-		if a.emitContextIDs && len(a.contextRepoIDs) > 0 {
-			idKey := resolveKey("context_repo_ids", "context_repo_ids")
-			if _, inMap := a.binding.InputMap["context_repo_ids"]; inMap || hasSchemaInput(a.schema, idKey) {
-				out[idKey] = strings.Join(a.contextRepoIDs, ",")
-			}
-		}
 	}
 
 	if len(a.prefetchURLs) > 0 {
@@ -804,24 +743,18 @@ func resolvePolicyCapability(capFlag string, effectiveCapInput string, binding d
 	if strings.TrimSpace(binding.Capability) != "" {
 		return strings.TrimSpace(binding.Capability)
 	}
-	for _, candidate := range []string{capFlag, effectiveCapInput} {
-		if candidate == "" {
-			continue
-		}
-		if _, exists := auto.Capabilities[candidate]; exists {
-			return candidate
-		}
-		if strings.TrimSpace(binding.Provider) != "" {
-			if _, exists := auto.Capabilities[strings.TrimSpace(binding.Provider)]; exists {
-				return strings.TrimSpace(binding.Provider)
-			}
-		}
+	provider := strings.TrimSpace(binding.Provider)
+	candidate := cmp.Or(capFlag, effectiveCapInput)
+	if candidate == "" {
+		return provider
+	}
+	if _, exists := auto.Capabilities[candidate]; exists {
 		return candidate
 	}
-	if strings.TrimSpace(binding.Provider) != "" {
-		return strings.TrimSpace(binding.Provider)
+	if _, exists := auto.Capabilities[provider]; exists && provider != "" {
+		return provider
 	}
-	return ""
+	return candidate
 }
 
 func resolveOverrideCapability(capInput string, bindings map[string]domain.DispatchBinding, auto domain.AutomationConfig) string {
@@ -892,17 +825,4 @@ func parseExtraInputs(entries []string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
-}
-
-func hasFlag(args []string, name string) bool {
-	prefix := name + "="
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		if arg == name || strings.HasPrefix(arg, prefix) {
-			return true
-		}
-	}
-	return false
 }

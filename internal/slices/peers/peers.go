@@ -141,8 +141,8 @@ func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain
 	for _, ws := range localWorkspaces {
 		key := workspaceDedupKey(ws.Host, ws.Path)
 		seenLocal[key] = struct{}{}
-		report.Workspaces = append(report.Workspaces, ws)
 	}
+	report.Workspaces = append(report.Workspaces, localWorkspaces...)
 
 	for i, res := range probeResults {
 		if probeErrs[i] != nil {
@@ -269,10 +269,8 @@ func buildRepoFilterSets(batch []string) (map[string]struct{}, map[string]struct
 
 func matchesTargetRepos(ws domain.WorkspaceEntry, allowedSlugs map[string]struct{}, allowedNames map[string]struct{}) bool {
 	if ws.RepoSlug != "" {
-		if _, ok := allowedSlugs[strings.ToLower(normalizeSlug(ws.RepoSlug))]; ok {
-			return true
-		}
-		return false
+		_, ok := allowedSlugs[strings.ToLower(normalizeSlug(ws.RepoSlug))]
+		return ok
 	}
 	cleanPath := strings.TrimSuffix(filepath.ToSlash(ws.Path), "/")
 	if cleanPath == "" {

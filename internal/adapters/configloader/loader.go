@@ -258,9 +258,7 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 	if repoFile.PRContract != nil {
 		applyPRContractOverride(&cfg.Contract, repoFile.PRContract, repoPreflightFilename)
 	}
-	if len(repoFile.DisabledChecks) > 0 {
-		cfg.DefaultDisabled = append(cfg.DefaultDisabled, repoFile.DisabledChecks...)
-	}
+	cfg.DefaultDisabled = append(cfg.DefaultDisabled, repoFile.DisabledChecks...)
 	for _, spec := range repoFile.Providers {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceRepo
@@ -335,9 +333,7 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 		if cfg.DispatchBindings == nil {
 			cfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(envCfg.DispatchBindings))
 		}
-		for k, v := range envCfg.DispatchBindings {
-			cfg.DispatchBindings[k] = v
-		}
+		maps.Copy(cfg.DispatchBindings, envCfg.DispatchBindings)
 	}
 	if envCfg.WatchInterval != "" {
 		cfg.WatchInterval = envCfg.WatchInterval
@@ -381,11 +377,7 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	for _, spec := range userCfg.Providers {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceUser
-		if spec.ProviderDir == "" {
-			spec.ProviderDir = configDir
-		} else {
-			spec.ProviderDir = expandHomePath(spec.ProviderDir)
-		}
+		spec.ProviderDir = resolveProviderDir(spec.ProviderDir, configDir)
 		spec.ManifestPath = configPath
 		envCfg.ExternalProviders = append(envCfg.ExternalProviders, spec)
 	}
@@ -393,11 +385,7 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	for _, spec := range userCfg.WorkspaceProbeProviders {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = domain.ExternalSourceUser
-		if spec.ProviderDir == "" {
-			spec.ProviderDir = configDir
-		} else {
-			spec.ProviderDir = expandHomePath(spec.ProviderDir)
-		}
+		spec.ProviderDir = resolveProviderDir(spec.ProviderDir, configDir)
 		spec.ManifestPath = configPath
 		envCfg.WorkspaceProbeProviders = append(envCfg.WorkspaceProbeProviders, spec)
 	}
@@ -448,9 +436,7 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 		if envCfg.DispatchBindings == nil {
 			envCfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
 		}
-		for k, v := range userCfg.DispatchBindings {
-			envCfg.DispatchBindings[k] = v
-		}
+		maps.Copy(envCfg.DispatchBindings, userCfg.DispatchBindings)
 	}
 	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
 		envCfg.WatchInterval = trimmed
@@ -517,6 +503,14 @@ func layerCheckPolicies(lower map[string]string, higher map[string]string) map[s
 	return layered
 }
 
+// resolveProviderDir returns the declared provider directory, or fallback when none is declared.
+func resolveProviderDir(declared string, fallback string) string {
+	if declared == "" {
+		return fallback
+	}
+	return expandHomePath(declared)
+}
+
 func resolveRelativePath(baseDir string, rawPath string) string {
 	expanded := expandHomePath(rawPath)
 	if !filepath.IsAbs(expanded) {
@@ -569,11 +563,7 @@ func loadProviderManifest(manifestPath string, source domain.ExternalProviderSou
 	for _, spec := range manifest.Providers {
 		spec.ID = strings.TrimSpace(spec.ID)
 		spec.Source = source
-		if spec.ProviderDir == "" {
-			spec.ProviderDir = dir
-		} else {
-			spec.ProviderDir = expandHomePath(spec.ProviderDir)
-		}
+		spec.ProviderDir = resolveProviderDir(spec.ProviderDir, dir)
 		spec.ManifestPath = manifestPath
 		specs = append(specs, spec)
 	}

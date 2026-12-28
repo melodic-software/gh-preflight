@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -150,8 +151,5 @@ func ParseTyposJSON(stdout string) []domain.Diagnostic {
 }
 
 func (p *TyposProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return typosDefaultBin
+	return cmp.Or(p.Binary, typosDefaultBin)
 }

@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -398,8 +399,5 @@ func mapZizmorSeverity(raw string) domain.Severity {
 }
 
 func (p *ZizmorProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return "zizmor"
+	return cmp.Or(p.Binary, "zizmor")
 }

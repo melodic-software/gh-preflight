@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -51,14 +52,6 @@ type CommandDeps struct {
 	TrustRepoProviders bool
 }
 
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
 // RunCLI executes the `gh preflight peers` vertical slice.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("peers", flag.ContinueOnError)
@@ -68,7 +61,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		repoOverride       string
 		repoDir            string
 		chDir              string
-		relatedRepos       stringSliceFlag
+		relatedRepos       cliflags.StringSlice
 		claimLabel         string
 		recentMinutes      int
 		noRemote           bool

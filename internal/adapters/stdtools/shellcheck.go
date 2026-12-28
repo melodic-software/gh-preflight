@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -135,8 +136,5 @@ func ParseShellCheckJSON1(stdout string) ([]domain.Diagnostic, bool) {
 }
 
 func (p *ShellCheckProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return shellcheckDefaultBin
+	return cmp.Or(p.Binary, shellcheckDefaultBin)
 }
