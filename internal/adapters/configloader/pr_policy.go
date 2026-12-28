@@ -3,7 +3,9 @@ package configloader
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -32,6 +34,7 @@ type prPolicyBodySection struct {
 	BriefingMaxLines        *int                    `json:"briefingMaxLines,omitempty"`
 	RequiredSections        []string                `json:"requiredSections,omitempty"`
 	SectionGuidance         map[string]string       `json:"sectionGuidance,omitempty"`
+	SectionAliases          map[string][]string     `json:"sectionAliases,omitempty"`
 	OptionalSections        []string                `json:"optionalSections,omitempty"`
 	OptionalSectionGuidance map[string]string       `json:"optionalSectionGuidance,omitempty"`
 	ClosingKeywords         []string                `json:"closingKeywords,omitempty"`
@@ -52,13 +55,13 @@ func loadPRContractPolicy(policyPath string) (prContractPolicyFile, error) {
 	return policy, nil
 }
 
-func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContractPolicyFile, source string) {
+func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContractPolicyFile, source string) error {
 	if policy.Title != nil {
 		applyTitlePolicy(&contract.Title, policy.Title, source)
 	}
 
 	if policy.Body == nil {
-		return
+		return nil
 	}
 
 	if policy.Body.RequiredSections != nil {
@@ -90,6 +93,43 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 		contract.Body.NoIssueMarkers = ni
 	}
 	applyNegatedClosers(&contract.Body.NegatedClosers, policy.Body.NegatedClosers)
+
+	aliases, err := resolveSectionAliases(policy.Body.SectionAliases, contract.Body)
+	if err != nil {
+		return fmt.Errorf("PR contract policy %s: %w", source, err)
+	}
+	contract.Body.SectionAliases = aliases
+	return nil
+}
+
+func resolveSectionAliases(raw map[string][]string, body domain.BodyContract) (map[string][]string, error) {
+	claimed := append(append([]string(nil), body.RequiredSections...), body.OptionalSections...)
+	out := make(map[string][]string, len(raw))
+	for _, key := range slices.Sorted(maps.Keys(raw)) {
+		canonical := strings.TrimSpace(key)
+		index := slices.IndexFunc(body.RequiredSections, func(section string) bool {
+			return strings.EqualFold(section, canonical)
+		})
+		if index == -1 {
+			return nil, fmt.Errorf("sectionAliases key %q is not a required section", key)
+		}
+		canonical = body.RequiredSections[index]
+		for _, value := range raw[key] {
+			alias := strings.TrimSpace(value)
+			if alias == "" {
+				return nil, fmt.Errorf("sectionAliases[%q] contains a blank alias", key)
+			}
+			if domain.ContainsHeading(claimed, alias) {
+				return nil, fmt.Errorf("sectionAliases[%q] alias %q is already declared as a section or alias", key, alias)
+			}
+			claimed = append(claimed, alias)
+			out[canonical] = append(out[canonical], alias)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func applyTitlePolicy(title *domain.TitleContract, policy *prPolicyTitleSection, source string) {

@@ -64,6 +64,7 @@ type NegatedCloserContract struct {
 type BodyContract struct {
 	RequiredSections        []string              `json:"requiredSections"`
 	SectionGuidance         map[string]string     `json:"sectionGuidance,omitempty"`
+	SectionAliases          map[string][]string   `json:"sectionAliases,omitempty"`
 	OptionalSections        []string              `json:"optionalSections,omitempty"`
 	OptionalSectionGuidance map[string]string     `json:"optionalSectionGuidance,omitempty"`
 	BriefingMaxLines        int                   `json:"briefingMaxLines,omitempty"`
