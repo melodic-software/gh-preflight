@@ -201,7 +201,7 @@ func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
 			}
 			effects := "(none)"
 			if capPolicy.AllowedEffects == nil {
-				effects = "not limited"
+				effects = "automation's default"
 			} else if len(capPolicy.AllowedEffects) > 0 {
 				effects = strings.Join(capPolicy.AllowedEffects, ", ")
 			}

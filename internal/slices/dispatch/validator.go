@@ -90,7 +90,7 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 				Severity:    domain.SeverityError,
 				File:        in.Automation.Source,
 				Message:     fmt.Sprintf("Capability %q is not enabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
-				Remediation: fmt.Sprintf("Configure capabilities.%s with enabled=true and required allowedEffects in automation.json.", in.PolicyCapability),
+				Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
 			})
 		} else if !capPolicy.IsEnabled() {
 			diags = append(diags, domain.Diagnostic{
@@ -103,7 +103,7 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 			})
 		} else {
 			for _, reqEffect := range RequiredEffects(in.Mode, in.Hold) {
-				if !capPolicy.HasEffect(reqEffect) {
+				if capPolicy.RefusesEffect(reqEffect) {
 					allowed := "(none)"
 					if len(capPolicy.AllowedEffects) > 0 {
 						allowed = strings.Join(capPolicy.AllowedEffects, ", ")

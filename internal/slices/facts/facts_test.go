@@ -173,7 +173,8 @@ func TestFactsReportsWhetherACapabilityMayOpenPullRequests(t *testing.T) {
 		want         *bool
 	}{
 		"allowed":                             {`{"worker":{"enabled":true,` + bothEffects + `}}`, forWorker, &yes},
-		"effects not limited":                 {`{"worker":{"enabled":true}}`, forWorker, &yes},
+		"effects not listed":                  {`{"worker":{"enabled":true}}`, forWorker, nil},
+		"turned off without effects":          {`{"worker":{"enabled":false}}`, forWorker, &no},
 		"turned off":                          {`{"worker":{"enabled":false,` + bothEffects + `}}`, forWorker, &no},
 		"may push but not open pull requests": {`{"worker":{"enabled":true,"allowedEffects":["branch-push"]}}`, forWorker, &no},
 		"may open pull requests but not push": {`{"worker":{"enabled":true,"allowedEffects":["pull-request-write"]}}`, forWorker, &no},
