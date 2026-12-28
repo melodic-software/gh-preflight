@@ -136,6 +136,7 @@ func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target tar
 	trustRepo := parsed.TrustRepoProviders || deps.TrustRepoProviders
 
 	var allDiagnostics []domain.Diagnostic
+	var results []domain.CheckResult
 
 	// 1. Run fast change-scoped repository checks only when the local git checkout matches the target repository.
 	if target.runLocalCheck && isGitDirectory(cfg.RepoRoot) {
@@ -154,6 +155,7 @@ func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target tar
 			return domain.ExitConfigError
 		}
 		allDiagnostics = append(allDiagnostics, summary.Diagnostics...)
+		results = summary.Results
 	}
 
 	diags, err := validateContract(parsed, cfg.Contract)
@@ -164,7 +166,7 @@ func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target tar
 	allDiagnostics = append(allDiagnostics, diags...)
 	domain.SortDiagnostics(allDiagnostics)
 
-	if domain.HasBlockingDiagnostics(allDiagnostics) {
+	if code := domain.CheckExitCode(allDiagnostics, results); code != domain.ExitOK {
 		reportRoot := cfg.RepoRoot
 		if reportRoot == "" {
 			reportRoot = target.targetLabel
@@ -174,9 +176,10 @@ func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target tar
 			OK:            false,
 			RepoRoot:      reportRoot,
 			Diagnostics:   allDiagnostics,
+			Unverified:    domain.UnverifiedResults(results),
 		}
 		_ = deps.Renderer.RenderPRCheck(deps.Stderr, report, false)
-		return domain.ExitFindings
+		return code
 	}
 
 	gatewayWorkDir := target.localDir

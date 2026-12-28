@@ -688,3 +688,47 @@ func TestPRCreateFailsFastOnInvalidJobsEnv(t *testing.T) {
 		t.Fatalf("expected GH_PREFLIGHT_JOBS in stderr, got: %s", stderr.String())
 	}
 }
+
+type unverifiedProvider struct{}
+
+func (unverifiedProvider) Descriptor() domain.ProviderDescriptor {
+	return domain.ProviderDescriptor{ID: "slow", Profiles: []domain.Profile{domain.ProfileFast}}
+}
+func (unverifiedProvider) MatchFiles([]string) []string { return []string{"main.go"} }
+func (unverifiedProvider) Probe(context.Context, domain.RepoContext) domain.CapabilityProbe {
+	return domain.CapabilityProbe{Available: true}
+}
+func (unverifiedProvider) Run(context.Context, []string, domain.RepoContext) ([]domain.Diagnostic, error) {
+	return nil, &domain.UnverifiedError{Reason: "timed out after 1s, not checked", Remediation: "run again"}
+}
+
+func TestPRCreateStopsOnUnverifiedCheck(t *testing.T) {
+	repoDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gw := &fakeGateway{exitCode: 0}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(
+		context.Background(),
+		[]string{"--title", "fix: patch bug", "--body", "Fixes #9"},
+		prcreate.CommandDeps{
+			Describer: staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: domain.DefaultPullRequestContract()}},
+			Detector:  staticDetector{},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+				return []domain.CheckProvider{unverifiedProvider{}}
+			},
+			Gateway:  gw,
+			Renderer: renderer.New(),
+			Stdin:    strings.NewReader(""),
+			Stdout:   &stdout,
+			Stderr:   &stderr,
+			WorkDir:  repoDir,
+		},
+	)
+	want := "gh-preflight pr: 0 finding(s), 1 unverified check(s)\n  [unverified] slow (timed out after 1s, not checked)\n    fix: run again\n"
+	if code != domain.ExitUnverified || gw.called || stderr.String() != want {
+		t.Fatalf("code=%d gateway called=%t stderr=%q, want %q", code, gw.called, stderr.String(), want)
+	}
+}

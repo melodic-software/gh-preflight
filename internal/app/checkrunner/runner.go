@@ -123,7 +123,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 
 	return domain.RunSummary{
 		SchemaVersion:  domain.SchemaVersionOutput,
-		OK:             !domain.HasBlockingDiagnostics(allDiags),
+		OK:             domain.CheckExitCode(allDiags, results) == domain.ExitOK,
 		RepoRoot:       cfg.RepoRoot,
 		Profile:        profile,
 		ChangedOnly:    opts.ChangedOnly,
@@ -253,6 +253,18 @@ func executeProvider(ctx context.Context, provider domain.CheckProvider, files [
 				Status:       domain.StatusSkipped,
 				Reason:       capErr.Reason,
 				Remediation:  capErr.Remediation,
+				MatchedFiles: len(matched),
+				DurationMs:   elapsedMs,
+				Diagnostics:  []domain.Diagnostic{},
+			}
+		}
+		var unverifiedErr *domain.UnverifiedError
+		if errors.As(err, &unverifiedErr) {
+			return domain.CheckResult{
+				CheckID:      desc.ID,
+				Status:       domain.StatusUnverified,
+				Reason:       unverifiedErr.Reason,
+				Remediation:  unverifiedErr.Remediation,
 				MatchedFiles: len(matched),
 				DurationMs:   elapsedMs,
 				Diagnostics:  []domain.Diagnostic{},

@@ -20,7 +20,6 @@ const (
 	ruleUntrustedProvider = "untrusted-repo-provider"
 	ruleProviderProtocol  = "provider-protocol-error"
 	ruleProviderExecution = "provider-execution-error"
-	ruleProviderTimeout   = "provider-timeout"
 
 	tokenProviderDir = "${PROVIDER_DIR}"
 	tokenRepoRoot    = "${REPO_ROOT}"
@@ -167,15 +166,10 @@ func (p *Provider) Run(ctx context.Context, matchedFiles []string, repoCtx domai
 
 	err := cmd.Run()
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		return []domain.Diagnostic{
-			{
-				CheckID:     p.spec.ID,
-				Rule:        ruleProviderTimeout,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("External provider %q timed out after %ds.", p.spec.ID, p.spec.EffectiveTimeoutSeconds()),
-				Remediation: "Inspect provider performance or increase `timeoutSeconds` in the provider manifest.",
-			},
-		}, nil
+		return nil, &domain.UnverifiedError{
+			Reason:      fmt.Sprintf("timed out after %ds, not checked", p.spec.EffectiveTimeoutSeconds()),
+			Remediation: "Run again when the computer is less busy. If it still times out, inspect provider performance or increase `timeoutSeconds` in the provider manifest.",
+		}
 	}
 
 	exitCode := 0

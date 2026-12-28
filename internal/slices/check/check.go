@@ -35,6 +35,12 @@ Flags:
   --trust-repo-providers   Allow execution of external providers declared in repository .preflight.json (or GH_PREFLIGHT_TRUST_REPO_PROVIDERS)
   --json                   Emit machine-readable JSON output
   -h, --help               Show this help message
+
+Exit codes:
+  0  Every check that ran passed
+  1  At least one blocking finding
+  2  Usage or configuration error
+  3  No blocking finding, but a check gave no answer (for example, it timed out)
 `
 )
 
@@ -162,10 +168,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: failed to render output: %v\n", err)
 		return domain.ExitConfigError
 	}
-	if !summary.OK {
-		return domain.ExitFindings
-	}
-	return domain.ExitOK
+	return domain.CheckExitCode(summary.Diagnostics, summary.Results)
 }
 
 func resolveJobs(fs *flag.FlagSet, jobsRaw string, lookup func(string) string) (int, error) {
