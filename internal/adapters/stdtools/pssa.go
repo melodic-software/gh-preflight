@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -13,11 +12,11 @@ import (
 )
 
 const (
-	pssaCheckID              = "powershell-analyzer"
-	pssaMissingModuleExit    = 3
-	pssaSettingsFilename     = "PSScriptAnalyzerSettings.psd1"
-	pssaRemediation          = "Install PowerShell (`pwsh`) and PSScriptAnalyzer (`Install-Module PSScriptAnalyzer -Scope CurrentUser`)."
-	pssaInlineInvokerCommand = `
+	PowerShellAnalyzerCheckID = "powershell-analyzer"
+	pssaMissingModuleExit     = 3
+	pssaSettingsFilename      = "PSScriptAnalyzerSettings.psd1"
+	pssaRemediation           = "Install PowerShell (`pwsh`) and PSScriptAnalyzer (`Install-Module PSScriptAnalyzer -Scope CurrentUser`)."
+	pssaInlineInvokerCommand  = `
 $ErrorActionPreference = 'Stop'
 $payloadRaw = [Console]::In.ReadToEnd()
 if ([string]::IsNullOrWhiteSpace($payloadRaw)) { '[]'; exit 0 }
@@ -27,7 +26,7 @@ Import-Module PSScriptAnalyzer -ErrorAction Stop
 $results = @()
 foreach ($path in @($payload.targetPaths)) {
     $params = @{ Path = [string]$path }
-    if ($payload.settingsPath -and (Test-Path -LiteralPath ([string]$payload.settingsPath))) {
+    if ($payload.settingsPath) {
         $params['Settings'] = [string]$payload.settingsPath
     }
     $items = Invoke-ScriptAnalyzer @params
@@ -53,20 +52,18 @@ var pssaGlobs = []string{
 	"**/*.{ps1,psm1,psd1}",
 }
 
-// PowerShellAnalyzerProvider runs PSScriptAnalyzer via `pwsh` on PowerShell files.
 type PowerShellAnalyzerProvider struct {
-	Binary string
+	Binary     string
+	PolicyPath string
 }
 
-// NewPowerShellAnalyzerProvider returns a new PowerShellAnalyzerProvider.
-func NewPowerShellAnalyzerProvider() *PowerShellAnalyzerProvider {
-	return &PowerShellAnalyzerProvider{Binary: "pwsh"}
+func NewPowerShellAnalyzerProvider(policyPath string) *PowerShellAnalyzerProvider {
+	return &PowerShellAnalyzerProvider{Binary: "pwsh", PolicyPath: policyPath}
 }
 
-// Descriptor describes the PowerShell analyzer check (full profile to keep fast hooks within budget).
 func (p *PowerShellAnalyzerProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
-		ID:        pssaCheckID,
+		ID:        PowerShellAnalyzerCheckID,
 		Summary:   "Analyzes PowerShell scripts using pwsh and PSScriptAnalyzer",
 		Profiles:  []domain.Profile{domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
@@ -78,17 +75,30 @@ func (p *PowerShellAnalyzerProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters PowerShell script and module files.
 func (p *PowerShellAnalyzerProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, pssaGlobs)
 }
 
-// Probe checks whether `pwsh` is installed on PATH.
 func (p *PowerShellAnalyzerProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
 	if _, ok := lookupBinary(p.binaryName()); !ok {
 		return capabilityUnavailable("pwsh", pssaRemediation)
 	}
 	return domain.CapabilityProbe{Available: true}
+}
+
+func (p *PowerShellAnalyzerProvider) resolveSettingsPath(repoRoot string) (string, []domain.Diagnostic) {
+	candidates := []string{pssaSettingsFilename}
+	if local := findRepoFile(repoRoot, candidates); local != "" {
+		return local, nil
+	}
+	policy := resolveFallbackPolicy(repoRoot, candidates, p.PolicyPath)
+	if policy == "" {
+		return "", nil
+	}
+	if diags := validatePolicyFile(PowerShellAnalyzerCheckID, policy); len(diags) != 0 {
+		return "", diags
+	}
+	return policy, nil
 }
 
 type pssaPayload struct {
@@ -104,7 +114,6 @@ type pssaRecord struct {
 	Message  string `json:"message"`
 }
 
-// Run invokes PSScriptAnalyzer via `pwsh` on existing matched PowerShell files.
 func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -118,10 +127,9 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 		return nil, nil
 	}
 
-	settingsPath := ""
-	candidateSettings := filepath.Join(repoCtx.RepoRoot, pssaSettingsFilename)
-	if _, err := os.Stat(candidateSettings); err == nil {
-		settingsPath = candidateSettings
+	settingsPath, diags := p.resolveSettingsPath(repoCtx.RepoRoot)
+	if len(diags) != 0 {
+		return diags, nil
 	}
 
 	fileByAbs := make(map[string]string, len(existing))
@@ -132,7 +140,6 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 		fileByAbs[abs] = rel
 	}
 
-	var diags []domain.Diagnostic
 	for start := 0; start < len(absFiles); start += commandBatchSize {
 		end := start + commandBatchSize
 		if end > len(absFiles) {
@@ -173,7 +180,7 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 		}
 		if out.ExitCode != 0 {
 			diags = append(diags, domain.Diagnostic{
-				CheckID:     pssaCheckID,
+				CheckID:     PowerShellAnalyzerCheckID,
 				Severity:    domain.SeverityError,
 				Message:     fmt.Sprintf("PSScriptAnalyzer execution failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
 				Remediation: pssaRemediation,
@@ -183,7 +190,7 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 		parsed, parseErr := ParsePSSAJSON(out.Stdout, fileByAbs)
 		if parseErr != nil {
 			diags = append(diags, domain.Diagnostic{
-				CheckID:     pssaCheckID,
+				CheckID:     PowerShellAnalyzerCheckID,
 				Severity:    domain.SeverityError,
 				Message:     fmt.Sprintf("PSScriptAnalyzer returned invalid JSON: %v", parseErr),
 				Remediation: pssaRemediation,
@@ -195,7 +202,6 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 	return diags, nil
 }
 
-// ParsePSSAJSON parses JSON output emitted by the inline PSScriptAnalyzer invoker.
 func ParsePSSAJSON(stdout string, fileByAbs map[string]string) ([]domain.Diagnostic, error) {
 	trimmed := strings.TrimSpace(stdout)
 	if trimmed == "" || trimmed == "[]" {
@@ -212,7 +218,7 @@ func ParsePSSAJSON(stdout string, fileByAbs map[string]string) ([]domain.Diagnos
 			rel = mapped
 		}
 		diags = append(diags, domain.Diagnostic{
-			CheckID:     pssaCheckID,
+			CheckID:     PowerShellAnalyzerCheckID,
 			Rule:        rec.Rule,
 			Severity:    mapPSSASeverity(rec.Severity),
 			File:        filepath.ToSlash(rel),

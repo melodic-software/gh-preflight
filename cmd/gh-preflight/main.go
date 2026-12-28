@@ -260,7 +260,7 @@ func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, disp
 		stdtools.NewActionlintProvider(cfg.CheckPolicies[stdtools.ActionlintCheckID]),
 		stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
 		stdtools.NewAstGrepProvider(),
-		stdtools.NewPowerShellAnalyzerProvider(),
+		stdtools.NewPowerShellAnalyzerProvider(cfg.CheckPolicies[stdtools.PowerShellAnalyzerCheckID]),
 		stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
 		stdtools.NewShellCheckProvider(cfg.CheckPolicies[stdtools.ShellCheckCheckID]),
 		stdtools.NewShfmtProvider(),
