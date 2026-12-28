@@ -210,7 +210,7 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 - `shellcheck`: passed as `shellcheck --rcfile` (ShellCheck 0.10.0 or later) when the repository root has no `.shellcheckrc` or `shellcheckrc` of its own.
 - `editorconfig`: passed as `editorconfig-checker -config` when the repository has no `.editorconfig-checker.json` or `.ecrc` of its own. The repository still needs an `.editorconfig`.
 - `markdownlint` uses `markdownlint-cli2 --config` to load a base before repository settings. Without an explicit policy, a repository with a `.markdownlint-cli2.jsonc` overlay inherits the file of the same name at the root of the configured `prContractPolicy` checkout. With a base, `--no-globs` keeps the check scoped to the selected files.
-- `zizmor`: a repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
+- `zizmor`: a repository's own `.github/zizmor.yaml`, and then its `.github/zizmor-local.yaml`, are laid over it: their values win, and their `ignore` entries are added.
 - `typos`: it is passed as [`typos --config`](https://github.com/crate-ci/typos/blob/master/docs/reference.md#sources), which `typos` lays over the repository's own config: the named file's values win, and words and `extend-exclude` entries of both apply.
 - User config and provider manifests can set it. A repository's `.preflight.json` cannot.
 - If the named file is missing or not valid, the check fails.
