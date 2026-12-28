@@ -141,6 +141,15 @@ func TestZizmorProviderRunUsesNormalizedTempConfigAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	localConfig := `rules:
+  example-rule:
+    ignore:
+      - own-exception.yml
+`
+	if err := os.WriteFile(filepath.Join(tmp, ".github", "zizmor-local.yaml"), []byte(localConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	recordedConfigPathFile := filepath.Join(tmp, "recorded-config-path.txt")
 	recordedConfigBodyFile := filepath.Join(tmp, "recorded-config-body.yaml")
 	stubBin := filepath.Join(tmp, "fake-zizmor")
@@ -193,6 +202,10 @@ exit 0
 	}
 	if !strings.Contains(usedBody, "deploy.yml") || !strings.Contains(usedBody, "deploy.yml:14:2") {
 		t.Fatalf("expected normalized workflow filename and line ignore preserved:\n%s", usedBody)
+	}
+
+	if !strings.Contains(usedBody, "own-exception.yml") {
+		t.Fatalf("expected the exceptions in .github/zizmor-local.yaml to apply:\n%s", usedBody)
 	}
 
 	if _, statErr := os.Stat(usedPath); !os.IsNotExist(statErr) {
