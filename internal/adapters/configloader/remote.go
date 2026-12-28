@@ -95,15 +95,14 @@ func layerRemoteRepositoryConfig(ctx context.Context, repo string, ref string, r
 		if !found {
 			continue
 		}
-		sections := domain.ExtractTemplateSections(string(raw))
-		if len(sections) > 0 {
-			cfg.Contract.Body.RequiredSections = sections
-			cfg.Contract.Body.TemplateSource = repo + ":" + candidate
-			cfg.ConfigSources = append(cfg.ConfigSources, repo+":"+candidate)
-		}
+		applyTemplate(raw, repo+":"+candidate, cfg)
 		break
 	}
 
+	return layerRemotePreflight(ctx, repo, ref, reader, cfg)
+}
+
+func layerRemotePreflight(ctx context.Context, repo, ref string, reader domain.RemoteFileReader, cfg *domain.PreflightConfig) error {
 	if raw, found, err := reader.ReadRepoFile(ctx, repo, repoPreflightFilename, ref); err != nil {
 		return fmt.Errorf("read remote %s:%s: %w", repo, repoPreflightFilename, err)
 	} else if found {

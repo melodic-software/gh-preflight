@@ -38,37 +38,23 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	runGitCmd(t, repo, "init", "-b", "main")
 	runGitCmd(t, repo, "config", "core.autocrlf", "false")
 
-	if err := os.WriteFile(filepath.Join(repo, "clean.txt"), []byte("line1\nline2\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "crlf.txt"), []byte("line1\r\nline2\r\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRepoFile(t, repo, "clean.txt", "line1\nline2\n")
+	writeRepoFile(t, repo, "crlf.txt", "line1\r\nline2\r\n")
 	runGitCmd(t, repo, "add", ".")
 	runGitCmd(t, repo, "commit", "-m", "initial")
 
 	// Create feature branch with committed, staged, unstaged, and untracked changes.
 	runGitCmd(t, repo, "checkout", "-b", "feat/test")
-	if err := os.WriteFile(filepath.Join(repo, "committed.txt"), []byte("ok\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRepoFile(t, repo, "committed.txt", "ok\n")
 	runGitCmd(t, repo, "add", "committed.txt")
 	runGitCmd(t, repo, "commit", "-m", "feat: add committed file")
 
-	if err := os.WriteFile(filepath.Join(repo, "staged.txt"), []byte("staged\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRepoFile(t, repo, "staged.txt", "staged\n")
 	runGitCmd(t, repo, "add", "staged.txt")
 
-	if err := os.WriteFile(filepath.Join(repo, "clean.txt"), []byte("line1\nmodified\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "untracked.txt"), []byte("new\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "untracked-crlf.txt"), []byte("bad\r\nline\r\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeRepoFile(t, repo, "clean.txt", "line1\nmodified\n")
+	writeRepoFile(t, repo, "untracked.txt", "new\n")
+	writeRepoFile(t, repo, "untracked-crlf.txt", "bad\r\nline\r\n")
 
 	detector := gitdiff.NewGitChangeDetector()
 	changed, base, err := detector.ChangedFiles(context.Background(), repo, "main")
@@ -109,5 +95,12 @@ func TestParseGitEOLOutputRespectsAttributes(t *testing.T) {
 	diags := gitdiff.ParseGitEOLOutput(sample)
 	if len(diags) != 2 || diags[0].File != "bad.sh" || diags[1].File != "untracked.txt" {
 		t.Fatalf("expected bad.sh and untracked.txt flagged, got %+v", diags)
+	}
+}
+
+func writeRepoFile(t *testing.T, repo, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -83,51 +83,7 @@ func TestHexagonalAndVerticalSliceBoundaries(t *testing.T) {
 				continue
 			}
 
-			switch layer {
-			case "domain":
-				if imp == "os" || strings.HasPrefix(imp, "os/") ||
-					imp == "net" || strings.HasPrefix(imp, "net/") ||
-					imp == "path/filepath" ||
-					strings.HasPrefix(imp, internalPrefix) {
-					t.Errorf("boundary violation: internal/domain file %s must not import %q", path, imp)
-				}
-
-			case "app":
-				if strings.HasPrefix(imp, internalPrefix+"slices/") ||
-					strings.HasPrefix(imp, internalPrefix+"adapters/") {
-					t.Errorf("boundary violation: internal/app file %s must not import %q", path, imp)
-				}
-
-			case "slices":
-				if len(parts) < 2 {
-					continue
-				}
-				ownSlice := parts[1]
-				if sub, ok := strings.CutPrefix(imp, internalPrefix+"slices/"); ok {
-					targetSlice := strings.Split(sub, "/")[0]
-					if targetSlice != ownSlice {
-						t.Errorf("boundary violation: slice %q (%s) must not import sibling slice %q (%q)", ownSlice, path, targetSlice, imp)
-					}
-				}
-				if strings.HasPrefix(imp, internalPrefix+"adapters/") {
-					t.Errorf("boundary violation: slice %q (%s) must not import adapter %q", ownSlice, path, imp)
-				}
-
-			case "adapters":
-				if len(parts) < 2 {
-					continue
-				}
-				ownAdapter := parts[1]
-				if sub, ok := strings.CutPrefix(imp, internalPrefix+"adapters/"); ok {
-					targetAdapter := strings.Split(sub, "/")[0]
-					if targetAdapter != ownAdapter {
-						t.Errorf("boundary violation: adapter %q (%s) must not import sibling adapter %q (%q)", ownAdapter, path, targetAdapter, imp)
-					}
-				}
-				if strings.HasPrefix(imp, internalPrefix+"slices/") {
-					t.Errorf("boundary violation: adapter %q (%s) must not import slice %q", ownAdapter, path, imp)
-				}
-			}
+			checkLayerImport(t, internalPrefix, parts, path, imp)
 		}
 
 		return nil
@@ -140,6 +96,51 @@ func TestHexagonalAndVerticalSliceBoundaries(t *testing.T) {
 		if count == 0 {
 			t.Errorf("expected at least one production Go file in internal/%s, found 0", layer)
 		}
+	}
+}
+
+func checkLayerImport(t *testing.T, internalPrefix string, parts []string, path, imp string) {
+	t.Helper()
+	switch parts[0] {
+	case "domain":
+		if imp == "os" || strings.HasPrefix(imp, "os/") ||
+			imp == "net" || strings.HasPrefix(imp, "net/") ||
+			imp == "path/filepath" ||
+			strings.HasPrefix(imp, internalPrefix) {
+			t.Errorf("boundary violation: internal/domain file %s must not import %q", path, imp)
+		}
+
+	case "app":
+		if strings.HasPrefix(imp, internalPrefix+"slices/") ||
+			strings.HasPrefix(imp, internalPrefix+"adapters/") {
+			t.Errorf("boundary violation: internal/app file %s must not import %q", path, imp)
+		}
+
+	case "slices", "adapters":
+		if len(parts) >= 2 {
+			checkSiblingImport(t, internalPrefix, sourcePackage{parts[0], parts[1]}, path, imp)
+		}
+	}
+}
+
+type sourcePackage struct {
+	layer, name string
+}
+
+func checkSiblingImport(t *testing.T, prefix string, source sourcePackage, path, imp string) {
+	t.Helper()
+	kind, other := "slice", "adapter"
+	if source.layer == "adapters" {
+		kind, other = other, kind
+	}
+	if sub, ok := strings.CutPrefix(imp, prefix+source.layer+"/"); ok {
+		target, _, _ := strings.Cut(sub, "/")
+		if target != source.name {
+			t.Errorf("boundary violation: %s %q (%s) must not import sibling %s %q (%q)", kind, source.name, path, kind, target, imp)
+		}
+	}
+	if strings.HasPrefix(imp, prefix+other+"s/") {
+		t.Errorf("boundary violation: %s %q (%s) must not import %s %q", kind, source.name, path, other, imp)
 	}
 }
 

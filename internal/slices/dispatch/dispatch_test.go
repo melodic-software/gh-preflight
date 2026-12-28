@@ -639,13 +639,12 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 		}
 	}
 
-	t.Run("dry-run with --watch records watch=true without invoking WatchRun", func(t *testing.T) {
-		disp := &fakeDispatcher{}
+	runWatch := func(t *testing.T, disp *fakeDispatcher, wantExit int, flags ...string) []byte {
+		t.Helper()
+		args := []string{"--workflow", "worker.yml", "--capability", "code-audit", "--watch"}
+		args = append(args, flags...)
 		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml", "--capability", "code-audit",
-			"--watch", "--watch-timeout", "5m", "--dry-run", "--json",
-		}, dispatch.CommandDeps{
+		code := dispatch.RunCLI(context.Background(), append(args, "--json"), dispatch.CommandDeps{
 			Describer:       newLoader(),
 			RemoteDescriber: newLoader(),
 			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
@@ -656,16 +655,20 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 			Stderr:          &stderr,
 			WorkDir:         repoDir,
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("dry-run --watch exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+
+		if code != wantExit {
+			t.Fatalf("watch exit=%d, want %d stderr=%s stdout=%s", code, wantExit, stderr.String(), stdout.String())
 		}
+		return stdout.Bytes()
+	}
+
+	t.Run("dry-run with --watch records watch=true without invoking WatchRun", func(t *testing.T) {
+		disp := &fakeDispatcher{}
+		stdout := runWatch(t, disp, domain.ExitOK, "--watch-timeout", "5m", "--dry-run")
 		if len(disp.dispatched) != 0 || len(disp.watched) != 0 {
 			t.Fatalf("dry-run must not dispatch or watch, dispatched=%d watched=%d", len(disp.dispatched), len(disp.watched))
 		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rep := decodeDispatchReport(t, stdout)
 		if !rep.OK || !rep.DryRun || !rep.Watch || rep.WatchTimeout != "5m0s" {
 			t.Fatalf("unexpected dry-run report: %+v", rep)
 		}
@@ -695,6 +698,14 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 		}
 	})
 
+	testWatchSuccess(t, runWatch)
+	testWatchFailures(t, runWatch)
+}
+
+type watchCommand func(t *testing.T, disp *fakeDispatcher, wantExit int, flags ...string) []byte
+
+func testWatchSuccess(t *testing.T, runWatch watchCommand) {
+	t.Helper()
 	t.Run("watch happy path succeeds and populates watch fields", func(t *testing.T) {
 		disp := &fakeDispatcher{
 			runURL: "https://github.com/acme/widget/actions/runs/556677",
@@ -704,39 +715,22 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 				ExitCode:   0,
 			},
 		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml", "--capability", "code-audit",
-			"--watch", "--watch-timeout", "2m", "--json",
-		}, dispatch.CommandDeps{
-			Describer:       newLoader(),
-			RemoteDescriber: newLoader(),
-			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
-			Dispatcher:      disp,
-			Renderer:        renderer.New(),
-			Stdin:           strings.NewReader(""),
-			Stdout:          &stdout,
-			Stderr:          &stderr,
-			WorkDir:         repoDir,
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("watch success exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
+		stdout := runWatch(t, disp, domain.ExitOK, "--watch-timeout", "2m")
 		if len(disp.watched) != 1 || disp.watched[0].RunID != "556677" || disp.watched[0].Repo != "acme/widget" {
 			t.Fatalf("unexpected WatchRun calls: %+v", disp.watched)
 		}
 		if !disp.watchHadDeadline {
 			t.Fatalf("expected WatchRun context to carry timeout deadline")
 		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rep := decodeDispatchReport(t, stdout)
 		if !rep.OK || !rep.Watch || rep.RunID != "556677" || rep.WatchStatus != "completed" || rep.WatchConclusion != "success" {
 			t.Fatalf("unexpected report: %+v", rep)
 		}
 	})
+}
 
+func testWatchFailures(t *testing.T, runWatch watchCommand) {
+	t.Helper()
 	t.Run("watch failed run returns ExitFindings and ok=false", func(t *testing.T) {
 		disp := &fakeDispatcher{
 			runURL: "https://github.com/acme/widget/actions/runs/556678",
@@ -746,29 +740,10 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 				ExitCode:   1,
 			},
 		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml", "--capability", "code-audit",
-			"--watch", "--json",
-		}, dispatch.CommandDeps{
-			Describer:       newLoader(),
-			RemoteDescriber: newLoader(),
-			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
-			Dispatcher:      disp,
-			Renderer:        renderer.New(),
-			Stdin:           strings.NewReader(""),
-			Stdout:          &stdout,
-			Stderr:          &stderr,
-			WorkDir:         repoDir,
-		})
-		if code != domain.ExitFindings {
-			t.Fatalf("watch failure exit=%d, want ExitFindings", code)
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.OK || rep.WatchConclusion != "failure" || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != dispatch.RuleWatchRunFailed {
+		stdout := runWatch(t, disp, domain.ExitFindings)
+		rep := decodeDispatchReport(t, stdout)
+		requireWatchFailure(t, rep, dispatch.RuleWatchRunFailed)
+		if rep.WatchConclusion != "failure" {
 			t.Fatalf("unexpected failed watch report: %+v", rep)
 		}
 	})
@@ -778,29 +753,10 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 			runURL:   "https://github.com/acme/widget/actions/runs/556679",
 			watchErr: context.DeadlineExceeded,
 		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml", "--capability", "code-audit",
-			"--watch", "--watch-timeout", "10s", "--json",
-		}, dispatch.CommandDeps{
-			Describer:       newLoader(),
-			RemoteDescriber: newLoader(),
-			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
-			Dispatcher:      disp,
-			Renderer:        renderer.New(),
-			Stdin:           strings.NewReader(""),
-			Stdout:          &stdout,
-			Stderr:          &stderr,
-			WorkDir:         repoDir,
-		})
-		if code != domain.ExitFindings {
-			t.Fatalf("watch timeout exit=%d, want ExitFindings", code)
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.OK || rep.WatchStatus != "timed_out" || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != dispatch.RuleWatchTimeout {
+		stdout := runWatch(t, disp, domain.ExitFindings, "--watch-timeout", "10s")
+		rep := decodeDispatchReport(t, stdout)
+		requireWatchFailure(t, rep, dispatch.RuleWatchTimeout)
+		if rep.WatchStatus != "timed_out" {
 			t.Fatalf("unexpected timeout report: %+v", rep)
 		}
 	})
@@ -809,34 +765,12 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 		disp := &fakeDispatcher{
 			runURL: "",
 		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml", "--capability", "code-audit",
-			"--watch", "--json",
-		}, dispatch.CommandDeps{
-			Describer:       newLoader(),
-			RemoteDescriber: newLoader(),
-			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
-			Dispatcher:      disp,
-			Renderer:        renderer.New(),
-			Stdin:           strings.NewReader(""),
-			Stdout:          &stdout,
-			Stderr:          &stderr,
-			WorkDir:         repoDir,
-		})
-		if code != domain.ExitFindings {
-			t.Fatalf("missing runUrl exit=%d, want ExitFindings", code)
-		}
+		stdout := runWatch(t, disp, domain.ExitFindings)
 		if len(disp.watched) != 0 {
 			t.Fatalf("WatchRun must not be called when runID cannot be parsed")
 		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.OK || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != dispatch.RuleWatchRunIDMissing {
-			t.Fatalf("unexpected missing-run-id report: %+v", rep)
-		}
+		rep := decodeDispatchReport(t, stdout)
+		requireWatchFailure(t, rep, dispatch.RuleWatchRunIDMissing)
 	})
 }
 
@@ -898,13 +832,7 @@ func TestDispatchDefaultBindingFallback(t *testing.T) {
 			Stderr:       &stderr,
 			WorkDir:      repoDir,
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("default binding exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
 		if !rep.OK || !rep.DryRun || rep.Workflow != "worker.yml" || rep.Capability != "custom" || rep.Inputs["task_instructions"] != "audit repo" {
 			t.Fatalf("unexpected default-binding report: %+v", rep)
 		}
@@ -924,13 +852,7 @@ func TestDispatchDefaultBindingFallback(t *testing.T) {
 			Stderr:       &stderr,
 			WorkDir:      repoDir,
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("explicit workflow exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
 		if !rep.OK || rep.Workflow != "other.yml" || rep.Capability != "" {
 			t.Fatalf("expected explicit workflow without default binding inheritance, got %+v", rep)
 		}
@@ -938,4 +860,28 @@ func TestDispatchDefaultBindingFallback(t *testing.T) {
 			t.Fatalf("default binding defaultInputs leaked into explicit --workflow run: %+v", rep.Inputs)
 		}
 	})
+}
+
+func requireWatchFailure(t *testing.T, rep domain.DispatchReport, rule string) {
+	t.Helper()
+	if rep.OK || len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != rule {
+		t.Fatalf("expected failure with %s, got %+v", rule, rep)
+	}
+}
+
+func requireSuccessfulDispatch(t *testing.T, code int, stdout, stderr *bytes.Buffer) domain.DispatchReport {
+	t.Helper()
+	if code != domain.ExitOK {
+		t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	return decodeDispatchReport(t, stdout.Bytes())
+}
+
+func decodeDispatchReport(t *testing.T, data []byte) domain.DispatchReport {
+	t.Helper()
+	var rep domain.DispatchReport
+	if err := json.Unmarshal(data, &rep); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	return rep
 }

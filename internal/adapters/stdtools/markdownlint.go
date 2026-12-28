@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -151,8 +152,5 @@ func ParseMarkdownlintOutput(output string) []domain.Diagnostic {
 }
 
 func (p *MarkdownlintProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return markdownlintDefaultBin
+	return cmp.Or(p.Binary, markdownlintDefaultBin)
 }

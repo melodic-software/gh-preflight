@@ -40,44 +40,39 @@ func ParseWorkflowSchema(raw []byte, workflowFile string) (domain.WorkflowSchema
 	if onNode == nil {
 		onNode = mappingValue(doc, "true")
 	}
-	if onNode == nil {
-		return schema, nil
-	}
+	schema.Dispatchable = parseDispatchTrigger(onNode, schema.Inputs)
+	return schema, nil
+}
 
+func parseDispatchTrigger(onNode *yaml.Node, inputs map[string]domain.WorkflowInputSpec) bool {
+	if onNode == nil {
+		return false
+	}
 	switch onNode.Kind {
 	case yaml.ScalarNode:
-		if strings.TrimSpace(onNode.Value) == "workflow_dispatch" {
-			schema.Dispatchable = true
-		}
+		return strings.TrimSpace(onNode.Value) == "workflow_dispatch"
 	case yaml.SequenceNode:
 		for _, item := range onNode.Content {
 			if item.Kind == yaml.ScalarNode && strings.TrimSpace(item.Value) == "workflow_dispatch" {
-				schema.Dispatchable = true
-				break
+				return true
 			}
 		}
 	case yaml.MappingNode:
 		wdNode, found := mappingValueWithPresence(onNode, "workflow_dispatch")
-		if !found {
-			return schema, nil
-		}
-		schema.Dispatchable = true
-		if wdNode != nil && wdNode.Kind == yaml.MappingNode {
-			inputsNode := mappingValue(wdNode, "inputs")
-			if inputsNode != nil && inputsNode.Kind == yaml.MappingNode {
-				for i := 0; i+1 < len(inputsNode.Content); i += 2 {
-					name := strings.TrimSpace(inputsNode.Content[i].Value)
-					if name == "" {
-						continue
-					}
-					spec := parseInputSpec(name, inputsNode.Content[i+1])
-					schema.Inputs[name] = spec
+		inputsNode := mappingValue(wdNode, "inputs")
+		if inputsNode != nil && inputsNode.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(inputsNode.Content); i += 2 {
+				name := strings.TrimSpace(inputsNode.Content[i].Value)
+				if name == "" {
+					continue
 				}
+				spec := parseInputSpec(name, inputsNode.Content[i+1])
+				inputs[name] = spec
 			}
 		}
+		return found
 	}
-
-	return schema, nil
+	return false
 }
 
 // NormalizeWorkflowPath returns the workflow filename (for `gh workflow run`)
@@ -115,16 +110,21 @@ func parseInputSpec(name string, node *yaml.Node) domain.WorkflowInputSpec {
 		spec.HasDefault = true
 		spec.Default = n.Value
 	}
-	if n := mappingValue(node, "options"); n != nil && n.Kind == yaml.SequenceNode {
-		opts := make([]string, 0, len(n.Content))
-		for _, item := range n.Content {
-			if item.Kind == yaml.ScalarNode {
-				opts = append(opts, item.Value)
-			}
-		}
-		spec.Options = opts
-	}
+	spec.Options = inputOptions(mappingValue(node, "options"))
 	return spec
+}
+
+func inputOptions(n *yaml.Node) []string {
+	if n == nil || n.Kind != yaml.SequenceNode {
+		return nil
+	}
+	opts := make([]string, 0, len(n.Content))
+	for _, item := range n.Content {
+		if item.Kind == yaml.ScalarNode {
+			opts = append(opts, item.Value)
+		}
+	}
+	return opts
 }
 
 func mappingValue(m *yaml.Node, key string) *yaml.Node {

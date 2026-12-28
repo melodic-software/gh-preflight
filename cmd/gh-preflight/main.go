@@ -81,13 +81,15 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 		return domain.ExitConfigError
 	}
 	env.workDir = workDir
-	args = rest
-
-	if len(args) == 0 {
+	if len(rest) == 0 {
 		_, _ = io.WriteString(env.stdout, rootUsage)
 		return domain.ExitOK
 	}
 
+	return routeCommand(ctx, rest, env)
+}
+
+func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 	lookupEnv := env.envLookup
 	if lookupEnv == nil {
 		lookupEnv = os.Getenv
@@ -103,38 +105,8 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 	peerClient := githubcli.NewPeerClient()
 	outRenderer := renderer.New()
 
-	buildWorkspaceProbes := func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.ExternalWorkspaceProbe {
-		probes := make([]domain.ExternalWorkspaceProbe, 0, len(cfg.WorkspaceProbeProviders))
-		for _, spec := range cfg.WorkspaceProbeProviders {
-			probes = append(probes, externalprovider.NewWorkspaceProbe(spec, repoCtx))
-		}
-		return probes
-	}
-
 	buildProviders := func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider {
-		providers := []domain.CheckProvider{
-			gitdiff.NewLineEndingsProvider(),
-			stdtools.NewActionsLockProvider(),
-			stdtools.NewActionlintProvider(cfg.CheckPolicies[stdtools.ActionlintCheckID]),
-			stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
-			stdtools.NewAstGrepProvider(),
-			stdtools.NewPowerShellAnalyzerProvider(),
-			stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
-			stdtools.NewShellCheckProvider(cfg.CheckPolicies[stdtools.ShellCheckCheckID]),
-			stdtools.NewShfmtProvider(),
-			stdtools.NewYamllintProvider(cfg.CheckPolicies[domain.YamllintCheckID]),
-			stdtools.NewTombiProvider(),
-			stdtools.NewHadolintProvider(cfg.CheckPolicies[domain.HadolintCheckID]),
-			stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
-			stdtools.NewEditorConfigProvider(cfg.CheckPolicies[stdtools.EditorConfigCheckID]),
-		}
-		if cfg.RunningServiceRules != nil {
-			providers = append(providers, servicerules.New(*cfg.RunningServiceRules, dispatcher, repoCtx))
-		}
-		for _, spec := range cfg.ExternalProviders {
-			providers = append(providers, externalprovider.New(spec, repoCtx))
-		}
-		return providers
+		return checkProviders(cfg, repoCtx, dispatcher)
 	}
 
 	switch args[0] {
@@ -271,4 +243,38 @@ func isEnvTruthy(raw string) bool {
 	default:
 		return false
 	}
+}
+
+func buildWorkspaceProbes(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.ExternalWorkspaceProbe {
+	probes := make([]domain.ExternalWorkspaceProbe, 0, len(cfg.WorkspaceProbeProviders))
+	for _, spec := range cfg.WorkspaceProbeProviders {
+		probes = append(probes, externalprovider.NewWorkspaceProbe(spec, repoCtx))
+	}
+	return probes
+}
+
+func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, dispatcher domain.RemoteDirectoryReader) []domain.CheckProvider {
+	providers := []domain.CheckProvider{
+		gitdiff.NewLineEndingsProvider(),
+		stdtools.NewActionsLockProvider(),
+		stdtools.NewActionlintProvider(cfg.CheckPolicies[stdtools.ActionlintCheckID]),
+		stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
+		stdtools.NewAstGrepProvider(),
+		stdtools.NewPowerShellAnalyzerProvider(),
+		stdtools.NewTyposProvider(cfg.CheckPolicies[stdtools.TyposCheckID]),
+		stdtools.NewShellCheckProvider(cfg.CheckPolicies[stdtools.ShellCheckCheckID]),
+		stdtools.NewShfmtProvider(),
+		stdtools.NewYamllintProvider(cfg.CheckPolicies[domain.YamllintCheckID]),
+		stdtools.NewTombiProvider(),
+		stdtools.NewHadolintProvider(cfg.CheckPolicies[domain.HadolintCheckID]),
+		stdtools.NewMarkdownlintProvider(cfg.CheckPolicies[domain.MarkdownlintCheckID]),
+		stdtools.NewEditorConfigProvider(cfg.CheckPolicies[stdtools.EditorConfigCheckID]),
+	}
+	if cfg.RunningServiceRules != nil {
+		providers = append(providers, servicerules.New(*cfg.RunningServiceRules, dispatcher, repoCtx))
+	}
+	for _, spec := range cfg.ExternalProviders {
+		providers = append(providers, externalprovider.New(spec, repoCtx))
+	}
+	return providers
 }

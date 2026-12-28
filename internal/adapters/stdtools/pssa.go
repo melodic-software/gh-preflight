@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -235,8 +236,5 @@ func mapPSSASeverity(raw string) domain.Severity {
 }
 
 func (p *PowerShellAnalyzerProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return "pwsh"
+	return cmp.Or(p.Binary, "pwsh")
 }

@@ -3,7 +3,6 @@ package dispatch_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,27 +78,11 @@ func TestDispatchWatchIntervalAndDuration(t *testing.T) {
 		if code != domain.ExitOK {
 			t.Fatalf("default watch interval exit=%d stderr=%s", code, stderr.String())
 		}
-		if len(disp.watched) != 1 || disp.watched[0].Interval != 90*time.Second {
-			t.Fatalf("expected default 90s interval, got %+v", disp.watched)
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.WatchInterval != "1m30s" || rep.DurationMs != 1500 {
-			t.Fatalf("expected WatchInterval=1m30s DurationMs=1500, got %+v", rep)
-		}
+		requireWatchTiming(t, disp, stdout.Bytes(), watchTiming{90 * time.Second, "1m30s", 1500})
 	})
 
 	t.Run("honors config.json watchInterval and records DurationMs on timeout", func(t *testing.T) {
-		cfgUserDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(cfgUserDir, "config.json"), []byte(`{"watchInterval":"45s"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cfgLoader := &configloader.Loader{
-			UserConfigPath: filepath.Join(cfgUserDir, "config.json"),
-			EnvLookup:      func(string) string { return "" },
-		}
+		cfgLoader := watchIntervalLoader(t)
 		dispTimeout := &fakeDispatcher{
 			runURL:   "https://github.com/acme/widget/actions/runs/556681",
 			watchErr: context.DeadlineExceeded,
@@ -123,27 +106,14 @@ func TestDispatchWatchIntervalAndDuration(t *testing.T) {
 		if code != domain.ExitFindings {
 			t.Fatalf("timeout exit=%d, want ExitFindings", code)
 		}
-		if len(dispTimeout.watched) != 1 || dispTimeout.watched[0].Interval != 45*time.Second {
-			t.Fatalf("expected config.json 45s interval, got %+v", dispTimeout.watched)
-		}
-		var timeoutRep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &timeoutRep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if timeoutRep.WatchInterval != "45s" || timeoutRep.DurationMs != 10_000 || timeoutRep.WatchStatus != "timed_out" {
+		timeoutRep := requireWatchTiming(t, dispTimeout, stdout.Bytes(), watchTiming{45 * time.Second, "45s", 10_000})
+		if timeoutRep.WatchStatus != "timed_out" {
 			t.Fatalf("unexpected timeout report: %+v", timeoutRep)
 		}
 	})
 
 	t.Run("CLI --watch-interval overrides config.json and records DurationMs on failed run", func(t *testing.T) {
-		cfgUserDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(cfgUserDir, "config.json"), []byte(`{"watchInterval":"45s"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cfgLoader := &configloader.Loader{
-			UserConfigPath: filepath.Join(cfgUserDir, "config.json"),
-			EnvLookup:      func(string) string { return "" },
-		}
+		cfgLoader := watchIntervalLoader(t)
 		dispOverride := &fakeDispatcher{
 			runURL: "https://github.com/acme/widget/actions/runs/556682",
 			watchResult: domain.WatchRunResult{
@@ -171,14 +141,8 @@ func TestDispatchWatchIntervalAndDuration(t *testing.T) {
 		if code != domain.ExitFindings {
 			t.Fatalf("failed run exit=%d, want ExitFindings", code)
 		}
-		if len(dispOverride.watched) != 1 || dispOverride.watched[0].Interval != time.Minute {
-			t.Fatalf("expected 1m CLI override interval, got %+v", dispOverride.watched)
-		}
-		var failRep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &failRep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if failRep.WatchInterval != "1m0s" || failRep.DurationMs != 2250 || failRep.WatchConclusion != "failure" {
+		failRep := requireWatchTiming(t, dispOverride, stdout.Bytes(), watchTiming{time.Minute, "1m0s", 2250})
+		if failRep.WatchConclusion != "failure" {
 			t.Fatalf("unexpected failed watch report: %+v", failRep)
 		}
 	})
@@ -206,4 +170,34 @@ func TestDispatchWatchIntervalAndDuration(t *testing.T) {
 			}
 		}
 	})
+}
+
+func watchIntervalLoader(t *testing.T) *configloader.Loader {
+	t.Helper()
+	cfgUserDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfgUserDir, "config.json"), []byte(`{"watchInterval":"45s"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &configloader.Loader{
+		UserConfigPath: filepath.Join(cfgUserDir, "config.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+}
+
+type watchTiming struct {
+	interval time.Duration
+	label    string
+	ms       int64
+}
+
+func requireWatchTiming(t *testing.T, disp *fakeDispatcher, data []byte, want watchTiming) domain.DispatchReport {
+	t.Helper()
+	if len(disp.watched) != 1 || disp.watched[0].Interval != want.interval {
+		t.Fatalf("expected %s interval, got %+v", want.interval, disp.watched)
+	}
+	rep := decodeDispatchReport(t, data)
+	if rep.WatchInterval != want.label || rep.DurationMs != want.ms {
+		t.Fatalf("expected WatchInterval=%s DurationMs=%d, got %+v", want.label, want.ms, rep)
+	}
+	return rep
 }

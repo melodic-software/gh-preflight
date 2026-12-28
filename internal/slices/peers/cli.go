@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
@@ -51,14 +52,6 @@ type CommandDeps struct {
 	TrustRepoProviders bool
 }
 
-type stringSliceFlag []string
-
-func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
 // RunCLI executes the `gh preflight peers` vertical slice.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("peers", flag.ContinueOnError)
@@ -68,7 +61,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		repoOverride       string
 		repoDir            string
 		chDir              string
-		relatedRepos       stringSliceFlag
+		relatedRepos       cliflags.StringSlice
 		claimLabel         string
 		recentMinutes      int
 		noRemote           bool
@@ -133,15 +126,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		cfg = loaded
 	}
 
-	effectiveRepoRoot := cfg.RepoRoot
-	if strings.TrimSpace(repoOverride) != "" && effectiveRepoRoot != "" && deps.SlugResolver != nil {
-		if localSlug, slugErr := deps.SlugResolver.ResolveSlug(ctx, effectiveRepoRoot); slugErr == nil {
-			if !strings.EqualFold(normalizeSlug(localSlug), normalizeSlug(repoOverride)) {
-				// Targeting a different repository via -R: do not mix cwd's local worktrees into the remote target.
-				effectiveRepoRoot = ""
-			}
-		}
-	}
+	effectiveRepoRoot := matchingRepoRoot(ctx, cfg.RepoRoot, repoOverride, deps.SlugResolver)
 
 	report, execErr := Execute(ctx, ExecuteOptions{
 		RepoRoot:            effectiveRepoRoot,
@@ -174,4 +159,16 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitFindings
 	}
 	return domain.ExitOK
+}
+
+func matchingRepoRoot(ctx context.Context, root, repoOverride string, resolver domain.RepoSlugResolver) string {
+	if strings.TrimSpace(repoOverride) != "" && root != "" && resolver != nil {
+		if localSlug, slugErr := resolver.ResolveSlug(ctx, root); slugErr == nil {
+			if !strings.EqualFold(normalizeSlug(localSlug), normalizeSlug(repoOverride)) {
+				// Targeting a different repository via -R: do not mix cwd's local worktrees into the remote target.
+				return ""
+			}
+		}
+	}
+	return root
 }

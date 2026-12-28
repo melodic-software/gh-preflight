@@ -219,25 +219,7 @@ func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (
 		return domain.WatchRunResult{}, fmt.Errorf("workflow run ID is required")
 	}
 
-	repoRef := ""
-	if canonical, ok := domain.FormatRepoRef(req.Repo); ok {
-		repoRef = canonical
-	} else if trimmedRepo := strings.TrimSpace(req.Repo); trimmedRepo != "" {
-		repoRef = trimmedRepo
-	}
-
-	args := []string{"run", "watch", runID}
-	if repoRef != "" {
-		args = append(args, "-R", repoRef)
-	}
-	if req.Interval > 0 {
-		intervalSec := int(req.Interval / time.Second)
-		if intervalSec < 1 {
-			intervalSec = 1
-		}
-		args = append(args, "-i", strconv.Itoa(intervalSec))
-	}
-	args = append(args, "--exit-status")
+	repoRef, args := watchArguments(runID, req)
 
 	var extraEnv []string
 	if host := resolveWatchHost(req.Repo, req.RunURL); host != "" && !strings.EqualFold(host, "github.com") {
@@ -298,6 +280,29 @@ func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (
 		return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w: %s", runID, err, combined)
 	}
 	return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w", runID, err)
+}
+
+func watchArguments(runID string, req domain.WatchRunRequest) (string, []string) {
+	repoRef := ""
+	if canonical, ok := domain.FormatRepoRef(req.Repo); ok {
+		repoRef = canonical
+	} else if trimmedRepo := strings.TrimSpace(req.Repo); trimmedRepo != "" {
+		repoRef = trimmedRepo
+	}
+
+	args := []string{"run", "watch", runID}
+	if repoRef != "" {
+		args = append(args, "-R", repoRef)
+	}
+	if req.Interval > 0 {
+		intervalSec := int(req.Interval / time.Second)
+		if intervalSec < 1 {
+			intervalSec = 1
+		}
+		args = append(args, "-i", strconv.Itoa(intervalSec))
+	}
+	args = append(args, "--exit-status")
+	return repoRef, args
 }
 
 func (d *Dispatcher) inspectCompletedRun(ctx context.Context, runID string, repoRef string, extraEnv []string) (status string, conclusion string, completed bool) {

@@ -3,7 +3,6 @@ package dispatch_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -61,74 +60,52 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 }`
 	repoDir, loader := setupDispatchFixture(t, userCfg)
 
-	t.Run("private target with private sibling resolves context_repo_ids", func(t *testing.T) {
-		disp := &fakeDispatcher{
-			repoMeta: map[string]domain.RepositoryMetadata{
-				"acme/app":        {ID: 100, Visibility: "private", Private: true},
-				"acme/shared-lib": {ID: 200, Visibility: "private", Private: true},
-			},
-		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--capability", "audit",
-			"--context-repo", "acme/shared-lib",
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   disp,
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
+	for _, tc := range []struct {
+		name, sibling string
+		metadata      domain.RepositoryMetadata
+		wantID        string
+	}{
+		{
+			name:     "private target with private sibling resolves context_repo_ids",
+			sibling:  "acme/shared-lib",
+			metadata: domain.RepositoryMetadata{ID: 200, Visibility: "private", Private: true},
+			wantID:   "200",
+		},
+		{
+			name:     "private target with public sibling resolves context_repo_ids",
+			sibling:  "acme/public-docs",
+			metadata: domain.RepositoryMetadata{ID: 300, Visibility: "public", Private: false},
+			wantID:   "300",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			disp := &fakeDispatcher{
+				repoMeta: map[string]domain.RepositoryMetadata{
+					"acme/app": {ID: 100, Visibility: "private", Private: true},
+					tc.sibling: tc.metadata,
+				},
+			}
+			var stdout, stderr bytes.Buffer
+			code := dispatch.RunCLI(context.Background(), []string{
+				"--capability", "audit",
+				"--context-repo", tc.sibling,
+				"--dry-run", "--json",
+			}, dispatch.CommandDeps{
+				Describer:    loader,
+				SlugResolver: fakeSlugResolver{slug: "acme/app"},
+				Dispatcher:   disp,
+				Renderer:     renderer.New(),
+				Stdin:        strings.NewReader(""),
+				Stdout:       &stdout,
+				Stderr:       &stderr,
+				WorkDir:      repoDir,
+			})
+			rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
+			if rep.Inputs["context_repos"] != tc.sibling || rep.Inputs["context_repo_ids"] != tc.wantID {
+				t.Fatalf("unexpected context inputs: %+v", rep.Inputs)
+			}
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.Inputs["context_repos"] != "acme/shared-lib" || rep.Inputs["context_repo_ids"] != "200" {
-			t.Fatalf("unexpected context inputs: %+v", rep.Inputs)
-		}
-	})
-
-	t.Run("private target with public sibling resolves context_repo_ids", func(t *testing.T) {
-		disp := &fakeDispatcher{
-			repoMeta: map[string]domain.RepositoryMetadata{
-				"acme/app":         {ID: 100, Visibility: "private", Private: true},
-				"acme/public-docs": {ID: 300, Visibility: "public", Private: false},
-			},
-		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--capability", "audit",
-			"--context-repo", "acme/public-docs",
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   disp,
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.Inputs["context_repos"] != "acme/public-docs" || rep.Inputs["context_repo_ids"] != "300" {
-			t.Fatalf("unexpected context inputs: %+v", rep.Inputs)
-		}
-	})
-
+	}
 	t.Run("public target with public sibling succeeds and omits context_repo_ids", func(t *testing.T) {
 		disp := &fakeDispatcher{
 			repoMeta: map[string]domain.RepositoryMetadata{
@@ -151,13 +128,7 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 			Stderr:       &stderr,
 			WorkDir:      repoDir,
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
 		if rep.Inputs["context_repos"] != "acme/public-docs" {
 			t.Fatalf("unexpected context_repos: %+v", rep.Inputs)
 		}
@@ -166,67 +137,162 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("public target with private sibling fails closed before dispatch", func(t *testing.T) {
+	testContextVisibilityRefusals(t, repoDir, loader)
+	testRawContextInputs(t, repoDir, loader)
+	testInvalidContextRepos(t, repoDir, loader)
+
+	t.Run("preserves custom GitHub Enterprise host on metadata lookups", func(t *testing.T) {
 		disp := &fakeDispatcher{
+			remoteFiles: map[string]string{
+				"automation.json":              `{"schemaVersion":1,"capabilities":{"code-audit":{"enabled":true,"allowedEffects":["read-only"]}}}`,
+				".github/workflows/worker.yml": sampleWorkflowYAML,
+			},
 			repoMeta: map[string]domain.RepositoryMetadata{
-				"acme/public-app": {ID: 101, Visibility: "public", Private: false},
-				"acme/secret-lib": {ID: 999, Visibility: "private", Private: true},
+				"ghe.example/acme/app": {ID: 400, Visibility: "private", Private: true},
+				"ghe.example/acme/lib": {ID: 401, Visibility: "private", Private: true},
 			},
 		}
 		var stdout, stderr bytes.Buffer
 		code := dispatch.RunCLI(context.Background(), []string{
+			"-R", "ghe.example/acme/app",
 			"--capability", "audit",
-			"--context-repo", "acme/secret-lib",
+			"--context-repo", "acme/lib",
+			"--dry-run", "--json",
 		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/public-app"},
-			Dispatcher:   disp,
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
+			Describer:       loader,
+			RemoteDescriber: loader,
+			SlugResolver:    fakeSlugResolver{slug: "acme/local"},
+			Dispatcher:      disp,
+			Renderer:        renderer.New(),
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			WorkDir:         repoDir,
 		})
-		if code != domain.ExitConfigError {
-			t.Fatalf("expected ExitConfigError for public->private, got %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
-		}
-		if len(disp.dispatched) != 0 {
-			t.Fatalf("DispatchWorkflow must not be called on visibility refusal")
-		}
-		if !strings.Contains(stderr.String(), "refusing to attach private context repository") {
-			t.Fatalf("expected clear visibility refusal in stderr, got: %s", stderr.String())
+		rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
+		if rep.Inputs["context_repo_ids"] != "401" {
+			t.Fatalf("unexpected inputs: %+v", rep.Inputs)
 		}
 	})
+}
 
-	t.Run("public target with internal sibling fails closed before dispatch", func(t *testing.T) {
-		disp := &fakeDispatcher{
-			repoMeta: map[string]domain.RepositoryMetadata{
-				"acme/public-app": {ID: 101, Visibility: "public", Private: false},
-				"acme/corp-lib":   {ID: 888, Visibility: "internal", Private: true},
+func testInvalidContextRepos(t *testing.T, repoDir string, loader *configloader.Loader) {
+	t.Helper()
+	t.Run("missing or invalid context repo fails closed", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			arg     string
+			metaErr error
+			wantErr string
+		}{
+			{
+				name:    "invalid slug format",
+				arg:     "not-a-slug",
+				wantErr: "invalid --context-repo",
+			},
+			{
+				name:    "cross-owner context repo rejected",
+				arg:     "other-org/repo",
+				wantErr: "must belong to target owner",
+			},
+			{
+				name:    "GitHub lookup failure fails closed",
+				arg:     "acme/missing-repo",
+				metaErr: errors.New("HTTP 404: Not Found"),
+				wantErr: "query context repository",
 			},
 		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--capability", "audit",
-			"--context-repo", "acme/corp-lib",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/public-app"},
-			Dispatcher:   disp,
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitConfigError {
-			t.Fatalf("expected ExitConfigError for public->internal, got %d; stderr=%s", code, stderr.String())
-		}
-		if len(disp.dispatched) != 0 {
-			t.Fatalf("DispatchWorkflow must not be called on visibility refusal")
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				disp := &fakeDispatcher{
+					repoMeta: map[string]domain.RepositoryMetadata{
+						"acme/app": {ID: 100, Visibility: "private", Private: true},
+					},
+					repoMetaErr: map[string]error{},
+				}
+				if tc.metaErr != nil {
+					disp.repoMetaErr[tc.arg] = tc.metaErr
+				}
+				var stdout, stderr bytes.Buffer
+				code := dispatch.RunCLI(context.Background(), []string{
+					"--capability", "audit",
+					"--context-repo", tc.arg,
+				}, dispatch.CommandDeps{
+					Describer:    loader,
+					SlugResolver: fakeSlugResolver{slug: "acme/app"},
+					Dispatcher:   disp,
+					Renderer:     renderer.New(),
+					Stdin:        strings.NewReader(""),
+					Stdout:       &stdout,
+					Stderr:       &stderr,
+					WorkDir:      repoDir,
+				})
+				if code != domain.ExitConfigError {
+					t.Fatalf("expected ExitConfigError, got %d; stderr=%s", code, stderr.String())
+				}
+				if !strings.Contains(stderr.String(), tc.wantErr) {
+					t.Fatalf("stderr = %q, want substring %q", stderr.String(), tc.wantErr)
+				}
+			})
 		}
 	})
+}
 
+func testContextVisibilityRefusals(t *testing.T, repoDir string, loader *configloader.Loader) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, sibling string
+		metadata      domain.RepositoryMetadata
+		wantError     string
+	}{
+		{
+			name:      "public target with private sibling fails closed before dispatch",
+			sibling:   "acme/secret-lib",
+			metadata:  domain.RepositoryMetadata{ID: 999, Visibility: "private", Private: true},
+			wantError: "refusing to attach private context repository",
+		},
+		{
+			name:     "public target with internal sibling fails closed before dispatch",
+			sibling:  "acme/corp-lib",
+			metadata: domain.RepositoryMetadata{ID: 888, Visibility: "internal", Private: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			disp := &fakeDispatcher{
+				repoMeta: map[string]domain.RepositoryMetadata{
+					"acme/public-app": {ID: 101, Visibility: "public", Private: false},
+					tc.sibling:        tc.metadata,
+				},
+			}
+			var stdout, stderr bytes.Buffer
+			code := dispatch.RunCLI(context.Background(), []string{
+				"--capability", "audit",
+				"--context-repo", tc.sibling,
+			}, dispatch.CommandDeps{
+				Describer:    loader,
+				SlugResolver: fakeSlugResolver{slug: "acme/public-app"},
+				Dispatcher:   disp,
+				Renderer:     renderer.New(),
+				Stdin:        strings.NewReader(""),
+				Stdout:       &stdout,
+				Stderr:       &stderr,
+				WorkDir:      repoDir,
+			})
+			if code != domain.ExitConfigError {
+				t.Fatalf("expected ExitConfigError for visibility refusal, got %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+			}
+			if len(disp.dispatched) != 0 {
+				t.Fatalf("DispatchWorkflow must not be called on visibility refusal")
+			}
+			if tc.wantError != "" && !strings.Contains(stderr.String(), tc.wantError) {
+				t.Fatalf("expected clear visibility refusal in stderr, got: %s", stderr.String())
+			}
+		})
+	}
+}
+
+func testRawContextInputs(t *testing.T, repoDir string, loader *configloader.Loader) {
+	t.Helper()
 	t.Run("raw --input context_repo_ids is always rejected to prevent ID spoofing", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
@@ -320,13 +386,7 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 					Stderr:       &stderr,
 					WorkDir:      repoDir,
 				})
-				if code != domain.ExitOK {
-					t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-				}
-				var rep domain.DispatchReport
-				if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-					t.Fatalf("invalid JSON: %v", err)
-				}
+				rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
 				if rep.Inputs["context_repos"] != tc.wantRepos || rep.Inputs["context_repo_ids"] != tc.wantIDs {
 					t.Fatalf("got repos=%q ids=%q, want repos=%q ids=%q (all=%+v)",
 						rep.Inputs["context_repos"], rep.Inputs["context_repo_ids"], tc.wantRepos, tc.wantIDs, rep.Inputs)
@@ -358,105 +418,6 @@ func TestDispatchContextRepoResolutionAndVisibilityGuard(t *testing.T) {
 		})
 		if code != domain.ExitConfigError {
 			t.Fatalf("expected ExitConfigError for raw --input public->private, got %d; stderr=%s", code, stderr.String())
-		}
-	})
-
-	t.Run("missing or invalid context repo fails closed", func(t *testing.T) {
-		cases := []struct {
-			name    string
-			arg     string
-			metaErr error
-			wantErr string
-		}{
-			{
-				name:    "invalid slug format",
-				arg:     "not-a-slug",
-				wantErr: "invalid --context-repo",
-			},
-			{
-				name:    "cross-owner context repo rejected",
-				arg:     "other-org/repo",
-				wantErr: "must belong to target owner",
-			},
-			{
-				name:    "GitHub lookup failure fails closed",
-				arg:     "acme/missing-repo",
-				metaErr: errors.New("HTTP 404: Not Found"),
-				wantErr: "query context repository",
-			},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				disp := &fakeDispatcher{
-					repoMeta: map[string]domain.RepositoryMetadata{
-						"acme/app": {ID: 100, Visibility: "private", Private: true},
-					},
-					repoMetaErr: map[string]error{},
-				}
-				if tc.metaErr != nil {
-					disp.repoMetaErr[tc.arg] = tc.metaErr
-				}
-				var stdout, stderr bytes.Buffer
-				code := dispatch.RunCLI(context.Background(), []string{
-					"--capability", "audit",
-					"--context-repo", tc.arg,
-				}, dispatch.CommandDeps{
-					Describer:    loader,
-					SlugResolver: fakeSlugResolver{slug: "acme/app"},
-					Dispatcher:   disp,
-					Renderer:     renderer.New(),
-					Stdin:        strings.NewReader(""),
-					Stdout:       &stdout,
-					Stderr:       &stderr,
-					WorkDir:      repoDir,
-				})
-				if code != domain.ExitConfigError {
-					t.Fatalf("expected ExitConfigError, got %d; stderr=%s", code, stderr.String())
-				}
-				if !strings.Contains(stderr.String(), tc.wantErr) {
-					t.Fatalf("stderr = %q, want substring %q", stderr.String(), tc.wantErr)
-				}
-			})
-		}
-	})
-
-	t.Run("preserves custom GitHub Enterprise host on metadata lookups", func(t *testing.T) {
-		disp := &fakeDispatcher{
-			remoteFiles: map[string]string{
-				"automation.json":              `{"schemaVersion":1,"capabilities":{"code-audit":{"enabled":true,"allowedEffects":["read-only"]}}}`,
-				".github/workflows/worker.yml": sampleWorkflowYAML,
-			},
-			repoMeta: map[string]domain.RepositoryMetadata{
-				"ghe.example/acme/app": {ID: 400, Visibility: "private", Private: true},
-				"ghe.example/acme/lib": {ID: 401, Visibility: "private", Private: true},
-			},
-		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"-R", "ghe.example/acme/app",
-			"--capability", "audit",
-			"--context-repo", "acme/lib",
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:       loader,
-			RemoteDescriber: loader,
-			SlugResolver:    fakeSlugResolver{slug: "acme/local"},
-			Dispatcher:      disp,
-			Renderer:        renderer.New(),
-			Stdin:           strings.NewReader(""),
-			Stdout:          &stdout,
-			Stderr:          &stderr,
-			WorkDir:         repoDir,
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
-		if rep.Inputs["context_repo_ids"] != "401" {
-			t.Fatalf("unexpected inputs: %+v", rep.Inputs)
 		}
 	})
 }
@@ -555,10 +516,7 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 		if code != domain.ExitOK {
 			t.Fatalf("multi prefetch-url exit=%d stderr=%s", code, stderr.String())
 		}
-		var rep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rep := decodeDispatchReport(t, stdout.Bytes())
 		want := "https://docs.github.com/en/actions\nhttps://developer.mozilla.org/en-US/docs/Web"
 		if rep.Inputs["prefetch_urls"] != want {
 			t.Fatalf("prefetch_urls = %q, want %q", rep.Inputs["prefetch_urls"], want)
@@ -617,10 +575,7 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 		if code != domain.ExitOK {
 			t.Fatalf("raw --input prefetch_urls normalization exit=%d stderr=%s", code, stderr.String())
 		}
-		var rawRep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &rawRep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		rawRep := decodeDispatchReport(t, stdout.Bytes())
 		if rawRep.Inputs["prefetch_urls"] != want {
 			t.Fatalf("normalized raw prefetch_urls = %q, want %q", rawRep.Inputs["prefetch_urls"], want)
 		}
@@ -646,10 +601,7 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 		if code != domain.ExitOK {
 			t.Fatalf("raw JSON prefetch_urls exit=%d stderr=%s", code, stderr.String())
 		}
-		var jsonArrRep domain.DispatchReport
-		if err := json.Unmarshal(stdout.Bytes(), &jsonArrRep); err != nil {
-			t.Fatalf("invalid JSON: %v", err)
-		}
+		jsonArrRep := decodeDispatchReport(t, stdout.Bytes())
 		if jsonArrRep.Inputs["prefetch_urls"] != want {
 			t.Fatalf("normalized JSON array prefetch_urls = %q, want %q", jsonArrRep.Inputs["prefetch_urls"], want)
 		}

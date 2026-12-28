@@ -39,20 +39,17 @@ func TestRootRouterCommands(t *testing.T) {
 	}
 
 	t.Run("help and version", func(t *testing.T) {
-		code, out, _ := runCmd([]string{"--help"})
-		if code != domain.ExitOK {
-			t.Fatalf("help exit = %d", code)
-		}
-		if !strings.Contains(out, "gh preflight") {
-			t.Fatalf("unexpected help output: %s", out)
-		}
-
-		code, out, _ = runCmd([]string{"--version"})
-		if code != domain.ExitOK {
-			t.Fatalf("version exit = %d", code)
-		}
-		if !strings.Contains(out, "gh-preflight ") {
-			t.Fatalf("unexpected version output: %s", out)
+		for _, tc := range []struct{ flag, want string }{
+			{"--help", "gh preflight"},
+			{"--version", "gh-preflight "},
+		} {
+			code, out, _ := runCmd([]string{tc.flag})
+			if code != domain.ExitOK {
+				t.Fatalf("%s exit = %d", tc.flag, code)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Fatalf("unexpected %s output: %s", tc.flag, out)
+			}
 		}
 	})
 
@@ -82,65 +79,26 @@ func TestRootRouterCommands(t *testing.T) {
 	})
 
 	t.Run("issue and dispatch help via root router", func(t *testing.T) {
-		code, out, errOut := runCmd([]string{"issue", "--help"})
-		if code != domain.ExitOK {
-			t.Fatalf("issue --help exit = %d stderr=%s", code, errOut)
-		}
-		if !strings.Contains(out, "gh preflight issue") {
-			t.Fatalf("unexpected issue help: %s", out)
-		}
-
-		code, out, errOut = runCmd([]string{"dispatch", "--help"})
-		if code != domain.ExitOK {
-			t.Fatalf("dispatch --help exit = %d stderr=%s", code, errOut)
-		}
-		if !strings.Contains(out, "gh preflight dispatch") {
-			t.Fatalf("unexpected dispatch help: %s", out)
-		}
-
-		code, out, errOut = runCmd([]string{"peers", "--help"})
-		if code != domain.ExitOK {
-			t.Fatalf("peers --help exit = %d stderr=%s", code, errOut)
-		}
-		if !strings.Contains(out, "gh preflight peers") {
-			t.Fatalf("unexpected peers help: %s", out)
+		for _, command := range []string{"issue", "dispatch", "peers"} {
+			code, out, errOut := runCmd([]string{command, "--help"})
+			if code != domain.ExitOK {
+				t.Fatalf("%s --help exit = %d stderr=%s", command, code, errOut)
+			}
+			if !strings.Contains(out, "gh preflight "+command) {
+				t.Fatalf("unexpected %s help: %s", command, out)
+			}
 		}
 	})
 
 	t.Run("root -C flag changes working directory for describe, pr scaffold, and rejects invalid dir", func(t *testing.T) {
-		wt := filepath.Join(tmp, "nested", "worktree")
-		if err := os.MkdirAll(filepath.Join(wt, ".github"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(wt, ".github", "PULL_REQUEST_TEMPLATE.md"), []byte("## Summary\n\n## Fix\n\n## Related\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		// Chained -C (matching git -C semantics) with describe.
-		code, out, errOut := runCmd([]string{"-C", "nested", "-C=worktree", "describe", "--json"})
-		if code != domain.ExitOK {
-			t.Fatalf("-C describe exit = %d stderr=%s", code, errOut)
-		}
-		if !strings.Contains(out, `"Fix"`) || !strings.Contains(out, `"Related"`) {
-			t.Fatalf("expected worktree template sections in describe output:\n%s", out)
-		}
-
-		// Attached -C<dir> with pr scaffold.
-		code, out, errOut = runCmd([]string{"-C" + wt, "pr", "scaffold"})
-		if code != domain.ExitOK {
-			t.Fatalf("-C pr scaffold exit = %d stderr=%s", code, errOut)
-		}
-		if !strings.Contains(out, "## Fix") || !strings.Contains(out, "## Related") {
-			t.Fatalf("expected scaffold sections, got:\n%s", out)
-		}
-
-		// Nonexistent -C directory fails fast with ExitConfigError.
-		code, _, errOut = runCmd([]string{"-C", filepath.Join(tmp, "does-not-exist"), "describe"})
-		if code != domain.ExitConfigError {
-			t.Fatalf("invalid -C exit = %d, want %d (stderr=%s)", code, domain.ExitConfigError, errOut)
-		}
+		testRootWorkDir(t, tmp, runCmd)
 	})
 
+	testRootEnvironment(t, tmp, isolatedEnv)
+}
+
+func testRootEnvironment(t *testing.T, tmp string, isolatedEnv func(map[string]string) func(string) string) {
+	t.Helper()
 	t.Run("GH_PREFLIGHT_TRUST_REPO_PROVIDERS env honored consistently in describe", func(t *testing.T) {
 		repoDir := t.TempDir()
 		preflight := `{"schemaVersion":"preflight.provider.v1","providers":[{"id":"repo-demo","command":["true"],"matchGlobs":["**/*"]}]}`
@@ -210,6 +168,41 @@ func TestRootRouterCommands(t *testing.T) {
 			t.Fatalf("expected explicit --jobs 2 to override GH_PREFLIGHT_JOBS, got exit=%d stderr=%s", code, errOverride.String())
 		}
 	})
+}
+
+func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, string, string)) {
+	t.Helper()
+	wt := filepath.Join(tmp, "nested", "worktree")
+	if err := os.MkdirAll(filepath.Join(wt, ".github"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".github", "PULL_REQUEST_TEMPLATE.md"), []byte("## Summary\n\n## Fix\n\n## Related\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Chained -C (matching git -C semantics) with describe.
+	code, out, errOut := runCmd([]string{"-C", "nested", "-C=worktree", "describe", "--json"})
+	if code != domain.ExitOK {
+		t.Fatalf("-C describe exit = %d stderr=%s", code, errOut)
+	}
+	if !strings.Contains(out, `"Fix"`) || !strings.Contains(out, `"Related"`) {
+		t.Fatalf("expected worktree template sections in describe output:\n%s", out)
+	}
+
+	// Attached -C<dir> with pr scaffold.
+	code, out, errOut = runCmd([]string{"-C" + wt, "pr", "scaffold"})
+	if code != domain.ExitOK {
+		t.Fatalf("-C pr scaffold exit = %d stderr=%s", code, errOut)
+	}
+	if !strings.Contains(out, "## Fix") || !strings.Contains(out, "## Related") {
+		t.Fatalf("expected scaffold sections, got:\n%s", out)
+	}
+
+	// Nonexistent -C directory fails fast with ExitConfigError.
+	code, _, errOut = runCmd([]string{"-C", filepath.Join(tmp, "does-not-exist"), "describe"})
+	if code != domain.ExitConfigError {
+		t.Fatalf("invalid -C exit = %d, want %d (stderr=%s)", code, domain.ExitConfigError, errOut)
+	}
 }
 
 func assertStaticAnalysisProviders(t *testing.T, output string) {

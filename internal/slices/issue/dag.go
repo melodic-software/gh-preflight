@@ -44,6 +44,42 @@ func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic)
 		}
 	}
 
+	itemsByID, diags := indexPlanItems(plan)
+	if len(diags) > 0 {
+		domain.SortDiagnostics(diags)
+		return OrderedPlan{}, diags
+	}
+
+	// Pass 2: parse parent and blocked_by references and build dependency edges (dep -> dependent).
+	depsOf := make(map[string][]string, len(itemsByID))
+	dependents := make(map[string][]string, len(itemsByID))
+	inDegree := make(map[string]int, len(itemsByID))
+	for id := range itemsByID {
+		inDegree[id] = 0
+	}
+
+	addEdge := func(depID string, targetID string) {
+		for _, existing := range depsOf[targetID] {
+			if existing == depID {
+				return
+			}
+		}
+		depsOf[targetID] = append(depsOf[targetID], depID)
+		dependents[depID] = append(dependents[depID], targetID)
+		inDegree[targetID]++
+	}
+
+	diags = resolveDependencies(plan, itemsByID, addEdge)
+
+	if len(diags) > 0 {
+		domain.SortDiagnostics(diags)
+		return OrderedPlan{}, diags
+	}
+
+	return orderPlan(itemsByID, inDegree, dependents, depsOf)
+}
+
+func indexPlanItems(plan domain.IssueTreePlan) (map[string]PlannedTreeItem, []domain.Diagnostic) {
 	var diags []domain.Diagnostic
 	itemsByID := make(map[string]PlannedTreeItem, len(plan.Items))
 
@@ -76,30 +112,11 @@ func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic)
 			InputIndex: idx,
 		}
 	}
-	if len(diags) > 0 {
-		domain.SortDiagnostics(diags)
-		return OrderedPlan{}, diags
-	}
+	return itemsByID, diags
+}
 
-	// Pass 2: parse parent and blocked_by references and build dependency edges (dep -> dependent).
-	depsOf := make(map[string][]string, len(itemsByID))
-	dependents := make(map[string][]string, len(itemsByID))
-	inDegree := make(map[string]int, len(itemsByID))
-	for id := range itemsByID {
-		inDegree[id] = 0
-	}
-
-	addEdge := func(depID string, targetID string) {
-		for _, existing := range depsOf[targetID] {
-			if existing == depID {
-				return
-			}
-		}
-		depsOf[targetID] = append(depsOf[targetID], depID)
-		dependents[depID] = append(dependents[depID], targetID)
-		inDegree[targetID]++
-	}
-
+func resolveDependencies(plan domain.IssueTreePlan, itemsByID map[string]PlannedTreeItem, addEdge func(string, string)) []domain.Diagnostic {
+	var diags []domain.Diagnostic
 	for _, raw := range plan.Items {
 		id := strings.TrimSpace(raw.ID)
 		planned := itemsByID[id]
@@ -165,12 +182,10 @@ func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic)
 
 		itemsByID[id] = planned
 	}
+	return diags
+}
 
-	if len(diags) > 0 {
-		domain.SortDiagnostics(diags)
-		return OrderedPlan{}, diags
-	}
-
+func orderPlan(itemsByID map[string]PlannedTreeItem, inDegree map[string]int, dependents, depsOf map[string][]string) (OrderedPlan, []domain.Diagnostic) {
 	// Pass 3: deterministic Kahn's topological sort (tie-broken by original plan input order).
 	ready := make([]string, 0, len(itemsByID))
 	for id, deg := range inDegree {
@@ -206,14 +221,13 @@ func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic)
 		if len(cyclePath) > 0 {
 			msg = fmt.Sprintf("Dependency cycle detected: %s.", strings.Join(cyclePath, " -> "))
 		}
-		diags = append(diags, domain.Diagnostic{
+		return OrderedPlan{}, []domain.Diagnostic{{
 			CheckID:     CheckID,
 			Rule:        RuleDependencyCycle,
 			Severity:    domain.SeverityError,
 			Message:     msg,
 			Remediation: "Break the cycle so `parent` and `blocked_by` edges form a DAG.",
-		})
-		return OrderedPlan{}, diags
+		}}
 	}
 
 	return OrderedPlan{

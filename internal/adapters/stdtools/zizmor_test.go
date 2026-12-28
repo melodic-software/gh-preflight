@@ -192,6 +192,15 @@ exit 0
 		t.Fatalf("expected normalized temp config path, got %q", usedPath)
 	}
 
+	assertNormalizedConfig(t, recordedConfigBodyFile)
+
+	if _, statErr := os.Stat(usedPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected temp config %q to be removed after Run(), statErr=%v", usedPath, statErr)
+	}
+}
+
+func assertNormalizedConfig(t *testing.T, recordedConfigBodyFile string) {
+	t.Helper()
 	usedBodyBytes, err := os.ReadFile(recordedConfigBodyFile)
 	if err != nil {
 		t.Fatalf("read recorded config body: %v", err)
@@ -206,10 +215,6 @@ exit 0
 
 	if !strings.Contains(usedBody, "own-exception.yml") {
 		t.Fatalf("expected the exceptions in .github/zizmor-local.yaml to apply:\n%s", usedBody)
-	}
-
-	if _, statErr := os.Stat(usedPath); !os.IsNotExist(statErr) {
-		t.Fatalf("expected temp config %q to be removed after Run(), statErr=%v", usedPath, statErr)
 	}
 }
 

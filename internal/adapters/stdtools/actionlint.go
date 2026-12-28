@@ -1,6 +1,7 @@
 package stdtools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -139,8 +140,5 @@ func ParseActionlintJSON(stdout string) ([]domain.Diagnostic, bool) {
 }
 
 func (p *ActionlintProvider) binaryName() string {
-	if p.Binary != "" {
-		return p.Binary
-	}
-	return "actionlint"
+	return cmp.Or(p.Binary, "actionlint")
 }

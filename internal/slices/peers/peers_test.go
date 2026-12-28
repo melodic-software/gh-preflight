@@ -192,7 +192,26 @@ func TestPeersOverlapSignalsFailOnOverlapAndUnverifiedDegradation(t *testing.T) 
 		t.Fatalf("expected merged related repos batch, got %v", remote.lastRepos)
 	}
 
-	out := stdout.String()
+	assertOverlapOutput(t, stdout.String())
+
+	// Opt-in --fail-on-overlap exits 1.
+	stdout.Reset()
+	stderr.Reset()
+	code = peers.RunCLI(context.Background(), []string{"--fail-on-overlap", "--json"}, deps)
+	if code != domain.ExitFindings {
+		t.Fatalf("--fail-on-overlap exit = %d, want %d", code, domain.ExitFindings)
+	}
+	var parsed domain.PeersReport
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid JSON output: %v\n%s", err, stdout.String())
+	}
+	if !parsed.OverlapDetected || parsed.Freshness == nil || !parsed.Freshness.StaleOriginRef || len(parsed.Unverified) != 1 {
+		t.Fatalf("unexpected parsed JSON report: %+v", parsed)
+	}
+}
+
+func assertOverlapOutput(t *testing.T, out string) {
+	t.Helper()
 	firstLine := strings.SplitN(out, "\n", 2)[0]
 	for _, wantSub := range []string{
 		"Peer overlap: FOUND",
@@ -212,21 +231,6 @@ func TestPeersOverlapSignalsFailOnOverlapAndUnverifiedDegradation(t *testing.T) 
 	}
 	if !strings.Contains(out, "git -C /srv/repos/demo fetch origin") {
 		t.Errorf("expected A2 fetch remediation in output:\n%s", out)
-	}
-
-	// Opt-in --fail-on-overlap exits 1.
-	stdout.Reset()
-	stderr.Reset()
-	code = peers.RunCLI(context.Background(), []string{"--fail-on-overlap", "--json"}, deps)
-	if code != domain.ExitFindings {
-		t.Fatalf("--fail-on-overlap exit = %d, want %d", code, domain.ExitFindings)
-	}
-	var parsed domain.PeersReport
-	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
-		t.Fatalf("invalid JSON output: %v\n%s", err, stdout.String())
-	}
-	if !parsed.OverlapDetected || parsed.Freshness == nil || !parsed.Freshness.StaleOriginRef || len(parsed.Unverified) != 1 {
-		t.Fatalf("unexpected parsed JSON report: %+v", parsed)
 	}
 }
 
