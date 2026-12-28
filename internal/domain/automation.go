@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -112,6 +113,38 @@ type AutomationRunChecksPolicy struct {
 	EditorconfigExclude string `json:"editorconfigExclude,omitempty"`
 	Shellcheck          *bool  `json:"shellcheck,omitempty"`
 	Shfmt               *bool  `json:"shfmt,omitempty"`
+	Yamllint            *bool  `json:"yamllint,omitempty"`
+	YamllintMode        string `json:"yamllintMode,omitempty"`
+	Tombi               *bool  `json:"tombi,omitempty"`
+	TombiMode           string `json:"tombiMode,omitempty"`
+	Hadolint            *bool  `json:"hadolint,omitempty"`
+	HadolintMode        string `json:"hadolintMode,omitempty"`
+}
+
+const (
+	YamllintCheckID        = "yamllint"
+	TombiCheckID           = "tombi"
+	HadolintCheckID        = "hadolint"
+	StaticAnalysisAdvisory = "advisory"
+	YamllintConfigFile     = ".yamllint.yaml"
+	HadolintConfigFile     = ".hadolint.yaml"
+	StandardsDirEnv        = "STANDARDS_DIR"
+)
+
+type StaticAnalysisExclusion struct {
+	Glob string `json:"glob"`
+	Rule string `json:"rule,omitempty"`
+}
+
+type StaticAnalysisToolPolicy struct {
+	Enabled *bool                     `json:"enabled,omitempty"`
+	Mode    string                    `json:"mode,omitempty"`
+	Exclude []StaticAnalysisExclusion `json:"exclude,omitempty"`
+}
+
+type StaticAnalysisPolicy struct {
+	Mode  string                              `json:"mode,omitempty"`
+	Tools map[string]StaticAnalysisToolPolicy `json:"tools,omitempty"`
 }
 
 // AutomationChecksPolicy captures local repo-parity check metadata from automation.json.
@@ -120,6 +153,33 @@ type AutomationChecksPolicy struct {
 	PrePrCommand        string                     `json:"prePrCommand,omitempty"`
 	AffectedTestCommand string                     `json:"affectedTestCommand,omitempty"`
 	RunChecks           *AutomationRunChecksPolicy `json:"runChecks,omitempty"`
+	StaticAnalysis      *StaticAnalysisPolicy      `json:"staticAnalysis,omitempty"`
+}
+
+func (c *AutomationChecksPolicy) StaticAnalysisTool(id string) StaticAnalysisToolPolicy {
+	var tool StaticAnalysisToolPolicy
+	if c == nil {
+		return tool
+	}
+	if s := c.StaticAnalysis; s != nil {
+		tool = s.Tools[id]
+		tool.Mode = cmp.Or(tool.Mode, s.Mode)
+	}
+	if r := c.RunChecks; r != nil {
+		var enabled *bool
+		var mode string
+		switch id {
+		case YamllintCheckID:
+			enabled, mode = r.Yamllint, r.YamllintMode
+		case TombiCheckID:
+			enabled, mode = r.Tombi, r.TombiMode
+		case HadolintCheckID:
+			enabled, mode = r.Hadolint, r.HadolintMode
+		}
+		tool.Enabled = cmp.Or(enabled, tool.Enabled)
+		tool.Mode = cmp.Or(mode, tool.Mode)
+	}
+	return tool
 }
 
 // AutomationConfig captures capability readiness and workflow policies parsed from automation.json.

@@ -64,6 +64,7 @@ func TestRootRouterCommands(t *testing.T) {
 		if !strings.Contains(out, `"schemaVersion": "gh-preflight.v1"`) {
 			t.Fatalf("unexpected describe output: %s", out)
 		}
+		assertStaticAnalysisProviders(t, out)
 	})
 
 	t.Run("pr validation via root router", func(t *testing.T) {
@@ -209,6 +210,15 @@ func TestRootRouterCommands(t *testing.T) {
 			t.Fatalf("expected explicit --jobs 2 to override GH_PREFLIGHT_JOBS, got exit=%d stderr=%s", code, errOverride.String())
 		}
 	})
+}
+
+func assertStaticAnalysisProviders(t *testing.T, output string) {
+	t.Helper()
+	for _, id := range []string{"yamllint", "tombi", "hadolint"} {
+		if !strings.Contains(output, `"id": "`+id+`"`) {
+			t.Errorf("describe missing built-in %s", id)
+		}
+	}
 }
 
 func TestRunningServiceRulesAreCheckedOnlyWhenConfigured(t *testing.T) {

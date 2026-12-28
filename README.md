@@ -100,9 +100,14 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `typos`: Spell-checks changed files with `typos`, skipping binary files and what the `typos` config excludes.
 - `shellcheck`: Lints changed `*.sh`/`*.bash` scripts with `shellcheck`.
 - `shfmt`: Checks changed `*.sh`/`*.bash` script formatting in read-only diff mode with `shfmt` (respecting `.editorconfig`).
+- `yamllint` checks `*.yaml` and `*.yml` against [shared rules](#configuration--external-providers-preflightproviderv1).
+- `tombi` lints `*.toml` offline. It reads root configuration files through stdin so they cannot exclude themselves.
+- `hadolint` checks `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` and `*.dockerfile` against [shared rules](#configuration--external-providers-preflightproviderv1).
 - `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
 - `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
 - `running-service-rules`: Validates a configuration file with the rules that the service reading it uses now. It is off until `runningServiceRules` is set in the [user config](#configuration--external-providers-preflightproviderv1).
+
+For `yamllint`, `tombi` and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode` and `exclude` (entries with `glob`, `reason` and an optional `rule`). An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. Advisory findings are warnings. Other findings block locally. CI handles comparisons with the base branch.
 
 Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent checks (precedence: `--jobs` > `GH_PREFLIGHT_JOBS` > bounded default `min(CPU, 6)`, minimum `1`).
 
@@ -200,6 +205,7 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 
 `checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository.
 
+- `yamllint` and `hadolint` require shared rules. Set their policy paths explicitly or set `STANDARDS_DIR` to a directory containing `.yamllint.yaml` and `.hadolint.yaml`. If the variable is unset, the checks look in the configured `prContractPolicy` checkout. They never discover policy files in the repository being checked.
 - `markdownlint` uses `markdownlint-cli2 --config` to load a base before repository settings. Without an explicit policy, a repository with a `.markdownlint-cli2.jsonc` overlay inherits the file of the same name at the root of the configured `prContractPolicy` checkout. With a base, `--no-globs` keeps the check scoped to the selected files.
 - `zizmor`: a repository's own `.github/zizmor.yaml` is laid over it: its values win, and its `ignore` entries are added.
 - `typos`: it is passed as [`typos --config`](https://github.com/crate-ci/typos/blob/master/docs/reference.md#sources), which `typos` lays over the repository's own config: the named file's values win, and words and `extend-exclude` entries of both apply.
