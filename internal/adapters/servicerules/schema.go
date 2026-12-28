@@ -3,6 +3,7 @@ package servicerules
 import (
 	"errors"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/dlclark/regexp2"
@@ -18,7 +19,7 @@ func (files directoryLoader) Load(address string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	content, found := files[strings.TrimPrefix(location.Path, "/")]
+	content, found := files[path.Base(location.Path)]
 	if !found {
 		return nil, errors.New("no such file")
 	}
@@ -28,7 +29,7 @@ func (files directoryLoader) Load(address string) (any, error) {
 func compileSchema(files map[string]string, name string) (*jsonschema.Schema, error) {
 	compiler := jsonschema.NewCompiler()
 	compiler.UseRegexpEngine(compileECMAScriptPattern)
-	compiler.UseLoader(jsonschema.SchemeURLLoader{directoryScheme: directoryLoader(files)})
+	compiler.UseLoader(directoryLoader(files))
 	root := url.URL{Scheme: directoryScheme, Path: "/" + name}
 	return compiler.Compile(root.String())
 }

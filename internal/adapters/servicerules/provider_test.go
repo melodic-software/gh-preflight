@@ -159,6 +159,19 @@ func TestSettingsAreHeldToTheRulesOfTheRunningService(t *testing.T) {
 	}
 }
 
+func TestRulesThatDeclareTheirOwnAddressStillFindTheirSiblings(t *testing.T) {
+	const declaredAddress = `{"$id": "https://rules.example/v1/` + schemaName + `",`
+	provider := providerFor(t, serviceAnswering(t, contractBody), `{"version":1,"jobs":{"nightly":{}}}`)
+	provider.reader = publishedRules{runningCommit: {
+		schemaName:         strings.Replace(runningSchema, "{", declaredAddress, 1),
+		"jobs.schema.json": jobsSchema,
+	}}
+	findings := run(t, provider)
+	if len(findings) != 1 || findings[0].Rule != ruleUnknownSetting {
+		t.Fatalf("findings = %+v, want the unknown setting", findings)
+	}
+}
+
 func TestUnansweredQuestionWarnsAndPasses(t *testing.T) {
 	const settings = `{"version":1,"setup":{}}`
 	const nothingListens = "http://127.0.0.1:1"
