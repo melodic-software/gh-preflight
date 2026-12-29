@@ -18,7 +18,7 @@ The rules that a deployed service applies now to a configuration file it reads. 
 
 The repository concern areas that a check provider inspects, such as workflows, code, docs, formatting, config, or security. Distinct from CLI subcommands that invoke checks.
 
-Avoid: listing CLI subcommands as surfaces.
+Avoid: listing CLI subcommands as surfaces; declare CLI participation as commands.
 
 ## Unverified
 
