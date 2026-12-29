@@ -17,7 +17,7 @@ const (
 	shfmtDefaultBin  = "shfmt"
 	shfmtFormatRule  = "shfmt-format"
 	shfmtSyntaxRule  = "shfmt-syntax"
-	shfmtRemediation = "Install shfmt on PATH to check shell script formatting."
+	shfmtRemediation = "Install shfmt to check shell script formatting: mise use -g shfmt"
 )
 
 var (

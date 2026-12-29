@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,8 @@ const (
 	tokenRepoRoot    = "${REPO_ROOT}"
 	tokenBaseRef     = "${BASE_REF}"
 
-	envBaseRef = "GH_PREFLIGHT_BASE_REF"
+	envBaseRef       = "GH_PREFLIGHT_BASE_REF"
+	envConfiguredDir = "GH_PREFLIGHT_CONFIGURED_PROVIDER_DIR"
 )
 
 type wireResponse struct {
@@ -149,7 +151,7 @@ func (p *Provider) Run(ctx context.Context, matchedFiles []string, repoCtx domai
 	if repoCtx.RepoRoot != "" {
 		cmd.Dir = repoCtx.RepoRoot
 	}
-	if env := buildSubprocessEnv(repoCtx.Env, repoCtx.BaseRef); len(env) > 0 {
+	if env := p.subprocessEnv(repoCtx); len(env) > 0 {
 		cmd.Env = env
 	}
 
@@ -302,30 +304,22 @@ func resolveExecutable(executable string, repoRoot string) string {
 	return executable
 }
 
-func buildSubprocessEnv(baseEnv []string, baseRef string) []string {
-	trimmedRef := strings.TrimSpace(baseRef)
-	if trimmedRef == "" {
-		if len(baseEnv) == 0 {
-			return nil
-		}
-		out := make([]string, len(baseEnv))
-		copy(out, baseEnv)
-		return out
+func (p *Provider) subprocessEnv(repoCtx domain.RepoContext) []string {
+	env := append([]string(nil), repoCtx.Env...)
+	env = setEnv(env, envBaseRef, strings.TrimSpace(repoCtx.BaseRef))
+	return setEnv(env, envConfiguredDir, p.spec.ConfiguredDir)
+}
+
+func setEnv(env []string, key string, value string) []string {
+	if value == "" {
+		return env
 	}
-	source := baseEnv
-	if len(source) == 0 {
-		source = os.Environ()
+	if len(env) == 0 {
+		env = os.Environ()
 	}
-	prefix := envBaseRef + "="
-	out := make([]string, 0, len(source)+1)
-	for _, kv := range source {
-		if strings.HasPrefix(kv, prefix) {
-			continue
-		}
-		out = append(out, kv)
-	}
-	out = append(out, prefix+trimmedRef)
-	return out
+	prefix := key + "="
+	env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, prefix) })
+	return append(env, prefix+value)
 }
 
 func expandSlice(items []string, providerDir string, repoRoot string, baseRef string) []string {

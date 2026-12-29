@@ -15,7 +15,7 @@ import (
 
 const (
 	markdownlintDefaultBin  = "markdownlint-cli2"
-	markdownlintRemediation = "Install markdownlint-cli2 on PATH to lint Markdown files."
+	markdownlintRemediation = "Install markdownlint-cli2 to lint Markdown files: mise use -g markdownlint-cli2"
 )
 
 var (

@@ -19,7 +19,7 @@ import (
 const (
 	// ZizmorCheckID identifies the zizmor check, for example in checkPolicies.
 	ZizmorCheckID     = "zizmor"
-	zizmorRemediation = "Install zizmor on PATH to run offline GitHub Actions security audits."
+	zizmorRemediation = "Install zizmor to run offline GitHub Actions security audits: mise use -g zizmor"
 )
 
 var (

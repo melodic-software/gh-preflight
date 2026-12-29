@@ -112,9 +112,9 @@ Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent c
 
 Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for a 3-second local hook budget) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
 
-Exit codes: `0` nothing blocks, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but an external provider timed out.
+Exit codes: `0` nothing blocks, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but a check did not run.
 
-An external provider that exceeds its `timeoutSeconds` is `unverified`: neither a pass nor a finding. In `--json` output, `ok` is `false`, and that check's entry in `results` has `"status": "unverified"`, a `reason` and a `remediation`. The built-in `running-service-rules` check is different: without an answer it [warns and passes](#configuration--external-providers-preflightproviderv1).
+A check is `unverified` when a changed file needs it and its tool is missing, or when an external provider exceeds its `timeoutSeconds`: neither a pass nor a finding. A missing tool that no changed file needs changes nothing. In `--json` output, `ok` is `false`, and that check's entry in `results` has `"status": "unverified"`, a `reason` and a `remediation`. The built-in `running-service-rules` check is different: without an answer it [warns and passes](#configuration--external-providers-preflightproviderv1).
 
 ### `gh preflight pr create`
 
@@ -204,6 +204,8 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
 }
 ```
 
+**One set of rules with the commit hooks:** when [Lefthook](https://lefthook.dev/configuration/remotes/) keeps a checkout of the repository that holds a `providerManifests` file, the command reads that file and everything it names from the checkout, so hooks and preflight apply the same version. The named clone stays the fallback, and `gh preflight describe` shows which file is in use. If the last fetch is more than a day old, `check` and `pr create` first run `lefthook install`, which fetches it again. Providers get the folder of the configured manifest in `GH_PREFLIGHT_CONFIGURED_PROVIDER_DIR`, for example to find installed packages.
+
 Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
 
 `checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository.
@@ -280,7 +282,7 @@ The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Cha
   }
   ```
 
-- Exit `0`: clean or advisory diagnostics; exit `1`: blocking findings; exit `2` or invalid payload: fail-closed provider error. A provider that exceeds `timeoutSeconds` is reported as `unverified`, not as a finding.
+- Exit `0`: clean or advisory diagnostics; exit `1`: blocking findings; exit `2` or invalid payload: fail-closed provider error. A provider that is not installed or exceeds `timeoutSeconds` is reported as `unverified`, not as a finding.
 
 **Security boundary:** External providers declared in user config or `GH_PREFLIGHT_PROVIDERS` are trusted. External providers declared inside a repository's `.preflight.json` are **never executed** unless the repository is listed in `trustedRepos`, `--trust-repo-providers` is passed, or `GH_PREFLIGHT_TRUST_REPO_PROVIDERS` is set to a truthy value (`1`, `true`, or `yes`) — honored consistently across `describe`, `check`, and `pr create` (failing closed with a diagnostic explaining why). Untrusted repository `.preflight.json` `disabledChecks` entries also cannot silently disable user-config or `GH_PREFLIGHT_PROVIDERS` providers (failing closed while keeping those providers active).
 

@@ -13,7 +13,7 @@ import (
 
 const (
 	astGrepCheckID     = "ast-grep"
-	astGrepRemediation = "Install ast-grep (`ast-grep` or `sg`) on PATH to run structural code checks."
+	astGrepRemediation = "Install ast-grep (`ast-grep` or `sg`) to run structural code checks: mise use -g ast-grep"
 )
 
 var (

@@ -46,8 +46,9 @@ var (
 // Loader implements domain.ContractDescriber by layering repository files,
 // templates, optional automation.json, user config, and env provider manifests.
 type Loader struct {
-	UserConfigPath string
-	EnvLookup      func(string) string
+	UserConfigPath      string
+	EnvLookup           func(string) string
+	RefreshHookCheckout bool
 }
 
 // NewLoader creates a Loader using standard OS environment and XDG user config paths.
@@ -163,7 +164,7 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 		resolvedRoot = resolved
 	}
 
-	envCfg, err := l.loadEnvironment(true)
+	envCfg, err := l.loadEnvironment(resolvedRoot, true)
 	if err != nil {
 		return domain.PreflightConfig{}, err
 	}
@@ -284,9 +285,9 @@ func layerRepoPreflight(repoRoot string, cfg *domain.PreflightConfig) error {
 	return nil
 }
 
-func (l *Loader) loadEnvironment(includeEnvProviders bool) (loadedEnvironment, error) {
+func (l *Loader) loadEnvironment(repoRoot string, includeEnvProviders bool) (loadedEnvironment, error) {
 	var envCfg loadedEnvironment
-	if err := l.readUserConfig(&envCfg); err != nil {
+	if err := l.readUserConfig(repoRoot, &envCfg); err != nil {
 		return loadedEnvironment{}, err
 	}
 	if includeEnvProviders {
@@ -369,7 +370,7 @@ func (l *Loader) parseUserConfig() (userCfg userConfigFile, source string, err e
 	return userCfg, configPath, nil
 }
 
-func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
+func (l *Loader) readUserConfig(repoRoot string, envCfg *loadedEnvironment) error {
 	userCfg, configPath, err := l.parseUserConfig()
 	if err != nil || configPath == "" {
 		return err
@@ -401,7 +402,7 @@ func (l *Loader) readUserConfig(envCfg *loadedEnvironment) error {
 	}
 	envCfg.applyPeerSettings(userCfg)
 
-	if err := envCfg.loadUserManifests(userCfg, configDir); err != nil {
+	if err := l.loadUserManifests(envCfg, userCfg, manifestScope{RepoRoot: repoRoot, ConfigDir: configDir}); err != nil {
 		return err
 	}
 
@@ -437,12 +438,24 @@ func (envCfg *loadedEnvironment) applyServiceRules(rules *domain.RunningServiceR
 	return nil
 }
 
-func (envCfg *loadedEnvironment) loadUserManifests(userCfg userConfigFile, configDir string) error {
+type manifestScope struct {
+	RepoRoot  string
+	ConfigDir string
+}
+
+func (l *Loader) loadUserManifests(envCfg *loadedEnvironment, userCfg userConfigFile, scope manifestScope) error {
+	configDir := scope.ConfigDir
 	for _, manifestPath := range userCfg.ProviderManifests {
-		expanded := resolveRelativePath(configDir, manifestPath)
+		configured := resolveRelativePath(configDir, manifestPath)
+		expanded := l.preferHookCheckout(scope.RepoRoot, configured)
 		loaded, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
 		if err != nil {
 			return err
+		}
+		if expanded != configured {
+			for i := range loaded.Providers {
+				loaded.Providers[i].ConfiguredDir = filepath.Dir(configured)
+			}
 		}
 		envCfg.ExternalProviders = append(envCfg.ExternalProviders, loaded.Providers...)
 		envCfg.ConfigSources = append(envCfg.ConfigSources, expanded)

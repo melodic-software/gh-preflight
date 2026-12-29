@@ -14,7 +14,7 @@ import (
 
 const (
 	ActionlintCheckID     = "actionlint"
-	actionlintRemediation = "Install actionlint on PATH to lint GitHub Actions workflows."
+	actionlintRemediation = "Install actionlint to lint GitHub Actions workflows: mise use -g actionlint"
 )
 
 var (

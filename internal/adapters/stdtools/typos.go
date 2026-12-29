@@ -18,7 +18,7 @@ const (
 	typosDefaultBin  = "typos"
 	typosRuleTypo    = "spelling"
 	typosTypeTypo    = "typo"
-	typosRemediation = "Install typos (`cargo install typos-cli` or package manager) to spell-check changed files."
+	typosRemediation = "Install typos to spell-check changed files: mise use -g typos"
 )
 
 var typosGlobs = []string{"**/*"}

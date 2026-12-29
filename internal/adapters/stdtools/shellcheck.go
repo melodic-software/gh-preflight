@@ -15,7 +15,7 @@ import (
 const (
 	ShellCheckCheckID     = "shellcheck"
 	shellcheckDefaultBin  = "shellcheck"
-	shellcheckRemediation = "Install shellcheck on PATH to lint shell scripts."
+	shellcheckRemediation = "Install shellcheck to lint shell scripts: mise use -g shellcheck"
 )
 
 var shellcheckConfigCandidates = []string{".shellcheckrc", "shellcheckrc"}

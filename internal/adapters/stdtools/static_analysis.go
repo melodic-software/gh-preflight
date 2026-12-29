@@ -56,7 +56,7 @@ type StaticAnalysisProvider struct {
 }
 
 func (p *StaticAnalysisProvider) installHint() string {
-	return fmt.Sprintf("Install %s on PATH to run this check.", p.id)
+	return fmt.Sprintf("Install %s to run this check: mise use -g %s", p.id, p.id)
 }
 
 func (p *StaticAnalysisProvider) Probe(_ context.Context, repo domain.RepoContext) domain.CapabilityProbe {

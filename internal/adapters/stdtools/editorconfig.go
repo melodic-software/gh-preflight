@@ -18,7 +18,7 @@ const (
 	editorconfigAliasBin    = "ec"
 	editorconfigFileName    = ".editorconfig"
 	editorconfigRule        = "editorconfig-violation"
-	editorconfigRemediation = "Install editorconfig-checker on PATH to verify .editorconfig compliance."
+	editorconfigRemediation = "Install editorconfig-checker to verify .editorconfig compliance: mise use -g editorconfig-checker"
 )
 
 var (
