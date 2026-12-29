@@ -16,7 +16,7 @@ A `gh preflight` subcommand, such as `describe`, `check`, or `pr`, that a check 
 
 ## Profile
 
-A check execution depth tier: `fast` for sub-3-second local hooks and `pr create`, `full` for comprehensive pre-PR and CI runs.
+A check execution depth tier: `fast` for local hooks, which have little time, and `pr create`, `full` for comprehensive pre-PR and CI runs.
 
 ## Running Service Rules
 

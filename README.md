@@ -94,7 +94,7 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `actionlint`: Lints `.github/workflows/*.{yml,yaml}` with `actionlint`.
 - `zizmor`: Runs `zizmor --offline` security audits on GitHub Actions workflow/action/dependabot files.
 - `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
-- `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer` to keep `fast` hooks within the 3-second local budget).
+- `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer`, because it is too slow for local hooks).
 - `typos`: Spell-checks changed files with `typos`, skipping binary files and what the `typos` config excludes.
 - `shellcheck`: Lints changed shell scripts with `shellcheck`: `*.sh`, `*.bash`, and files without an extension whose first line names `sh`, `bash` or `dash`.
 - `shfmt`: Checks the formatting of the same shell scripts in read-only diff mode with `shfmt` (respecting `.editorconfig`).
@@ -110,7 +110,7 @@ For `yamllint`, `tombi` and `hadolint`, `automation.json` can set `checks.static
 
 Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent checks (precedence: `--jobs` > `GH_PREFLIGHT_JOBS` > bounded default `min(CPU, 6)`, minimum `1`).
 
-Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for a 3-second local hook budget) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
+Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for 3 seconds) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
 
 Exit codes: `0` nothing blocks, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but an external provider timed out.
 
