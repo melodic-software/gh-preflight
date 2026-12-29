@@ -28,6 +28,7 @@ var (
 // ShfmtProvider checks shell script formatting in read-only diff mode via `shfmt -d`,
 // omitting printer flags so repository `.editorconfig` formatting rules apply.
 type ShfmtProvider struct {
+	presentFiles
 	Binary   string
 	RepoRoot string
 }
@@ -77,7 +78,7 @@ func (p *ShfmtProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 			Remediation: shfmtRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

@@ -38,6 +38,7 @@ var (
 
 // ZizmorProvider runs offline GitHub Actions security audits via `zizmor --offline`.
 type ZizmorProvider struct {
+	presentFiles
 	Binary         string
 	BaselineConfig string
 }
@@ -110,7 +111,7 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 			Remediation: zizmorRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

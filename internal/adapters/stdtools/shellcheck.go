@@ -22,6 +22,7 @@ var shellcheckConfigCandidates = []string{".shellcheckrc", "shellcheckrc"}
 
 // ShellCheckProvider lints shell scripts via `shellcheck --format=json1`.
 type ShellCheckProvider struct {
+	presentFiles
 	Binary     string
 	PolicyPath string
 	RepoRoot   string
@@ -81,7 +82,7 @@ func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, rep
 			Remediation: shellcheckRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

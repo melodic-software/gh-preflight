@@ -10,14 +10,13 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
 const (
 	hookCheckoutsPath     = "info/lefthook-remotes"
 	hookCheckoutMaxAge    = 24 * time.Hour
 	hookRefreshTimeout    = 10 * time.Second
+	hookRefreshWaitDelay  = 200 * time.Millisecond
 	branchRefPrefix       = "refs/heads/"
 	remoteHeadPath        = "refs/remotes/origin/HEAD"
 	remoteHeadPrefix      = "ref: refs/remotes/origin/"
@@ -26,6 +25,9 @@ const (
 )
 
 var (
+	// Why: this decides whose code runs, so an address that Git and a lenient parser could read differently must not match.
+	hostedRepositoryRegex = regexp.MustCompile(`^(?:https://|ssh://git@|git@)([a-z0-9.-]+)[/:]([a-z0-9._-]+/[a-z0-9._-]+?)(?:\.git)?/?$`)
+
 	originRegex      = regexp.MustCompile(`(?m)^\[remote "origin"\]([^\[]*)`)
 	originURLRegex   = regexp.MustCompile(`(?m)^[ \t]*url[ \t]*=[ \t]*(\S+)`)
 	originFetchRegex = regexp.MustCompile(`(?m)^[ \t]*fetch[ \t]*=[ \t]*\+?([^:\s]+):`)
@@ -77,11 +79,24 @@ func findHookCheckout(repoRoot string, want gitOrigin) string {
 	for _, entry := range entries {
 		checkout := filepath.Join(parent, entry.Name())
 		origin := readOrigin(checkout)
-		if origin.FetchRef == want.FetchRef && domain.RepoSlugsMatch(want.URL, origin.URL) {
+		if origin.FetchRef == want.FetchRef && isSameHostedRepository(want.URL, origin.URL) {
 			return checkout
 		}
 	}
 	return ""
+}
+
+func isSameHostedRepository(first string, second string) bool {
+	repository := hostedRepository(first)
+	return repository != "" && repository == hostedRepository(second)
+}
+
+func hostedRepository(url string) string {
+	match := hostedRepositoryRegex.FindStringSubmatch(strings.ToLower(url))
+	if match == nil {
+		return ""
+	}
+	return match[1] + "/" + match[2]
 }
 
 func refreshIfOld(checkout string, branch string) error {
@@ -93,7 +108,7 @@ func refreshIfOld(checkout string, branch string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), hookRefreshTimeout)
 	defer cancel()
 	for _, args := range [][]string{
-		{"fetch", "--quiet", "--depth", "1", "origin", branch},
+		{"fetch", "--quiet", "--depth", "1", "origin", branchRefPrefix + branch},
 		{"checkout", "--quiet", "FETCH_HEAD"},
 	} {
 		if err := runGit(ctx, checkout, args); err != nil {
@@ -110,6 +125,7 @@ func refreshIfOld(checkout string, branch string) error {
 func runGit(ctx context.Context, checkout string, args []string) error {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = checkout
+	cmd.WaitDelay = hookRefreshWaitDelay
 	cmd.Env = append(environmentWithoutRepository(), "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.CombinedOutput()
 	if err != nil {

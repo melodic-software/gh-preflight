@@ -53,6 +53,7 @@ var pssaGlobs = []string{
 }
 
 type PowerShellAnalyzerProvider struct {
+	presentFiles
 	Binary     string
 	PolicyPath string
 }
@@ -122,7 +123,7 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 			Remediation: pssaRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

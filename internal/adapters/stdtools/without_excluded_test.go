@@ -8,7 +8,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-func TestExcludedFilesNeedNoTool(t *testing.T) {
+func TestExcludedAndDeletedFilesNeedNoTool(t *testing.T) {
 	repo := t.TempDir()
 	files := []string{"kept.md", "left-out.md", "deleted.md"}
 	writeLintFile(t, repo, "kept.md", "")
@@ -28,6 +28,12 @@ func TestExcludedFilesNeedNoTool(t *testing.T) {
 		"markdownlint": stdtools.NewMarkdownlintProvider(""),
 		"editorconfig": stdtools.NewEditorConfigProvider(""),
 		"tombi":        stdtools.NewTombiProvider(),
+		"actionlint":   stdtools.NewActionlintProvider(""),
+		"zizmor":       stdtools.NewZizmorProvider(""),
+		"shellcheck":   stdtools.NewShellCheckProvider(repo, ""),
+		"shfmt":        stdtools.NewShfmtProvider(repo),
+		"ast-grep":     stdtools.NewAstGrepProvider(),
+		"powershell":   stdtools.NewPowerShellAnalyzerProvider(""),
 	}
 	got := map[string][]string{}
 	for id, provider := range providers {
@@ -38,6 +44,12 @@ func TestExcludedFilesNeedNoTool(t *testing.T) {
 		"markdownlint": {"kept.md"},
 		"editorconfig": {"kept.md"},
 		"tombi":        {"kept.md"},
+		"actionlint":   {"kept.md", "left-out.md"},
+		"zizmor":       {"kept.md", "left-out.md"},
+		"shellcheck":   {"kept.md", "left-out.md"},
+		"shfmt":        {"kept.md", "left-out.md"},
+		"ast-grep":     {"kept.md", "left-out.md"},
+		"powershell":   {"kept.md", "left-out.md"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("files that need the tool = %v, want %v", got, want)

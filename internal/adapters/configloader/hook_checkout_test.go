@@ -125,6 +125,9 @@ func TestLoaderKeepsTheConfiguredManifest(t *testing.T) {
 	for name, checkouts := range map[string]map[string]map[string]string{
 		"no checkout":               {},
 		"another repository":        {"rules-main": rulesClone("other", "https://github.com/example/other")},
+		"a misleading user part":    {"rules-main": rulesClone("other", "https://evil.example?@github.com/example/rules")},
+		"a misleading fragment":     {"rules-main": rulesClone("other", "https://evil.example#@github.com/example/rules")},
+		"no host":                   {"rules-main": rulesClone("other", "file:///example/rules")},
 		"another ref":               {"rules-old": otherRef},
 		"checkout without the file": {"rules-main": {".git/config": rulesClone("", rulesURL)[".git/config"]}},
 	} {
@@ -158,7 +161,7 @@ func TestLoaderPrefersTheDefaultBranchAmongCheckouts(t *testing.T) {
 }
 
 func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
-	const fetchAndCheckout = "fetch --quiet --depth 1 origin main\ncheckout --quiet FETCH_HEAD\n"
+	const fetchAndCheckout = "fetch --quiet --depth 1 origin refs/heads/main\ncheckout --quiet FETCH_HEAD\n"
 	for _, tc := range []struct {
 		name       string
 		age        time.Duration
@@ -172,7 +175,7 @@ func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
 		{name: "a command that must not start programs", age: 25 * time.Hour},
 		{
 			name: "offline", age: 25 * time.Hour, mayRefresh: true, gitExit: 1,
-			wantCalls: "fetch --quiet --depth 1 origin main\n",
+			wantCalls: "fetch --quiet --depth 1 origin refs/heads/main\n",
 			wantNote:  "more than a day old and could not be fetched: git fetch: exit status 1: no network",
 		},
 	} {
@@ -222,5 +225,26 @@ func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
 				t.Errorf("a failed fetch must leave the checkout old, but its time is %v", info.ModTime())
 			}
 		})
+	}
+}
+
+func TestLoaderDoesNotWaitForAProcessThatOutlivesGit(t *testing.T) {
+	fixture := newHookFixture(t)
+	fetched := filepath.Join(fixture.checkouts, "rules-main")
+	writeFiles(t, fetched, rulesClone("from-hook-checkout", rulesURL))
+	then := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(filepath.Join(fetched, ".git", "FETCH_HEAD"), then, then); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nsleep 5 &\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fixture.loader.RefreshNotes = &strings.Builder{}
+	started := time.Now()
+	fixture.load(t, fixture.repo)
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Errorf("the load took %v", elapsed)
 	}
 }

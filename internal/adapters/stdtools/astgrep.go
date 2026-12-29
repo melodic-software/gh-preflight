@@ -28,6 +28,7 @@ var (
 
 // AstGrepProvider runs `ast-grep scan` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
 type AstGrepProvider struct {
+	presentFiles
 	Binaries []string
 }
 
@@ -95,7 +96,7 @@ func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCt
 			Remediation: astGrepRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

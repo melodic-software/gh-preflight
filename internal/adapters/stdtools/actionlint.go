@@ -29,6 +29,7 @@ var (
 
 // ActionlintProvider lints GitHub Actions workflow YAML files via `actionlint`.
 type ActionlintProvider struct {
+	presentFiles
 	Binary     string
 	PolicyPath string
 }
@@ -82,7 +83,7 @@ func (p *ActionlintProvider) Run(ctx context.Context, matchedFiles []string, rep
 			Remediation: actionlintRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}
