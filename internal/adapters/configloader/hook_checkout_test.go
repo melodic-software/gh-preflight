@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,8 +31,12 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 
 func rulesClone(checkID string, url string) map[string]string {
 	return map[string]string{
-		".git/config":     fmt.Sprintf("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = %s\n", url),
-		".git/FETCH_HEAD": "",
+		".git/config": fmt.Sprintf(
+			"[core]\n\tbare = false\n[remote \"origin\"]\n\turl = %s\n\tfetch = +refs/heads/main:refs/remotes/origin/main\n[branch \"main\"]\n",
+			url,
+		),
+		".git/refs/remotes/origin/HEAD": "ref: refs/remotes/origin/main\n",
+		".git/FETCH_HEAD":               "",
 		manifestFile: fmt.Sprintf(`{
   "schemaVersion": "preflight.provider.v1",
   "checkPolicies": { "typos": "../typos.toml" },
@@ -57,6 +62,9 @@ func newHookFixture(t *testing.T) hookFixture {
 	fixture.checkouts = filepath.Join(fixture.repo, ".git", "info", "lefthook-remotes")
 	writeFiles(t, fixture.repo, map[string]string{".git/config": ""})
 	writeFiles(t, fixture.configured, rulesClone("from-clone", "git@github.com:example/rules.git"))
+	writeFiles(t, fixture.configured, map[string]string{
+		".git/config": "[remote \"origin\"]\n\turl = git@github.com:example/rules.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
+	})
 	config := filepath.Join(root, "config.json")
 	writeFiles(t, root, map[string]string{
 		"config.json": fmt.Sprintf(`{"providerManifests":[%q]}`, filepath.Join(fixture.configured, manifestFile)),
@@ -112,10 +120,12 @@ func TestLoaderReadsTheManifestThatTheHooksFetched(t *testing.T) {
 }
 
 func TestLoaderKeepsTheConfiguredManifest(t *testing.T) {
+	otherRef := rulesClone("old", rulesURL)
+	otherRef[".git/config"] = strings.ReplaceAll(otherRef[".git/config"], "main", "old")
 	for name, checkouts := range map[string]map[string]map[string]string{
 		"no checkout":               {},
 		"another repository":        {"rules-main": rulesClone("other", "https://github.com/example/other")},
-		"two versions":              {"rules-main": rulesClone("a", rulesURL), "rules-v2": rulesClone("b", rulesURL)},
+		"another ref":               {"rules-old": otherRef},
 		"checkout without the file": {"rules-main": {".git/config": rulesClone("", rulesURL)[".git/config"]}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -135,48 +145,81 @@ func TestLoaderKeepsTheConfiguredManifest(t *testing.T) {
 	}
 }
 
-func TestLoaderRefreshesAnOldHookCheckout(t *testing.T) {
+func TestLoaderPrefersTheDefaultBranchAmongCheckouts(t *testing.T) {
+	fixture := newHookFixture(t)
+	otherRef := rulesClone("old", rulesURL)
+	otherRef[".git/config"] = strings.ReplaceAll(otherRef[".git/config"], "main", "old")
+	fetched := filepath.Join(fixture.checkouts, "rules-main")
+	writeFiles(t, filepath.Join(fixture.checkouts, "rules-a-leftover"), otherRef)
+	writeFiles(t, fetched, rulesClone("from-hook-checkout", rulesURL))
+	if got, want := fixture.load(t, fixture.repo), fixture.fromHookCheckout(fetched); got != want {
+		t.Errorf("rules = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
+	const fetchAndCheckout = "fetch --quiet --depth 1 origin main\ncheckout --quiet FETCH_HEAD\n"
 	for _, tc := range []struct {
-		name     string
-		age      time.Duration
-		refresh  bool
-		wantCall bool
+		name       string
+		age        time.Duration
+		mayRefresh bool
+		gitExit    int
+		wantCalls  string
+		wantNote   string
 	}{
-		{"old", 25 * time.Hour, true, true},
-		{"recent", time.Hour, true, false},
-		{"a command that must not start programs", 25 * time.Hour, false, false},
+		{name: "old", age: 25 * time.Hour, mayRefresh: true, wantCalls: fetchAndCheckout},
+		{name: "recent", age: time.Hour, mayRefresh: true},
+		{name: "a command that must not start programs", age: 25 * time.Hour},
+		{
+			name: "offline", age: 25 * time.Hour, mayRefresh: true, gitExit: 1,
+			wantCalls: "fetch --quiet --depth 1 origin main\n",
+			wantNote:  "more than a day old and could not be fetched: git fetch: exit status 1: no network",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newHookFixture(t)
 			fetched := filepath.Join(fixture.checkouts, "rules-main")
 			writeFiles(t, fetched, rulesClone("from-hook-checkout", rulesURL))
-			then := time.Now().Add(-tc.age)
-			if err := os.Chtimes(filepath.Join(fetched, ".git", "FETCH_HEAD"), then, then); err != nil {
+			record := filepath.Join(fetched, ".git", "FETCH_HEAD")
+			then := time.Now().Add(-tc.age).Truncate(time.Second)
+			if err := os.Chtimes(record, then, then); err != nil {
 				t.Fatal(err)
 			}
 			bin := t.TempDir()
 			calls := filepath.Join(bin, "calls")
-			script := fmt.Sprintf("#!/bin/sh\necho \"$PWD $*\" >>'%s'\n", calls)
-			if err := os.WriteFile(filepath.Join(bin, "lefthook"), []byte(script), 0o700); err != nil {
+			script := fmt.Sprintf(
+				"#!/bin/sh\n[ -z \"$GIT_DIR\" ] && [ \"$PWD\" = '%s' ] || exit 9\necho \"$*\" >>'%s'\n: >.git/FETCH_HEAD\n[ %d = 0 ] || echo 'no network'\nexit %d\n",
+				fetched, calls, tc.gitExit, tc.gitExit,
+			)
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin)
+			t.Setenv("GIT_DIR", filepath.Join(fixture.repo, ".git"))
 
-			fixture.loader.RefreshHookCheckout = tc.refresh
+			var notes strings.Builder
+			if tc.mayRefresh {
+				fixture.loader.RefreshNotes = &notes
+			}
 			if got, want := fixture.load(t, fixture.repo), fixture.fromHookCheckout(fetched); got != want {
 				t.Errorf("rules = %+v, want %+v", got, want)
 			}
-
 			raw, err := os.ReadFile(calls)
 			if err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
-			want := ""
-			if tc.wantCall {
-				want = fixture.repo + " install\n"
+			if string(raw) != tc.wantCalls {
+				t.Errorf("git calls = %q, want %q", raw, tc.wantCalls)
 			}
-			if string(raw) != want {
-				t.Errorf("lefthook calls = %q, want %q", raw, want)
+			if got := notes.String(); (tc.wantNote == "") != (got == "") || !strings.Contains(got, tc.wantNote) {
+				t.Errorf("notes = %q, want %q", got, tc.wantNote)
+			}
+			info, err := os.Stat(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.gitExit != 0 && !info.ModTime().Equal(then) {
+				t.Errorf("a failed fetch must leave the checkout old, but its time is %v", info.ModTime())
 			}
 		})
 	}

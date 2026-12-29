@@ -2,10 +2,12 @@ package configloader
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,12 +17,24 @@ import (
 const (
 	hookCheckoutsPath     = "info/lefthook-remotes"
 	hookCheckoutMaxAge    = 24 * time.Hour
-	hookRefreshTimeout    = 30 * time.Second
+	hookRefreshTimeout    = 10 * time.Second
+	branchRefPrefix       = "refs/heads/"
+	remoteHeadPath        = "refs/remotes/origin/HEAD"
+	remoteHeadPrefix      = "ref: refs/remotes/origin/"
 	worktreeGitdirPrefix  = "gitdir:"
 	worktreeCommonDirFile = "commondir"
 )
 
-var originURLRegex = regexp.MustCompile(`(?m)^\[remote "origin"\][^\[]*?^[ \t]*url[ \t]*=[ \t]*(\S+)`)
+var (
+	originRegex      = regexp.MustCompile(`(?m)^\[remote "origin"\]([^\[]*)`)
+	originURLRegex   = regexp.MustCompile(`(?m)^[ \t]*url[ \t]*=[ \t]*(\S+)`)
+	originFetchRegex = regexp.MustCompile(`(?m)^[ \t]*fetch[ \t]*=[ \t]*\+?([^:\s]+):`)
+)
+
+type gitOrigin struct {
+	URL      string
+	FetchRef string
+}
 
 func (l *Loader) preferHookCheckout(repoRoot string, manifestPath string) string {
 	if repoRoot == "" {
@@ -34,12 +48,15 @@ func (l *Loader) preferHookCheckout(repoRoot string, manifestPath string) string
 	if err != nil {
 		return manifestPath
 	}
-	checkout := findHookCheckout(repoRoot, readOriginURL(home))
-	if checkout == "" {
+	branch := readDefaultBranch(home)
+	checkout := findHookCheckout(repoRoot, gitOrigin{URL: readOrigin(home).URL, FetchRef: branchRefPrefix + branch})
+	if branch == "" || checkout == "" {
 		return manifestPath
 	}
-	if l.RefreshHookCheckout && isStale(checkout) {
-		refreshHookCheckouts(repoRoot)
+	if l.RefreshNotes != nil {
+		if err := refreshIfOld(checkout, branch); err != nil {
+			_, _ = fmt.Fprintf(l.RefreshNotes, "gh-preflight: the shared rules in %s are more than a day old and could not be fetched: %v\n", checkout, err)
+		}
 	}
 	fetched := filepath.Join(checkout, relative)
 	if info, err := os.Stat(fetched); err != nil || !info.Mode().IsRegular() {
@@ -48,8 +65,8 @@ func (l *Loader) preferHookCheckout(repoRoot string, manifestPath string) string
 	return fetched
 }
 
-func findHookCheckout(repoRoot string, originURL string) string {
-	if originURL == "" {
+func findHookCheckout(repoRoot string, want gitOrigin) string {
+	if want.URL == "" {
 		return ""
 	}
 	parent := filepath.Join(commonGitDir(repoRoot), filepath.FromSlash(hookCheckoutsPath))
@@ -57,39 +74,85 @@ func findHookCheckout(repoRoot string, originURL string) string {
 	if err != nil {
 		return ""
 	}
-	found := ""
 	for _, entry := range entries {
 		checkout := filepath.Join(parent, entry.Name())
-		if !domain.RepoSlugsMatch(originURL, readOriginURL(checkout)) {
-			continue
+		origin := readOrigin(checkout)
+		if origin.FetchRef == want.FetchRef && domain.RepoSlugsMatch(want.URL, origin.URL) {
+			return checkout
 		}
-		if found != "" {
-			return ""
-		}
-		found = checkout
 	}
-	return found
+	return ""
 }
 
-func isStale(checkout string) bool {
-	info, err := os.Stat(filepath.Join(checkout, ".git", "FETCH_HEAD"))
-	return err != nil || time.Since(info.ModTime()) > hookCheckoutMaxAge
-}
-
-func refreshHookCheckouts(repoRoot string) {
+func refreshIfOld(checkout string, branch string) error {
+	record := filepath.Join(checkout, ".git", "FETCH_HEAD")
+	info, statErr := os.Stat(record)
+	if statErr == nil && time.Since(info.ModTime()) <= hookCheckoutMaxAge {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), hookRefreshTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "lefthook", "install")
-	cmd.Dir = repoRoot
-	_ = cmd.Run()
+	for _, args := range [][]string{
+		{"fetch", "--quiet", "--depth", "1", "origin", branch},
+		{"checkout", "--quiet", "FETCH_HEAD"},
+	} {
+		if err := runGit(ctx, checkout, args); err != nil {
+			if statErr == nil {
+				// Why: Git empties FETCH_HEAD before a fetch, and its time tells Lefthook and this check when to fetch.
+				_ = os.Chtimes(record, info.ModTime(), info.ModTime())
+			}
+			return err
+		}
+	}
+	return nil
 }
 
-func readOriginURL(root string) string {
-	raw, err := os.ReadFile(filepath.Join(commonGitDir(root), "config"))
+func runGit(ctx context.Context, checkout string, args []string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = checkout
+	cmd.Env = append(environmentWithoutRepository(), "GIT_TERMINAL_PROMPT=0")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func environmentWithoutRepository() []string {
+	// Why: a Git hook sets these for the repository being pushed, so Git would fetch into that one.
+	repositoryVariables := []string{
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE",
+		"GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+	}
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(repositoryVariables, name)
+	})
+}
+
+func readDefaultBranch(root string) string {
+	raw, err := os.ReadFile(filepath.Join(commonGitDir(root), filepath.FromSlash(remoteHeadPath)))
 	if err != nil {
 		return ""
 	}
-	match := originURLRegex.FindSubmatch(raw)
+	branch, isBranch := strings.CutPrefix(strings.TrimSpace(string(raw)), remoteHeadPrefix)
+	if !isBranch {
+		return ""
+	}
+	return branch
+}
+
+func readOrigin(root string) gitOrigin {
+	raw, err := os.ReadFile(filepath.Join(commonGitDir(root), "config"))
+	if err != nil {
+		return gitOrigin{}
+	}
+	section := originRegex.Find(raw)
+	return gitOrigin{URL: firstGroup(originURLRegex, section), FetchRef: firstGroup(originFetchRegex, section)}
+}
+
+func firstGroup(pattern *regexp.Regexp, text []byte) string {
+	match := pattern.FindSubmatch(text)
 	if match == nil {
 		return ""
 	}

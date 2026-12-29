@@ -231,6 +231,15 @@ func executeProvider(ctx context.Context, provider domain.CheckProvider, files [
 
 	probe := provider.Probe(ctx, repoCtx)
 	if !probe.Available {
+		if filter, ok := provider.(domain.ExclusionFilter); ok && len(filter.WithoutExcluded(matched, repoCtx)) == 0 {
+			return domain.CheckResult{
+				CheckID:      desc.ID,
+				Status:       domain.StatusSkipped,
+				Reason:       "every matching file is excluded",
+				MatchedFiles: len(matched),
+				Diagnostics:  []domain.Diagnostic{},
+			}
+		}
 		return domain.CheckResult{
 			CheckID:      desc.ID,
 			Status:       unavailableStatus(probe.Reason),

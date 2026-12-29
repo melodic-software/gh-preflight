@@ -137,7 +137,7 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 			Stderr:     env.stderr,
 		})
 	case "check":
-		loader.RefreshHookCheckout = true
+		loader.RefreshNotes = env.stderr
 		return check.RunCLI(ctx, args[1:], check.CommandDeps{
 			Describer:          loader,
 			Detector:           detector,
@@ -151,7 +151,7 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 		})
 	case "pr":
 		if len(args) >= 2 && args[1] == "create" {
-			loader.RefreshHookCheckout = true
+			loader.RefreshNotes = env.stderr
 			return prcreate.RunCLI(ctx, args[2:], prcreate.CommandDeps{
 				Describer:          loader,
 				RemoteDescriber:    loader,

@@ -39,6 +39,10 @@ func (s stubProvider) Run(_ context.Context, _ []string, _ domain.RepoContext) (
 	return s.diags, s.runErr
 }
 
+type excludedStub struct{ stubProvider }
+
+func (excludedStub) WithoutExcluded(_ []string, _ domain.RepoContext) []string { return nil }
+
 type stubDescriber struct {
 	cfg domain.PreflightConfig
 }
@@ -183,6 +187,10 @@ func TestCheckPassesWhenNoChangedFileNeedsTheMissingTool(t *testing.T) {
 			desc:  domain.ProviderDescriptor{ID: "not-set-up", Profiles: fast},
 			probe: domain.CapabilityProbe{Reason: "not-applicable: repository has no configuration"},
 		},
+		excludedStub{stubProvider{
+			desc:  domain.ProviderDescriptor{ID: "excluded", Profiles: fast},
+			probe: domain.CapabilityProbe{Reason: domain.CapabilityReasonUnavailable + ": tool absent"},
+		}},
 	}
 	var stdout, stderr bytes.Buffer
 	code := check.RunCLI(context.Background(), []string{"--changed"}, check.CommandDeps{

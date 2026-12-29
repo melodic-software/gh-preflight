@@ -55,7 +55,7 @@ func ParseProfile(raw string) (Profile, bool) {
 	}
 }
 
-// CapabilityReasonUnavailable is the canonical skip prefix when a tool is absent.
+// CapabilityReasonUnavailable starts the reason of a check that did not run because its tool is absent.
 const CapabilityReasonUnavailable = "capability-unavailable"
 
 // RuleLatencyBudgetExceeded is emitted as an advisory warning when total check wall time exceeds budget.

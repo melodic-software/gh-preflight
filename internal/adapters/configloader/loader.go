@@ -3,6 +3,7 @@ package configloader
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -46,9 +47,9 @@ var (
 // Loader implements domain.ContractDescriber by layering repository files,
 // templates, optional automation.json, user config, and env provider manifests.
 type Loader struct {
-	UserConfigPath      string
-	EnvLookup           func(string) string
-	RefreshHookCheckout bool
+	UserConfigPath string
+	EnvLookup      func(string) string
+	RefreshNotes   io.Writer
 }
 
 // NewLoader creates a Loader using standard OS environment and XDG user config paths.

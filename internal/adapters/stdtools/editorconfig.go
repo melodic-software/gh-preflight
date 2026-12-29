@@ -85,6 +85,14 @@ func resolveEditorConfigCheckerConfig(repoRoot string) string {
 	return findRepoFile(repoRoot, editorconfigConfigCandidates)
 }
 
+func (p *EditorConfigProvider) WithoutExcluded(matchedFiles []string, repoCtx domain.RepoContext) []string {
+	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	if rc := runChecksPolicy(repoCtx); rc != nil && rc.EditorconfigExclude != "" {
+		return filterExcludedRegex(existing, rc.EditorconfigExclude)
+	}
+	return existing
+}
+
 // Run executes `editorconfig-checker -format gcc` on matched files.
 func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := p.resolveBinary()
@@ -94,10 +102,7 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 			Remediation: editorconfigRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
-	if rc := runChecksPolicy(repoCtx); rc != nil && rc.EditorconfigExclude != "" {
-		existing = filterExcludedRegex(existing, rc.EditorconfigExclude)
-	}
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

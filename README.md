@@ -87,7 +87,7 @@ Run change-scoped or full repository checks in parallel:
 gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--jobs <n>] [--trust-repo-providers] [--json]
 ```
 
-Built-in capability-probed checks (gracefully skipped as `capability-unavailable` when the underlying tool is absent on `PATH`):
+Built-in capability-probed checks ([`unverified`](#gh-preflight-check) when a file needs one whose tool is not on `PATH`):
 
 - `line-endings`: Verifies LF line endings via `git ls-files --eol` (respecting `.gitattributes`).
 - `actions-lock`: Verifies `.github/workflows/actions.lock` via `gh actions-lock --verify --no-onboard` (when a lockfile exists).
@@ -204,7 +204,7 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
 }
 ```
 
-**One set of rules with the commit hooks:** when [Lefthook](https://lefthook.dev/configuration/remotes/) keeps a checkout of the repository that holds a `providerManifests` file, the command reads that file and everything it names from the checkout, so hooks and preflight apply the same version. The named clone stays the fallback, and `gh preflight describe` shows which file is in use. If the last fetch is more than a day old, `check` and `pr create` first run `lefthook install`, which fetches it again. Providers get the folder of the configured manifest in `GH_PREFLIGHT_CONFIGURED_PROVIDER_DIR`, for example to find installed packages.
+**One set of rules with the commit hooks:** when [Lefthook](https://lefthook.dev/configuration/remotes/) keeps a checkout of the default branch of the repository that holds a `providerManifests` file, the command reads that file and everything it names from the checkout, so hooks and preflight apply the same version. A checkout of another repository or ref is never used. The named clone stays the fallback, and `gh preflight describe` shows which file is in use. If the last fetch is more than a day old, `check` and `pr create` fetch the checkout again first, and say so on `stderr` when that fails. Providers get the folder of the configured manifest in `GH_PREFLIGHT_CONFIGURED_PROVIDER_DIR`, for example to find installed packages.
 
 Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
 
