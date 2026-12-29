@@ -18,19 +18,17 @@ const (
 	shellcheckRemediation = "Install shellcheck on PATH to lint shell scripts."
 )
 
-var (
-	shellcheckGlobs            = []string{"**/*.{sh,bash}"}
-	shellcheckConfigCandidates = []string{".shellcheckrc", "shellcheckrc"}
-)
+var shellcheckConfigCandidates = []string{".shellcheckrc", "shellcheckrc"}
 
 // ShellCheckProvider lints shell scripts via `shellcheck --format=json1`.
 type ShellCheckProvider struct {
 	Binary     string
 	PolicyPath string
+	RepoRoot   string
 }
 
-func NewShellCheckProvider(policyPath string) *ShellCheckProvider {
-	return &ShellCheckProvider{Binary: shellcheckDefaultBin, PolicyPath: policyPath}
+func NewShellCheckProvider(repoRoot string, policyPath string) *ShellCheckProvider {
+	return &ShellCheckProvider{Binary: shellcheckDefaultBin, PolicyPath: policyPath, RepoRoot: repoRoot}
 }
 
 // Descriptor describes the shellcheck provider.
@@ -41,7 +39,7 @@ func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
 		Surfaces:  []string{"code"},
-		FileGlobs: append([]string(nil), shellcheckGlobs...),
+		FileGlobs: append([]string(nil), shellGlobs...),
 		External:  false,
 		Trusted:   true,
 		Source:    "built-in",
@@ -50,7 +48,7 @@ func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters shell script files.
 func (p *ShellCheckProvider) MatchFiles(files []string) []string {
-	return domain.MatchGlobs(files, shellcheckGlobs)
+	return matchShellFiles(p.RepoRoot, files)
 }
 
 // Probe checks whether `shellcheck` is installed on PATH.

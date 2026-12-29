@@ -21,7 +21,6 @@ const (
 )
 
 var (
-	shfmtGlobs    = []string{"**/*.{sh,bash}"}
 	shfmtHunkRe   = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 	shfmtSyntaxRe = regexp.MustCompile(`^(.+?):(\d+):(\d+):\s*(.+)$`)
 )
@@ -29,12 +28,13 @@ var (
 // ShfmtProvider checks shell script formatting in read-only diff mode via `shfmt -d`,
 // omitting printer flags so repository `.editorconfig` formatting rules apply.
 type ShfmtProvider struct {
-	Binary string
+	Binary   string
+	RepoRoot string
 }
 
 // NewShfmtProvider returns a new ShfmtProvider.
-func NewShfmtProvider() *ShfmtProvider {
-	return &ShfmtProvider{Binary: shfmtDefaultBin}
+func NewShfmtProvider(repoRoot string) *ShfmtProvider {
+	return &ShfmtProvider{Binary: shfmtDefaultBin, RepoRoot: repoRoot}
 }
 
 // Descriptor describes the shfmt provider.
@@ -45,7 +45,7 @@ func (p *ShfmtProvider) Descriptor() domain.ProviderDescriptor {
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
 		Surfaces:  []string{"formatting"},
-		FileGlobs: append([]string(nil), shfmtGlobs...),
+		FileGlobs: append([]string(nil), shellGlobs...),
 		External:  false,
 		Trusted:   true,
 		Source:    "built-in",
@@ -54,7 +54,7 @@ func (p *ShfmtProvider) Descriptor() domain.ProviderDescriptor {
 
 // MatchFiles filters shell script files.
 func (p *ShfmtProvider) MatchFiles(files []string) []string {
-	return domain.MatchGlobs(files, shfmtGlobs)
+	return matchShellFiles(p.RepoRoot, files)
 }
 
 // Probe checks whether `shfmt` is enabled and installed on PATH.

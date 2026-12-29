@@ -221,7 +221,7 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 		stdtools.NewMarkdownlintProvider(""),
 		stdtools.NewTyposProvider(""),
 		stdtools.NewEditorConfigProvider(""),
-		stdtools.NewShellCheckProvider(""),
+		stdtools.NewShellCheckProvider("", ""),
 	} {
 		if probe := provider.Probe(ctx, disabledCtx); probe.Available {
 			t.Fatalf("expected %s disabled by automation config, got %+v", provider.Descriptor().ID, probe)

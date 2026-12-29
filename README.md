@@ -96,8 +96,8 @@ Built-in capability-probed checks (gracefully skipped as `capability-unavailable
 - `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
 - `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer` to keep `fast` hooks within the 3-second local budget).
 - `typos`: Spell-checks changed files with `typos`, skipping binary files and what the `typos` config excludes.
-- `shellcheck`: Lints changed `*.sh`/`*.bash` scripts with `shellcheck`.
-- `shfmt`: Checks changed `*.sh`/`*.bash` script formatting in read-only diff mode with `shfmt` (respecting `.editorconfig`).
+- `shellcheck`: Lints changed shell scripts with `shellcheck`: `*.sh`, `*.bash`, and files without an extension whose first line names `sh`, `bash` or `dash`.
+- `shfmt`: Checks the formatting of the same shell scripts in read-only diff mode with `shfmt` (respecting `.editorconfig`).
 - `yamllint` checks `*.yaml` and `*.yml` against [shared rules](#configuration--external-providers-preflightproviderv1).
 - `tombi` lints `*.toml` offline. It reads root configuration files through stdin so they cannot exclude themselves.
 - `json-syntax` checks that each `*.json` file holds exactly one strict JSON value in valid UTF-8. It needs no external tool.
