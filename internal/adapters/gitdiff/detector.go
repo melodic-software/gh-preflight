@@ -2,17 +2,25 @@ package gitdiff
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-const gitBinary = "git"
+const (
+	gitBinary = "git"
+
+	// https://git-scm.com/docs/git-status#_porcelain_format_version_1
+	statusPrefixLength = len("XY ")
+	renamedOrCopied    = "RC"
+)
 
 var defaultBaseCandidates = []string{
 	"origin/main",
@@ -48,33 +56,48 @@ func (d *GitChangeDetector) ChangedFiles(ctx context.Context, repoRoot string, b
 		}
 	}
 
-	if resolvedBase != "" && refExists(ctx, repoRoot, "HEAD") && refExists(ctx, repoRoot, resolvedBase) {
-		branchFiles, err := gitNullList(ctx, repoRoot, "diff", "--name-only", "-z", resolvedBase+"...HEAD")
-		if err != nil {
-			return nil, resolvedBase, fmt.Errorf("git diff %s...HEAD: %w", resolvedBase, err)
-		}
-		addPaths(branchFiles)
+	var worktreeFiles []string
+	var worktreeErr error
+	var worktreeRead sync.WaitGroup
+	worktreeRead.Go(func() {
+		worktreeFiles, worktreeErr = readWorktreeChanges(ctx, repoRoot)
+	})
+	branchFiles, branchErr := readBranchChanges(ctx, repoRoot, resolvedBase)
+	worktreeRead.Wait()
+	if err := cmp.Or(branchErr, worktreeErr); err != nil {
+		return nil, resolvedBase, err
 	}
-
-	staged, err := gitNullList(ctx, repoRoot, "diff", "--cached", "--name-only", "-z")
-	if err != nil {
-		return nil, resolvedBase, fmt.Errorf("git diff --cached: %w", err)
-	}
-	addPaths(staged)
-
-	unstaged, err := gitNullList(ctx, repoRoot, "diff", "--name-only", "-z")
-	if err != nil {
-		return nil, resolvedBase, fmt.Errorf("git diff: %w", err)
-	}
-	addPaths(unstaged)
-
-	untracked, err := gitNullList(ctx, repoRoot, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return nil, resolvedBase, fmt.Errorf("git ls-files --others: %w", err)
-	}
-	addPaths(untracked)
+	addPaths(branchFiles)
+	addPaths(worktreeFiles)
 
 	return sortedKeys(seen), resolvedBase, nil
+}
+
+func readBranchChanges(ctx context.Context, repoRoot string, base string) ([]string, error) {
+	if base == "" || !refExists(ctx, repoRoot, "HEAD") || !refExists(ctx, repoRoot, base) {
+		return nil, nil
+	}
+	files, err := gitNullList(ctx, repoRoot, "diff", "--name-only", "-z", base+"...HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s...HEAD: %w", base, err)
+	}
+	return files, nil
+}
+
+func readWorktreeChanges(ctx context.Context, repoRoot string) ([]string, error) {
+	entries, err := gitNullList(ctx, repoRoot, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git status: %w", err)
+	}
+	var files []string
+	for i := 0; i < len(entries); i++ {
+		state, file := entries[i][:statusPrefixLength], entries[i][statusPrefixLength:]
+		files = append(files, file)
+		if strings.ContainsAny(state, renamedOrCopied) {
+			i++
+		}
+	}
+	return files, nil
 }
 
 // AllTrackedFiles returns all git-tracked files in repoRoot.
