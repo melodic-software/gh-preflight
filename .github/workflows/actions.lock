@@ -7,6 +7,7 @@ workflows:
         - 'actions/checkout@v7'
         - 'actions/setup-go@v7'
         - 'golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
+        - 'melodic-software/ci-workflows@main'
     '.github/workflows/maintenance-scan-codeql.yml': []
     '.github/workflows/on-ad-hoc-agent.yml': []
     '.github/workflows/on-command-label.yml': []
@@ -67,6 +68,6 @@ dependencies:
         repo_id: 232539879
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-eb3c14c465a28632bb6cd340326fc1ea58e43238'
+        commit: 'sha1-bdc93dfe1f763cd756aa019ab9256dd6e4c70edc'
         owner_id: 58273638
         repo_id: 1277198087
