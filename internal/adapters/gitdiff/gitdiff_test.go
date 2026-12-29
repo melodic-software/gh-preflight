@@ -68,6 +68,47 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	}
 }
 
+func TestChangedFilesNamesEachKindOfWorktreeChange(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) { gitdiff.RunTestGit(t, repo, args...) }
+	git("init", "-b", "main")
+	writeRepoFile(t, repo, ".gitignore", "ignored.txt\n")
+	for _, name := range []string{"kept.txt", "deleted.txt", "removed.txt", "renamed from.txt", "staged then restored.txt"} {
+		writeRepoFile(t, repo, name, "content of "+name+"\n")
+	}
+	git("add", ".")
+	git("commit", "-m", "initial")
+
+	if err := os.Remove(filepath.Join(repo, "deleted.txt")); err != nil {
+		t.Fatal(err)
+	}
+	git("rm", "-q", "removed.txt")
+	git("mv", "renamed from.txt", "renamed to.txt")
+	writeRepoFile(t, repo, "staged then restored.txt", "other\n")
+	git("add", "staged then restored.txt")
+	writeRepoFile(t, repo, "staged then restored.txt", "content of staged then restored.txt\n")
+	writeRepoFile(t, repo, "ignored.txt", "ignored\n")
+	if err := os.MkdirAll(filepath.Join(repo, "new folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeRepoFile(t, repo, "new folder/é.txt", "new\n")
+
+	changed, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"deleted.txt", "new folder/é.txt", "removed.txt", "renamed to.txt", "staged then restored.txt"}
+	if !reflect.DeepEqual(changed, want) {
+		t.Errorf("ChangedFiles() = %q, want %q", changed, want)
+	}
+}
+
+func TestChangedFilesReportsAFailureOfGit(t *testing.T) {
+	if _, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), t.TempDir(), ""); err == nil {
+		t.Error("ChangedFiles() outside a repository gives no error")
+	}
+}
+
 func TestParseGitEOLOutputRespectsAttributes(t *testing.T) {
 	sample := "" +
 		"i/lf    w/lf    attr/                  \tok.go\x00" +
