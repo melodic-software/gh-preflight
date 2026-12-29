@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  workflow_call:
+    outputs:
+      jobs:
+        description: Result and outputs of every job, as JSON in the shape of the `needs` context.
+        value: ${{ toJSON(jobs) }}
+
+permissions: {}
+
+jobs:
+  test:
+    name: Go Test & Vet
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - parallel:
+          - name: Run go vet
+            run: go vet ./...
+
+          - name: Run race tests
+            run: go test -race -count=1 ./...
+
+          - name: Cross-compile matrix
+            run: bash scripts/build-cross-compile.sh
+
+      - name: Run golangci-lint
+        if: ${{ !cancelled() }}
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+
+  run-checks:
+    name: Run Checks
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@v1
+    with:
+      runner-role: BUILD
+      options-json: '{"managed-files-guard":true}'

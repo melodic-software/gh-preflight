@@ -17,73 +17,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Go Test & Vet
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - parallel:
-          - name: Run go vet
-            run: go vet ./...
-
-          - name: Run race tests
-            run: go test -race -count=1 ./...
-
-          - name: Cross-compile matrix
-            run: bash scripts/build-cross-compile.sh
-
-      - name: Run golangci-lint
-        if: ${{ !cancelled() }}
-        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
-        with:
-          version: v2.16.0
-
-  run-checks:
-    name: Run Checks
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+  ci:
+    name: CI
+    if: ${{ (vars.WORKFLOWS_DISABLED != 'true' || github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: read
       pull-requests: read
-    uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@v1
-    with:
-      runner-role: BUILD
-      options-json: '{"managed-files-guard":true}'
+    uses: $/.github/workflows/_ci.yml
 
   ci-status:
     name: CI Status
-    if: ${{ always() }}
-    needs: [test, run-checks]
+    if: ${{ always() && needs.ci.result != 'skipped' }}
+    needs: ci
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
     cache-mode: none
+    permissions:
+      contents: read
     steps:
-      - name: Verify test status
-        if: ${{ needs.test.result != 'success' }}
-        env:
-          TEST_RESULT: ${{ needs.test.result }}
-        run: |
-          echo "Required job 'test' did not succeed (result: $TEST_RESULT)"
-          exit 1
-
-      - name: Verify shared checks
-        if: >-
-          ${{ needs.run-checks.result != 'success' &&
-              (needs.run-checks.result != 'skipped' ||
-                github.event_name == 'pull_request' ||
-                github.event_name == 'merge_group') }}
-        env:
-          RUN_CHECKS_RESULT: ${{ needs.run-checks.result }}
-        run: |
-          echo "Required job 'run-checks' did not succeed (result: $RUN_CHECKS_RESULT)"
-          exit 1
+      - name: Aggregate job results
+        uses: melodic-software/ci-workflows/.github/actions/pr-require-checks/report-ci-status@main
+        with:
+          options-json: |
+            {
+              "needs-status": ${{ needs.ci.outputs.jobs || toJSON(needs) }},
+              "event-sanctioned-skips": {
+                "schedule": ["run-checks"],
+                "workflow_dispatch": ["run-checks"]
+              }
+            }
