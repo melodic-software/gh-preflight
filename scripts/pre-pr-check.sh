@@ -53,7 +53,7 @@ run_suite_here() {
 }
 
 run_suite_in_cloud() {
-  local branch pushed run
+  local branch pushed
   branch="$(git symbolic-ref --quiet --short HEAD)" || {
     echo "pre-pr-check: no branch is checked out; check out the branch to test" >&2
     return 1
@@ -63,12 +63,7 @@ run_suite_in_cloud() {
     echo "pre-pr-check: GitHub Actions tests the pushed commit; commit and push $branch, then run this again" >&2
     return 1
   fi
-  run="$(gh workflow run pr-require-checks.yml --ref "$branch" | grep -oE '[0-9]+$')"
-  echo "pre-pr-check: the tests run in GitHub Actions, run $run"
-  if ! gh run watch "$run" --exit-status --interval 10 >/dev/null; then
-    gh run view "$run" --log-failed >&2
-    return 1
-  fi
+  gh preflight dispatch --workflow pr-require-checks.yml --ref "$branch" --watch --watch-interval 10s
 }
 
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
