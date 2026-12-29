@@ -40,7 +40,7 @@ Exit codes:
   0  Nothing blocks
   1  At least one blocking finding
   2  Usage or configuration error
-  3  No blocking finding, but an external provider timed out
+  3  No blocking finding, but a check did not run
 `
 )
 

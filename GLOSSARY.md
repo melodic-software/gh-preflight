@@ -4,7 +4,7 @@ Repository-local ubiquitous language for `gh-preflight`. Exact flags, config key
 
 ## Capability Probe
 
-A fast check, made before a check provider runs, of whether the tool and repository prerequisites it needs are present. A missing prerequisite skips the check instead of failing it, so developer machines without every tool still get a usable run.
+A fast check, made before a check provider runs, of whether the tool and repository prerequisites it needs are present. A repository without the prerequisites skips the check. A missing tool leaves it **Unverified** when a file needs it.
 
 ## Check Provider
 
@@ -34,4 +34,4 @@ The fail-closed separation between trusted operator configuration and untrusted 
 
 ## Unverified
 
-The outcome of an external check that timed out, or of a `peers` probe that gave no answer. It is neither a pass nor a finding. Distinct from a check skipped by a **Capability Probe**, which never started.
+The outcome of a check whose tool is missing although a file needs it, of an external check that timed out, or of a `peers` probe that gave no answer. It is neither a pass nor a finding. Distinct from a skipped check, which has nothing to do.

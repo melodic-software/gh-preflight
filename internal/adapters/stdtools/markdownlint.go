@@ -15,7 +15,7 @@ import (
 
 const (
 	markdownlintDefaultBin  = "markdownlint-cli2"
-	markdownlintRemediation = "Install markdownlint-cli2 on PATH to lint Markdown files."
+	markdownlintRemediation = "Install markdownlint-cli2 to lint Markdown files: mise use -g markdownlint-cli2"
 )
 
 var (
@@ -91,6 +91,14 @@ func hasRepoMarkdownlintConfig(repoRoot string) bool {
 	return false
 }
 
+func (p *MarkdownlintProvider) WithoutExcluded(matchedFiles []string, repoCtx domain.RepoContext) []string {
+	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	if rc := runChecksPolicy(repoCtx); rc != nil && rc.MarkdownExtraGlobs != "" {
+		return FilterExcludedGlobs(existing, parseNegatedGlobs(rc.MarkdownExtraGlobs))
+	}
+	return existing
+}
+
 // Run executes `markdownlint-cli2` on matched Markdown files.
 func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
@@ -100,10 +108,7 @@ func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, r
 			Remediation: markdownlintRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
-	if rc := runChecksPolicy(repoCtx); rc != nil && rc.MarkdownExtraGlobs != "" {
-		existing = FilterExcludedGlobs(existing, parseNegatedGlobs(rc.MarkdownExtraGlobs))
-	}
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

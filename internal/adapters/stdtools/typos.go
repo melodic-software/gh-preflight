@@ -18,7 +18,7 @@ const (
 	typosDefaultBin  = "typos"
 	typosRuleTypo    = "spelling"
 	typosTypeTypo    = "typo"
-	typosRemediation = "Install typos (`cargo install typos-cli` or package manager) to spell-check changed files."
+	typosRemediation = "Install typos to spell-check changed files: mise use -g typos"
 )
 
 var typosGlobs = []string{"**/*"}
@@ -74,6 +74,14 @@ type typosJSONRecord struct {
 	Corrections []string `json:"corrections"`
 }
 
+func (p *TyposProvider) WithoutExcluded(matchedFiles []string, repoCtx domain.RepoContext) []string {
+	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+	if rc := runChecksPolicy(repoCtx); rc != nil && rc.TyposExclude != "" {
+		return FilterExcludedGlobs(existing, strings.Fields(rc.TyposExclude))
+	}
+	return existing
+}
+
 // Run executes `typos --format json` on existing matched files.
 func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
@@ -83,10 +91,7 @@ func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 			Remediation: typosRemediation,
 		}
 	}
-	existing := filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
-	if rc := runChecksPolicy(repoCtx); rc != nil && rc.TyposExclude != "" {
-		existing = FilterExcludedGlobs(existing, strings.Fields(rc.TyposExclude))
-	}
+	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
 		return nil, nil
 	}

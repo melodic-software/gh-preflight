@@ -91,6 +91,12 @@ func filterExistingFiles(repoRoot string, files []string) []string {
 	return existing
 }
 
+type presentFiles struct{}
+
+func (presentFiles) WithoutExcluded(matchedFiles []string, repoCtx domain.RepoContext) []string {
+	return filterExistingFiles(repoCtx.RepoRoot, matchedFiles)
+}
+
 func firstLine(sources ...string) string {
 	for _, src := range sources {
 		trimmed := strings.TrimSpace(src)

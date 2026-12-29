@@ -28,6 +28,10 @@ type CheckProvider interface {
 	Run(ctx context.Context, matchedFiles []string, repoCtx RepoContext) ([]Diagnostic, error)
 }
 
+type ExclusionFilter interface {
+	WithoutExcluded(matchedFiles []string, repoCtx RepoContext) []string
+}
+
 // ContractDescriber loads the effective PreflightConfig and PR contract for a repository.
 type ContractDescriber interface {
 	Load(repoRoot string) (PreflightConfig, error)

@@ -39,6 +39,10 @@ func (s stubProvider) Run(_ context.Context, _ []string, _ domain.RepoContext) (
 	return s.diags, s.runErr
 }
 
+type excludedStub struct{ stubProvider }
+
+func (excludedStub) WithoutExcluded(_ []string, _ domain.RepoContext) []string { return nil }
+
 type stubDescriber struct {
 	cfg domain.PreflightConfig
 }
@@ -128,16 +132,27 @@ func TestCheckParallelDispatchAndCapabilityDegradation(t *testing.T) {
 		},
 	)
 
-	if code != domain.ExitOK {
-		t.Fatalf("expected ExitOK for fast profile, got %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	if code != domain.ExitUnverified {
+		t.Fatalf("expected ExitUnverified when a needed tool is missing, got %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 
 	var summary domain.RunSummary
 	if err := json.Unmarshal(stdout.Bytes(), &summary); err != nil {
 		t.Fatalf("invalid JSON output: %v\n%s", err, stdout.String())
 	}
-	if !summary.OK || len(summary.Results) != 4 {
-		t.Fatalf("expected OK with 4 fast results (full-only excluded), got %+v", summary)
+	if summary.OK || len(summary.Results) != 4 {
+		t.Fatalf("expected 4 fast results (full-only excluded) and no OK, got %+v", summary)
+	}
+	wantStatus := map[string]domain.CheckStatus{
+		"fast-pass":            domain.StatusPassed,
+		"fast-no-match":        domain.StatusSkipped,
+		"fast-missing-tool":    domain.StatusUnverified,
+		"fast-runtime-missing": domain.StatusUnverified,
+	}
+	for _, result := range summary.Results {
+		if result.Status != wantStatus[result.CheckID] {
+			t.Errorf("%s = %q, want %q", result.CheckID, result.Status, wantStatus[result.CheckID])
+		}
 	}
 
 	// Verify --only bypasses profile filter and runs full-only-check.
@@ -157,6 +172,38 @@ func TestCheckParallelDispatchAndCapabilityDegradation(t *testing.T) {
 	)
 	if code != domain.ExitFindings {
 		t.Fatalf("expected ExitFindings when --only full-only-check runs, got %d", code)
+	}
+}
+
+func TestCheckPassesWhenNoChangedFileNeedsTheMissingTool(t *testing.T) {
+	fast := []domain.Profile{domain.ProfileFast}
+	providers := []domain.CheckProvider{
+		stubProvider{
+			desc:    domain.ProviderDescriptor{ID: "no-file-for-it", Profiles: fast},
+			matched: []string{},
+			probe:   domain.CapabilityProbe{Reason: domain.CapabilityReasonUnavailable + ": tool absent"},
+		},
+		stubProvider{
+			desc:  domain.ProviderDescriptor{ID: "not-set-up", Profiles: fast},
+			probe: domain.CapabilityProbe{Reason: "not-applicable: repository has no configuration"},
+		},
+		excludedStub{stubProvider{
+			desc:  domain.ProviderDescriptor{ID: "excluded", Profiles: fast},
+			probe: domain.CapabilityProbe{Reason: domain.CapabilityReasonUnavailable + ": tool absent"},
+		}},
+	}
+	var stdout, stderr bytes.Buffer
+	code := check.RunCLI(context.Background(), []string{"--changed"}, check.CommandDeps{
+		Describer:     stubDescriber{cfg: domain.PreflightConfig{RepoRoot: "/tmp/repo"}},
+		Detector:      stubDetector{changed: []string{"main.go"}},
+		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return providers },
+		Renderer:      renderer.New(),
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+		WorkDir:       "/tmp/repo",
+	})
+	if code != domain.ExitOK {
+		t.Fatalf("exit code = %d, want %d:\n%s%s", code, domain.ExitOK, stdout.String(), stderr.String())
 	}
 }
 

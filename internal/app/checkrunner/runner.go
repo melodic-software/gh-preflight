@@ -231,9 +231,18 @@ func executeProvider(ctx context.Context, provider domain.CheckProvider, files [
 
 	probe := provider.Probe(ctx, repoCtx)
 	if !probe.Available {
+		if filter, ok := provider.(domain.ExclusionFilter); ok && len(filter.WithoutExcluded(matched, repoCtx)) == 0 {
+			return domain.CheckResult{
+				CheckID:      desc.ID,
+				Status:       domain.StatusSkipped,
+				Reason:       "every matching file is excluded",
+				MatchedFiles: len(matched),
+				Diagnostics:  []domain.Diagnostic{},
+			}
+		}
 		return domain.CheckResult{
 			CheckID:      desc.ID,
-			Status:       domain.StatusSkipped,
+			Status:       unavailableStatus(probe.Reason),
 			Reason:       probe.Reason,
 			Remediation:  probe.Remediation,
 			MatchedFiles: len(matched),
@@ -250,7 +259,7 @@ func executeProvider(ctx context.Context, provider domain.CheckProvider, files [
 		if errors.As(err, &capErr) {
 			return domain.CheckResult{
 				CheckID:      desc.ID,
-				Status:       domain.StatusSkipped,
+				Status:       unavailableStatus(capErr.Reason),
 				Reason:       capErr.Reason,
 				Remediation:  capErr.Remediation,
 				MatchedFiles: len(matched),
@@ -298,6 +307,13 @@ func executeProvider(ctx context.Context, provider domain.CheckProvider, files [
 		DurationMs:   elapsedMs,
 		Diagnostics:  diags,
 	}
+}
+
+func unavailableStatus(reason string) domain.CheckStatus {
+	if strings.HasPrefix(reason, domain.CapabilityReasonUnavailable) {
+		return domain.StatusUnverified
+	}
+	return domain.StatusSkipped
 }
 
 func supportsProfile(profiles []domain.Profile, target domain.Profile) bool {

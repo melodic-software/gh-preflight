@@ -232,7 +232,7 @@ func TestExternalProviderBaseRefTokenAndEnvAndRelativeCommandProbe(t *testing.T)
 
 	scriptPath := filepath.Join(scriptsDir, "check-base.sh")
 	scriptBody := `#!/bin/sh
-printf '{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"rel-check","rule":"base-seen","severity":"info","message":"arg=%s env=%s"}]}\n' "$2" "$GH_PREFLIGHT_BASE_REF"
+printf '{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"rel-check","rule":"base-seen","severity":"info","message":"arg=%s env=%s configured=%s"}]}\n' "$2" "$GH_PREFLIGHT_BASE_REF" "$GH_PREFLIGHT_CONFIGURED_PROVIDER_DIR"
 `
 	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
@@ -249,6 +249,8 @@ printf '{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"rel-
 		CheckArgs:   []string{"--base", "${BASE_REF}"},
 		Source:      domain.ExternalSourceRepo,
 		ProviderDir: repoDir,
+
+		ConfiguredDir: "/configured",
 	}
 	repoCtx := domain.RepoContext{
 		RepoRoot:           repoDir,
@@ -266,7 +268,7 @@ printf '{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"rel-
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
-	if len(diags) != 1 || diags[0].Message != "arg=origin/main env=origin/main" {
-		t.Fatalf("expected BASE_REF token and GH_PREFLIGHT_BASE_REF env var, got %+v", diags)
+	if len(diags) != 1 || diags[0].Message != "arg=origin/main env=origin/main configured=/configured" {
+		t.Fatalf("expected the BASE_REF token and both environment variables, got %+v", diags)
 	}
 }

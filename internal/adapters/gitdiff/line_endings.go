@@ -66,7 +66,7 @@ func (p *LineEndingsProvider) Probe(_ context.Context, repoCtx domain.RepoContex
 		if _, err := os.Stat(filepath.Join(repoCtx.RepoRoot, ".git")); err != nil {
 			return domain.CapabilityProbe{
 				Available:   false,
-				Reason:      domain.CapabilityReasonUnavailable + ": directory is not a git repository",
+				Reason:      "not-applicable: directory is not a git repository",
 				Remediation: "Run inside a git working tree to check tracked line endings.",
 			}
 		}

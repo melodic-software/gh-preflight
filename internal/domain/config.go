@@ -110,6 +110,7 @@ type ExternalProviderSpec struct {
 	Source         ExternalProviderSource `json:"source,omitempty"`
 	ProviderDir    string                 `json:"providerDir,omitempty"`
 	ManifestPath   string                 `json:"manifestPath,omitempty"`
+	ConfiguredDir  string                 `json:"-"`
 }
 
 // EffectiveProfiles returns the normalized list of profiles for an external provider.

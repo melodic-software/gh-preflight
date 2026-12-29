@@ -56,7 +56,7 @@ type StaticAnalysisProvider struct {
 }
 
 func (p *StaticAnalysisProvider) installHint() string {
-	return fmt.Sprintf("Install %s on PATH to run this check.", p.id)
+	return fmt.Sprintf("Install %s to run this check: mise use -g %s", p.id, p.id)
 }
 
 func (p *StaticAnalysisProvider) Probe(_ context.Context, repo domain.RepoContext) domain.CapabilityProbe {
@@ -69,6 +69,10 @@ func (p *StaticAnalysisProvider) Probe(_ context.Context, repo domain.RepoContex
 	return domain.CapabilityProbe{Available: true}
 }
 
+func (p *StaticAnalysisProvider) WithoutExcluded(files []string, repo domain.RepoContext) []string {
+	return compileExclusions(repo.Checks.StaticAnalysisTool(p.id).Exclude).scannableFiles(repo.RepoRoot, files)
+}
+
 func (p *StaticAnalysisProvider) Run(ctx context.Context, files []string, repo domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.Binary)
 	if !ok {
@@ -77,7 +81,7 @@ func (p *StaticAnalysisProvider) Run(ctx context.Context, files []string, repo d
 	}
 	policy := repo.Checks.StaticAnalysisTool(p.id)
 	exclusions := compileExclusions(policy.Exclude)
-	targets := exclusions.scannableFiles(repo.RepoRoot, files)
+	targets := p.WithoutExcluded(files, repo)
 	if len(targets) == 0 {
 		return nil, nil
 	}

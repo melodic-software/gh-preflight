@@ -9,7 +9,7 @@ import (
 )
 
 func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
-	envCfg, err := l.loadEnvironment(false)
+	envCfg, err := l.loadEnvironment("", false)
 	if err != nil {
 		return domain.PreflightConfig{}, err
 	}
