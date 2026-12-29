@@ -85,6 +85,9 @@ func run(ctx context.Context, args []string, env cliEnv) int {
 		_, _ = io.WriteString(env.stdout, rootUsage)
 		return domain.ExitOK
 	}
+	if rest[0] == configloader.RefreshCommand {
+		return refreshRules(ctx, rest[1:], env.stderr)
+	}
 
 	return routeCommand(ctx, rest, env)
 }
@@ -127,8 +130,6 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 			WorkDir:            env.workDir,
 			TrustRepoProviders: trustRepoProviders,
 		})
-	case configloader.RefreshCommand:
-		return refreshRules(ctx, args[1:], env.stderr)
 	case "facts":
 		return facts.RunCLI(ctx, args[1:], facts.CommandDeps{
 			Metadata:   dispatcher,
