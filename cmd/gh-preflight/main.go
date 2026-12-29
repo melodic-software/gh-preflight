@@ -98,6 +98,7 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 
 	loader := configloader.NewLoader()
 	loader.EnvLookup = lookupEnv
+	hookCheckouts := configloader.NewHookCheckouts(loader)
 	detector := gitdiff.NewGitChangeDetector()
 	gateway := githubcli.NewGateway()
 	workItems := githubcli.NewWorkItemClient()
@@ -126,6 +127,8 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 			WorkDir:            env.workDir,
 			TrustRepoProviders: trustRepoProviders,
 		})
+	case configloader.RefreshCommand:
+		return refreshRules(ctx, args[1:], env.stderr)
 	case "facts":
 		return facts.RunCLI(ctx, args[1:], facts.CommandDeps{
 			Metadata:   dispatcher,
@@ -137,9 +140,9 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 			Stderr:     env.stderr,
 		})
 	case "check":
-		loader.RefreshNotes = env.stderr
 		return check.RunCLI(ctx, args[1:], check.CommandDeps{
 			Describer:          loader,
+			Rules:              hookCheckouts,
 			Detector:           detector,
 			BuildProvider:      buildProviders,
 			Renderer:           outRenderer,
@@ -151,9 +154,9 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 		})
 	case "pr":
 		if len(args) >= 2 && args[1] == "create" {
-			loader.RefreshNotes = env.stderr
 			return prcreate.RunCLI(ctx, args[2:], prcreate.CommandDeps{
 				Describer:          loader,
+				Rules:              hookCheckouts,
 				RemoteDescriber:    loader,
 				RemoteReader:       dispatcher,
 				SlugResolver:       detector,
@@ -226,6 +229,16 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 		_, _ = fmt.Fprintf(env.stderr, "gh-preflight: unknown command %q\n\n%s", args[0], rootUsage)
 		return domain.ExitConfigError
 	}
+}
+
+func refreshRules(ctx context.Context, folders []string, stderr io.Writer) int {
+	for _, folder := range folders {
+		if err := configloader.RefreshHookCheckout(ctx, folder); err != nil {
+			_, _ = fmt.Fprintf(stderr, "gh-preflight: %v\n", err)
+			return domain.ExitConfigError
+		}
+	}
+	return domain.ExitOK
 }
 
 func resolvedVersion() string {

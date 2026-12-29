@@ -3,7 +3,6 @@ package configloader
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path"
@@ -49,19 +48,12 @@ var (
 type Loader struct {
 	UserConfigPath string
 	EnvLookup      func(string) string
-	RefreshNotes   io.Writer
-	ProgramPath    string
 }
 
 // NewLoader creates a Loader using standard OS environment and XDG user config paths.
 func NewLoader() *Loader {
-	program, err := os.Executable()
-	if err != nil {
-		program = ""
-	}
 	return &Loader{
-		EnvLookup:   os.Getenv,
-		ProgramPath: program,
+		EnvLookup: os.Getenv,
 	}
 }
 
@@ -454,7 +446,7 @@ func (l *Loader) loadUserManifests(envCfg *loadedEnvironment, userCfg userConfig
 	configDir := scope.ConfigDir
 	for _, manifestPath := range userCfg.ProviderManifests {
 		configured := resolveRelativePath(configDir, manifestPath)
-		expanded := l.preferHookCheckout(scope.RepoRoot, configured)
+		expanded := preferHookCheckout(scope.RepoRoot, configured)
 		loaded, err := loadProviderManifest(expanded, domain.ExternalSourceUser)
 		if err != nil {
 			return err

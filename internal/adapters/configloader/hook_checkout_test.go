@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/configloader"
 )
@@ -157,103 +156,5 @@ func TestLoaderPrefersTheDefaultBranchAmongCheckouts(t *testing.T) {
 	writeFiles(t, fetched, rulesClone("from-hook-checkout", rulesURL))
 	if got, want := fixture.load(t, fixture.repo), fixture.fromHookCheckout(fetched); got != want {
 		t.Errorf("rules = %+v, want %+v", got, want)
-	}
-}
-
-func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
-	const fetchAndCheckout = "fetch --quiet --depth 1 origin refs/heads/main\ncheckout --quiet FETCH_HEAD\n"
-	for _, tc := range []struct {
-		name       string
-		age        time.Duration
-		programAge time.Duration
-		mayRefresh bool
-		gitExit    int
-		wantCalls  string
-		wantNote   string
-	}{
-		{name: "old", age: 25 * time.Hour, programAge: 48 * time.Hour, mayRefresh: true, wantCalls: fetchAndCheckout},
-		{name: "recent", age: time.Hour, programAge: 48 * time.Hour, mayRefresh: true},
-		{name: "older than the program", age: time.Hour, programAge: time.Minute, mayRefresh: true, wantCalls: fetchAndCheckout},
-		{name: "a command that must not start programs", age: 25 * time.Hour},
-		{
-			name: "offline", age: 25 * time.Hour, programAge: 48 * time.Hour, mayRefresh: true, gitExit: 1,
-			wantCalls: "fetch --quiet --depth 1 origin refs/heads/main\n",
-			wantNote:  "more than a day old, or older than this gh-preflight, and could not be fetched: git fetch: exit status 1: no network",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := newHookFixture(t)
-			fetched := filepath.Join(fixture.checkouts, "rules-main")
-			writeFiles(t, fetched, rulesClone("from-hook-checkout", rulesURL))
-			record := filepath.Join(fetched, ".git", "FETCH_HEAD")
-			then := time.Now().Add(-tc.age).Truncate(time.Second)
-			if err := os.Chtimes(record, then, then); err != nil {
-				t.Fatal(err)
-			}
-			bin := t.TempDir()
-			calls := filepath.Join(bin, "calls")
-			script := fmt.Sprintf(
-				"#!/bin/sh\n[ -z \"$GIT_DIR\" ] && [ \"$PWD\" = '%s' ] || exit 9\necho \"$*\" >>'%s'\n: >.git/FETCH_HEAD\n[ %d = 0 ] || echo 'no network'\nexit %d\n",
-				fetched, calls, tc.gitExit, tc.gitExit,
-			)
-			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("PATH", bin)
-			t.Setenv("GIT_DIR", filepath.Join(fixture.repo, ".git"))
-
-			fixture.loader.ProgramPath = filepath.Join(bin, "gh-preflight")
-			writeFiles(t, bin, map[string]string{"gh-preflight": ""})
-			installed := time.Now().Add(-tc.programAge)
-			if err := os.Chtimes(fixture.loader.ProgramPath, installed, installed); err != nil {
-				t.Fatal(err)
-			}
-
-			var notes strings.Builder
-			if tc.mayRefresh {
-				fixture.loader.RefreshNotes = &notes
-			}
-			if got, want := fixture.load(t, fixture.repo), fixture.fromHookCheckout(fetched); got != want {
-				t.Errorf("rules = %+v, want %+v", got, want)
-			}
-			raw, err := os.ReadFile(calls)
-			if err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			if string(raw) != tc.wantCalls {
-				t.Errorf("git calls = %q, want %q", raw, tc.wantCalls)
-			}
-			if got := notes.String(); (tc.wantNote == "") != (got == "") || !strings.Contains(got, tc.wantNote) {
-				t.Errorf("notes = %q, want %q", got, tc.wantNote)
-			}
-			info, err := os.Stat(record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.gitExit != 0 && !info.ModTime().Equal(then) {
-				t.Errorf("a failed fetch must leave the checkout old, but its time is %v", info.ModTime())
-			}
-		})
-	}
-}
-
-func TestLoaderDoesNotWaitForAProcessThatOutlivesGit(t *testing.T) {
-	fixture := newHookFixture(t)
-	fetched := filepath.Join(fixture.checkouts, "rules-main")
-	writeFiles(t, fetched, rulesClone("from-hook-checkout", rulesURL))
-	then := time.Now().Add(-25 * time.Hour)
-	if err := os.Chtimes(filepath.Join(fetched, ".git", "FETCH_HEAD"), then, then); err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nsleep 5 &\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	fixture.loader.RefreshNotes = &strings.Builder{}
-	started := time.Now()
-	fixture.load(t, fixture.repo)
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
-		t.Errorf("the load took %v", elapsed)
 	}
 }
