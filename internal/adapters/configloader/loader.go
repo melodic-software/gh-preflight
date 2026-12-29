@@ -50,12 +50,18 @@ type Loader struct {
 	UserConfigPath string
 	EnvLookup      func(string) string
 	RefreshNotes   io.Writer
+	ProgramPath    string
 }
 
 // NewLoader creates a Loader using standard OS environment and XDG user config paths.
 func NewLoader() *Loader {
+	program, err := os.Executable()
+	if err != nil {
+		program = ""
+	}
 	return &Loader{
-		EnvLookup: os.Getenv,
+		EnvLookup:   os.Getenv,
+		ProgramPath: program,
 	}
 }
 

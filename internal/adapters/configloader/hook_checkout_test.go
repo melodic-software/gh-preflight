@@ -165,18 +165,20 @@ func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		age        time.Duration
+		programAge time.Duration
 		mayRefresh bool
 		gitExit    int
 		wantCalls  string
 		wantNote   string
 	}{
-		{name: "old", age: 25 * time.Hour, mayRefresh: true, wantCalls: fetchAndCheckout},
-		{name: "recent", age: time.Hour, mayRefresh: true},
+		{name: "old", age: 25 * time.Hour, programAge: 48 * time.Hour, mayRefresh: true, wantCalls: fetchAndCheckout},
+		{name: "recent", age: time.Hour, programAge: 48 * time.Hour, mayRefresh: true},
+		{name: "older than the program", age: time.Hour, programAge: time.Minute, mayRefresh: true, wantCalls: fetchAndCheckout},
 		{name: "a command that must not start programs", age: 25 * time.Hour},
 		{
-			name: "offline", age: 25 * time.Hour, mayRefresh: true, gitExit: 1,
+			name: "offline", age: 25 * time.Hour, programAge: 48 * time.Hour, mayRefresh: true, gitExit: 1,
 			wantCalls: "fetch --quiet --depth 1 origin refs/heads/main\n",
-			wantNote:  "more than a day old and could not be fetched: git fetch: exit status 1: no network",
+			wantNote:  "more than a day old, or older than this gh-preflight, and could not be fetched: git fetch: exit status 1: no network",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -199,6 +201,13 @@ func TestLoaderFetchesAnOldHookCheckout(t *testing.T) {
 			}
 			t.Setenv("PATH", bin)
 			t.Setenv("GIT_DIR", filepath.Join(fixture.repo, ".git"))
+
+			fixture.loader.ProgramPath = filepath.Join(bin, "gh-preflight")
+			writeFiles(t, bin, map[string]string{"gh-preflight": ""})
+			installed := time.Now().Add(-tc.programAge)
+			if err := os.Chtimes(fixture.loader.ProgramPath, installed, installed); err != nil {
+				t.Fatal(err)
+			}
 
 			var notes strings.Builder
 			if tc.mayRefresh {

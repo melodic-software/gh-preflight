@@ -56,8 +56,8 @@ func (l *Loader) preferHookCheckout(repoRoot string, manifestPath string) string
 		return manifestPath
 	}
 	if l.RefreshNotes != nil {
-		if err := refreshIfOld(checkout, branch); err != nil {
-			_, _ = fmt.Fprintf(l.RefreshNotes, "gh-preflight: the shared rules in %s are more than a day old and could not be fetched: %v\n", checkout, err)
+		if err := refreshIfOld(checkout, branch, l.programInstalledAt()); err != nil {
+			_, _ = fmt.Fprintf(l.RefreshNotes, "gh-preflight: the shared rules in %s are more than a day old, or older than this gh-preflight, and could not be fetched: %v\n", checkout, err)
 		}
 	}
 	fetched := filepath.Join(checkout, relative)
@@ -99,10 +99,19 @@ func hostedRepository(url string) string {
 	return match[1] + "/" + match[2]
 }
 
-func refreshIfOld(checkout string, branch string) error {
+// Why: a new gh-preflight can need rules that an earlier fetch did not bring.
+func (l *Loader) programInstalledAt() time.Time {
+	info, err := os.Stat(l.ProgramPath)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+func refreshIfOld(checkout string, branch string, programInstalledAt time.Time) error {
 	record := filepath.Join(checkout, ".git", "FETCH_HEAD")
 	info, statErr := os.Stat(record)
-	if statErr == nil && time.Since(info.ModTime()) <= hookCheckoutMaxAge {
+	if statErr == nil && time.Since(info.ModTime()) <= hookCheckoutMaxAge && !info.ModTime().Before(programInstalledAt) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hookRefreshTimeout)
