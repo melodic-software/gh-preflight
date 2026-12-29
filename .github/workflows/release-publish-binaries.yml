@@ -10,6 +10,7 @@ permissions: {}
 jobs:
   release:
     name: Precompile & Publish Extension
+    if: vars.WORKFLOWS_DISABLED != 'true'
     runs-on: ${{ vars.RUNNER_ROLE_HOSTED_BUILD || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
