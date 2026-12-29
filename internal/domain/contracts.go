@@ -37,6 +37,12 @@ type ContractDescriber interface {
 	Load(repoRoot string) (PreflightConfig, error)
 }
 
+type RulesCheckout interface {
+	Hold(ctx context.Context, repoRoot string) (version string, release func())
+	Refresh(ctx context.Context, repoRoot string) (version string, err error)
+	RefreshInBackground(repoRoot string) error
+}
+
 // RemoteContractDescriber loads the effective PreflightConfig for a remote owner/repo.
 type RemoteContractDescriber interface {
 	LoadRemote(ctx context.Context, repo string, ref string, reader RemoteFileReader) (PreflightConfig, error)

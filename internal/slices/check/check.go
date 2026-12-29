@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/app/checkrunner"
+	"github.com/melodic-software/gh-preflight/internal/app/currentrules"
 	"github.com/melodic-software/gh-preflight/internal/cliflags"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/workdir"
@@ -61,6 +62,7 @@ type Options struct {
 // CommandDeps bundles the ports required by the `check` vertical slice.
 type CommandDeps struct {
 	Describer          domain.ContractDescriber
+	Rules              domain.RulesCheckout
 	Detector           domain.ChangeDetector
 	BuildProvider      domain.ProviderBuilder
 	Renderer           domain.DiagnosticRenderer
@@ -148,7 +150,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	summary, err := Execute(ctx, Options{
+	opts := Options{
 		RepoDir:            targetRepo,
 		ChangedOnly:        changedOnly,
 		BaseRef:            baseRef,
@@ -158,7 +160,12 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		Jobs:               jobs,
 		BudgetMs:           budgetMs,
 		TrustRepoProviders: trustRepoProviders || deps.TrustRepoProviders,
-	}, deps)
+	}
+	var summary domain.RunSummary
+	currentrules.Check(ctx, targetRepo, currentrules.Deps{Checkout: deps.Rules, Notes: deps.Stderr}, func() bool {
+		summary, err = Execute(ctx, opts, deps)
+		return err == nil && summary.OK
+	})
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight check: %v\n", err)
 		return domain.ExitConfigError

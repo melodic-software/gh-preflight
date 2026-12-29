@@ -732,3 +732,61 @@ func TestPRCreateStopsOnUnverifiedCheck(t *testing.T) {
 		t.Fatalf("code=%d gateway called=%t stderr=%q, want %q", code, gw.called, stderr.String(), want)
 	}
 }
+
+type outdatedRules struct {
+	refreshed bool
+	oldError  error
+}
+
+func (o *outdatedRules) version() string {
+	if o.refreshed {
+		return "new"
+	}
+	return "old"
+}
+
+func (o *outdatedRules) Hold(context.Context, string) (string, func()) {
+	return o.version(), func() {}
+}
+
+func (o *outdatedRules) Refresh(context.Context, string) (string, error) {
+	o.refreshed = true
+	return o.version(), nil
+}
+
+func (o *outdatedRules) RefreshInBackground(string) error { return nil }
+
+func (o *outdatedRules) Load(string) (domain.PreflightConfig, error) {
+	contract := domain.DefaultPullRequestContract()
+	if !o.refreshed {
+		if o.oldError != nil {
+			return domain.PreflightConfig{}, o.oldError
+		}
+		contract.Body.RequiredSections = []string{"## Dropped by the new rules"}
+	}
+	return domain.PreflightConfig{Contract: contract}, nil
+}
+
+func TestPRCreateValidatesAgainWithRefreshedRules(t *testing.T) {
+	for name, rules := range map[string]*outdatedRules{
+		"another contract":       {},
+		"rules that cannot load": {oldError: errors.New("unsupported schemaVersion")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := &fakeGateway{}
+			var stderr bytes.Buffer
+			code := prcreate.RunCLI(t.Context(), []string{"--title", "feat: current contract", "--body", "Closes #1"}, prcreate.CommandDeps{
+				Describer: rules,
+				Rules:     rules,
+				Gateway:   gw,
+				Renderer:  renderer.New(),
+				Stdout:    &bytes.Buffer{},
+				Stderr:    &stderr,
+				WorkDir:   t.TempDir(),
+			})
+			if code != domain.ExitOK || !gw.called {
+				t.Errorf("exit = %d, created = %t, stderr = %s", code, gw.called, stderr.String())
+			}
+		})
+	}
+}
