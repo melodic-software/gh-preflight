@@ -8,15 +8,7 @@ A fast check, made before a check provider runs, of whether the tool and reposit
 
 ## Check Provider
 
-A single check that `gh-preflight` can run, either built in or supplied externally through a provider manifest. Each provider declares the commands it takes part in, the profiles that include it, and the surfaces and files it governs; see [External Provider Manifest](README.md#external-provider-manifest-preflightproviderv1).
-
-## Command
-
-A `gh preflight` subcommand, such as `describe`, `check`, or `pr`, that a check provider can take part in. Distinct from **Surfaces**, which name the repository areas a check inspects.
-
-## Profile
-
-A check execution depth tier: `fast` for local hooks, which have little time, and `pr create`, `full` for comprehensive pre-PR and CI runs.
+A single check that `gh-preflight` can run, either built in or supplied externally through a provider manifest.
 
 ## Running Service Rules
 
@@ -24,13 +16,9 @@ The rules that a deployed service applies now to a configuration file it reads. 
 
 ## Surfaces
 
-The repository concern areas that a check provider inspects, such as workflows, code, docs, formatting, config, or security. Distinct from a **Command**, which names the CLI subcommand a check takes part in.
+The repository concern areas that a check provider inspects, such as workflows, code, docs, formatting, config, or security. Distinct from CLI subcommands that invoke checks.
 
 Avoid: listing CLI subcommands as surfaces; declare CLI participation as commands.
-
-## Trust Boundary
-
-The fail-closed separation between trusted operator configuration and untrusted repository-local configuration. Providers declared by a repository never run and cannot silently disable trusted providers unless the operator explicitly trusts that repository; see [External Provider Manifest](README.md#external-provider-manifest-preflightproviderv1).
 
 ## Unverified
 
