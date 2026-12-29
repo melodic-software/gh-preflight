@@ -17,7 +17,7 @@ import (
 func TestShfmtProviderDescriptorAndMatching(t *testing.T) {
 	t.Parallel()
 
-	p := stdtools.NewShfmtProvider()
+	p := stdtools.NewShfmtProvider("")
 	desc := p.Descriptor()
 	if desc.ID != "shfmt" {
 		t.Fatalf("Descriptor().ID = %q, want shfmt", desc.ID)
@@ -52,7 +52,7 @@ func TestShfmtProviderProbe(t *testing.T) {
 			},
 		},
 	}
-	if probe := stdtools.NewShfmtProvider().Probe(ctx, disabledCtx); probe.Available || !strings.Contains(probe.Reason, "disabled") {
+	if probe := stdtools.NewShfmtProvider("").Probe(ctx, disabledCtx); probe.Available || !strings.Contains(probe.Reason, "disabled") {
 		t.Fatalf("expected shfmt disabled by automation config, got %+v", probe)
 	}
 
@@ -200,7 +200,7 @@ func TestShfmtProviderRunWithRealBinaryRespectsEditorConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := stdtools.NewShfmtProvider()
+	p := stdtools.NewShfmtProvider("")
 	repoCtx := domain.RepoContext{RepoRoot: repoDir}
 
 	diags, err := p.Run(context.Background(), []string{"good.sh"}, repoCtx)

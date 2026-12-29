@@ -34,7 +34,7 @@ func TestShellCheckFollowsSourcedFiles(t *testing.T) {
 	}
 	run := func(file string) []domain.Diagnostic {
 		t.Helper()
-		diags, err := NewShellCheckProvider("").Run(
+		diags, err := NewShellCheckProvider("", "").Run(
 			context.Background(), []string{file}, domain.RepoContext{RepoRoot: repo})
 		if err != nil {
 			t.Fatal(err)
@@ -70,7 +70,7 @@ func TestShellCheckPolicyAgainstInstalledShellCheck(t *testing.T) {
 	}
 	run := func(policyPath string) []domain.Diagnostic {
 		t.Helper()
-		diags, err := NewShellCheckProvider(policyPath).Run(
+		diags, err := NewShellCheckProvider("", policyPath).Run(
 			context.Background(), []string{"a.sh"}, domain.RepoContext{RepoRoot: repo})
 		if err != nil {
 			t.Fatal(err)
@@ -94,7 +94,7 @@ func TestShellCheckPolicyFallback(t *testing.T) {
 		candidates: []string{".shellcheckrc", "shellcheckrc"},
 		flag:       []string{"--rcfile=/policies/shellcheckrc"},
 		run: func(bin string) providerRun {
-			p := NewShellCheckProvider("/policies/shellcheckrc")
+			p := NewShellCheckProvider("", "/policies/shellcheckrc")
 			p.Binary = bin
 			return p.Run
 		},
