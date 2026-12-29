@@ -47,9 +47,27 @@ for (const path of process.argv.slice(1)) {
   fi
 fi
 
-if command -v go >/dev/null 2>&1; then
+run_suite_here() {
   go vet ./...
   go test -count=1 ./...
+}
+
+run_suite_in_cloud() {
+  local branch pushed
+  branch="$(git symbolic-ref --quiet --short HEAD)" || {
+    echo "pre-pr-check: no branch is checked out; check out the branch to test" >&2
+    return 1
+  }
+  pushed="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+  if [[ -n "$(git status --porcelain)" || "$pushed" != "$(git rev-parse HEAD)" ]]; then
+    echo "pre-pr-check: GitHub Actions tests the pushed commit; commit and push $branch, then run this again" >&2
+    return 1
+  fi
+  gh preflight dispatch --workflow pr-require-checks.yml --ref "$branch" --watch --watch-interval 10s
+}
+
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  run_suite_here
 else
-  echo "SKIP: go not on PATH; go vet and go test skipped (CI runs them)" >&2
+  run_suite_in_cloud
 fi
