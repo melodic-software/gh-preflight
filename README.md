@@ -90,7 +90,7 @@ gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|ful
 Built-in capability-probed checks ([`unverified`](#gh-preflight-check) when a file needs one whose tool is not on `PATH`):
 
 - `line-endings`: Verifies LF line endings via `git ls-files --eol` (respecting `.gitattributes`).
-- `actions-lock`: Verifies `.github/workflows/actions.lock` via `gh actions-lock --verify --no-onboard` (when a lockfile exists).
+- `actions-lock`: Verifies `.github/workflows/actions.lock` (when it exists) offline via `gh actions-lock --verify-local`. When the change contains the lockfile, `--verify --no-onboard` also asks GitHub whether its commits are genuine.
 - `actionlint`: Lints `.github/workflows/*.{yml,yaml}` with `actionlint`.
 - `zizmor`: Runs `zizmor --offline` security audits on GitHub Actions workflow/action/dependabot files.
 - `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
