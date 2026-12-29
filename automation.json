@@ -21,7 +21,7 @@
   "stages": {
     "checks": { "enabled": true },
     "work-admission": { "enabled": true },
-    "pull-request-unblocking": { "enabled": true },
+    "pull-request-unblocking": { "enabled": true, "activeAuthorCooldownMinutes": 0 },
     "pull-request-merging": { "enabled": true }
   },
   "capabilities": {
