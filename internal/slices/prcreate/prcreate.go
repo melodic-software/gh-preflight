@@ -34,7 +34,7 @@ type CommandDeps struct {
 }
 
 type targetResolution struct {
-	cfg           domain.PreflightConfig
+	remoteConfig  domain.PreflightConfig
 	runLocalCheck bool
 	localDir      string
 	targetLabel   string
@@ -76,7 +76,12 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 
 func prepareBody(ctx context.Context, parsed ParsedCreateFlags, target targetResolution, deps CommandDeps) int {
 	if parsed.Scaffold {
-		scaffold := domain.ScaffoldPRBody(target.cfg.Contract.Body)
+		cfg, loadErr := loadTargetConfig(target, deps)
+		if loadErr != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", loadErr)
+			return domain.ExitConfigError
+		}
+		scaffold := domain.ScaffoldPRBody(cfg.Contract.Body)
 		if parsed.DryRun || (!parsed.Editor && !parsed.Web) {
 			_, _ = io.WriteString(deps.Stdout, scaffold)
 			return domain.ExitOK
@@ -104,6 +109,13 @@ func prepareBody(ctx context.Context, parsed ParsedCreateFlags, target targetRes
 	}
 
 	return validateAndCreate(ctx, parsed, target, deps)
+}
+
+func loadTargetConfig(target targetResolution, deps CommandDeps) (domain.PreflightConfig, error) {
+	if target.runLocalCheck {
+		return deps.Describer.Load(target.localDir)
+	}
+	return target.remoteConfig, nil
 }
 
 func readBodyFile(parsed *ParsedCreateFlags, deps CommandDeps) (string, string, error) {
@@ -149,16 +161,14 @@ func (v validation) exitCode() int {
 
 func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target targetResolution, deps CommandDeps) int {
 	var result validation
+	validate := func() bool {
+		result = validateTarget(ctx, parsed, target, deps)
+		return result.exitCode() == domain.ExitOK
+	}
 	if target.runLocalCheck {
-		load := func() (domain.PreflightConfig, error) { return target.cfg, nil }
-		currentrules.Check(ctx, target.localDir, currentrules.Deps{Checkout: deps.Rules, Notes: deps.Stderr}, func() bool {
-			result = validateLocal(ctx, parsed, load, deps)
-			load = func() (domain.PreflightConfig, error) { return deps.Describer.Load(target.localDir) }
-			return result.exitCode() == domain.ExitOK
-		})
+		currentrules.Check(ctx, target.localDir, currentrules.Deps{Checkout: deps.Rules, Notes: deps.Stderr}, validate)
 	} else {
-		result = validateContract(parsed, target.cfg.Contract)
-		result.reportRoot = target.cfg.RepoRoot
+		validate()
 	}
 	if result.err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr create: %v\n", result.err)
@@ -188,14 +198,14 @@ func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target tar
 	return invokeCreate(ctx, deps, parsed.ForwardArgs, gatewayWorkDir)
 }
 
-func validateLocal(ctx context.Context, parsed ParsedCreateFlags, load func() (domain.PreflightConfig, error), deps CommandDeps) validation {
-	cfg, err := load()
+func validateTarget(ctx context.Context, parsed ParsedCreateFlags, target targetResolution, deps CommandDeps) validation {
+	cfg, err := loadTargetConfig(target, deps)
 	if err != nil {
 		return validation{err: err}
 	}
 	result := validateContract(parsed, cfg.Contract)
 	result.reportRoot = cfg.RepoRoot
-	if result.err != nil || !isGitDirectory(cfg.RepoRoot) {
+	if result.err != nil || !target.runLocalCheck || !isGitDirectory(cfg.RepoRoot) {
 		return result
 	}
 	summary, err := checkrunner.Execute(ctx, cfg, checkrunner.Options{
@@ -274,16 +284,7 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 
 	repoOverride := strings.TrimSpace(parsed.RepoOverride)
 	if repoOverride == "" {
-		cfg, err := deps.Describer.Load(localDir)
-		if err != nil {
-			return targetResolution{}, err
-		}
-		return targetResolution{
-			cfg:           cfg,
-			runLocalCheck: true,
-			localDir:      localDir,
-			targetLabel:   cfg.RepoRoot,
-		}, nil
+		return targetResolution{runLocalCheck: true, localDir: localDir, targetLabel: localDir}, nil
 	}
 
 	if _, _, valid := domain.NormalizeRepoSlug(repoOverride); !valid {
@@ -299,16 +300,7 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 	}
 
 	if localSlug != "" && domain.RepoSlugsMatch(localSlug, repoOverride) {
-		cfg, err := deps.Describer.Load(localDir)
-		if err != nil {
-			return targetResolution{}, err
-		}
-		return targetResolution{
-			cfg:           cfg,
-			runLocalCheck: true,
-			localDir:      localDir,
-			targetLabel:   repoOverride,
-		}, nil
+		return targetResolution{runLocalCheck: true, localDir: localDir, targetLabel: repoOverride}, nil
 	}
 
 	if explicitLocalDir {
@@ -349,7 +341,7 @@ func resolveRemoteTarget(ctx context.Context, base, repoOverride, localSlug stri
 	}
 
 	return targetResolution{
-		cfg:           cfg,
+		remoteConfig:  cfg,
 		runLocalCheck: false,
 		localDir:      deps.WorkDir,
 		targetLabel:   repoOverride,
