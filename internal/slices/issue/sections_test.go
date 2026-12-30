@@ -55,9 +55,9 @@ func TestRequiredFromDecidesWhetherCreationRequiresASection(t *testing.T) {
 		key      string
 		required bool
 	}{
-		"filing":  {`, "requiredFrom": "filing"`, true},
-		"ready":   {`, "requiredFrom": "ready"`, false},
-		"without": {``, false},
+		"filing": {`, "requiredFrom": "filing"`, true},
+		"ready":  {`, "requiredFrom": "ready"`, false},
+		"never":  {`, "requiredFrom": "never"`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			contract, err := loadContract(t, []byte(`{
@@ -80,9 +80,13 @@ func TestContractThatWouldCheckNothingIsRefused(t *testing.T) {
 	for name, tc := range map[string]struct{ contract, want string }{
 		"undefined section": {`{` + defined + `, "types": { "kind": { "sections": ["other"] } } }`, `undefined section "other"`},
 		"unknown requiredFrom": {`{ "sections": { "one": { "heading": "One", "requiredFrom": "later" } },
-		  "types": { "kind": { "sections": ["one"] } } }`, `unknown requiredFrom "later"`},
+		  "types": { "kind": { "sections": ["one"] } } }`, `section "one" needs "requiredFrom"`},
+		"required instead of requiredFrom": {`{ "sections": { "one": { "heading": "One", "required": true } },
+		  "types": { "kind": { "sections": ["one"] } } }`, `section "one" needs "requiredFrom"`},
+		"no heading": {`{ "sections": { "one": { "requiredFrom": "filing" } },
+		  "types": { "kind": { "sections": ["one"] } } }`, `section "one" has no heading`},
 		"empty requiredFrom": {`{ "sections": { "one": { "heading": "One", "requiredFrom": "" } },
-		  "types": { "kind": { "sections": ["one"] } } }`, `unknown requiredFrom ""`},
+		  "types": { "kind": { "sections": ["one"] } } }`, `section "one" needs "requiredFrom"`},
 		"both":                  {`{` + defined + `, "types": { "kind": { ` + field + `, "sections": ["one"] } } }`, "has both"},
 		"both, one list empty":  {`{` + defined + `, "types": { "kind": { "fields": [], "sections": ["one"] } } }`, "has both"},
 		"neither":               {`{` + defined + `, "types": { "kind": {} } }`, "has neither"},
@@ -127,7 +131,7 @@ func (structureCase) Generate(r *rand.Rand, _ int) reflect.Value {
 		spec := domain.IssueSectionSpec{
 			Heading:      "Heading " + string(rune('A'+i)),
 			Kind:         pick(r, "", "textarea", "dropdown"),
-			RequiredFrom: pick(r, nil, new(domain.RequiredFromFiling), new(domain.RequiredFromReady)),
+			RequiredFrom: pick(r, domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever),
 		}
 		if spec.Kind == "dropdown" {
 			spec.Options = options
@@ -149,7 +153,7 @@ func (structureCase) Generate(r *rand.Rand, _ int) reflect.Value {
 			listed = append(listed, id)
 			fields = append(fields, domain.IssueFieldSpec{
 				ID: id, Heading: spec.Heading, Kind: spec.Kind, Options: spec.Options,
-				Required: spec.RequiredFrom != nil && *spec.RequiredFrom == domain.RequiredFromFiling,
+				Required: spec.RequiredFrom == domain.RequiredFromFiling,
 			})
 			if r.Intn(4) == 0 {
 				continue

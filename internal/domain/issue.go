@@ -20,12 +20,13 @@ type IssueFieldSpec struct {
 const (
 	RequiredFromFiling = "filing"
 	RequiredFromReady  = "ready"
+	RequiredFromNever  = "never"
 )
 
 type IssueSectionSpec struct {
 	Heading      string   `json:"heading"`
 	Kind         string   `json:"kind,omitempty"`
-	RequiredFrom *string  `json:"requiredFrom,omitempty"`
+	RequiredFrom string   `json:"requiredFrom"`
 	Description  string   `json:"description,omitempty"`
 	Placeholder  string   `json:"placeholder,omitempty"`
 	Options      []string `json:"options,omitempty"`

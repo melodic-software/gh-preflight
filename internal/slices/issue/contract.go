@@ -68,9 +68,14 @@ func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 
 func resolveSections(contract *domain.IssueBodyContract) error {
 	for _, id := range slices.Sorted(maps.Keys(contract.Sections)) {
-		from := contract.Sections[id].RequiredFrom
-		if from != nil && *from != domain.RequiredFromFiling && *from != domain.RequiredFromReady {
-			return fmt.Errorf("section %q has unknown requiredFrom %q (expected %q or %q)", id, *from, domain.RequiredFromFiling, domain.RequiredFromReady)
+		section := contract.Sections[id]
+		if strings.TrimSpace(section.Heading) == "" {
+			return fmt.Errorf("section %q has no heading", id)
+		}
+		switch section.RequiredFrom {
+		case domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever:
+		default:
+			return fmt.Errorf("section %q needs \"requiredFrom\" set to %q, %q or %q, not %q", id, domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever, section.RequiredFrom)
 		}
 	}
 
@@ -91,7 +96,7 @@ func resolveSections(contract *domain.IssueBodyContract) error {
 				ID:          id,
 				Heading:     section.Heading,
 				Kind:        section.Kind,
-				Required:    section.RequiredFrom != nil && *section.RequiredFrom == domain.RequiredFromFiling,
+				Required:    section.RequiredFrom == domain.RequiredFromFiling,
 				Description: section.Description,
 				Placeholder: section.Placeholder,
 				Options:     section.Options,
