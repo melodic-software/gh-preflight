@@ -171,7 +171,7 @@ func TestFindMirroredCLISynopses(t *testing.T) {
 		{
 			name:      "rejects a synopsis in a shell fence",
 			markdown:  "```shell\ngh preflight facts -R <OWNER/REPO>\n```\n",
-			wantCount: 2,
+			wantCount: 1,
 		},
 		{
 			name:      "allows concrete examples and gh extension install",
