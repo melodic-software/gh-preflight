@@ -21,7 +21,8 @@ const (
 )
 
 var (
-	shfmtHunkRe   = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+	shfmtFileRe   = regexp.MustCompile(`(?m)^\+\+\+ ([^\t\n]+)`)
+	shfmtHunkRe   = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 	shfmtSyntaxRe = regexp.MustCompile(`^(.+?):(\d+):(\d+):\s*(.+)$`)
 )
 
@@ -103,48 +104,26 @@ func ParseShfmtOutput(stdout string, stderr string) []domain.Diagnostic {
 
 func parseShfmtDiff(stdout string) []domain.Diagnostic {
 	var diags []domain.Diagnostic
-	var currentFile string
-	var currentLine int
-	var hasFile bool
-
-	flush := func() {
-		if !hasFile || currentFile == "" {
-			return
+	fileDiffs := strings.Split("\n"+strings.ReplaceAll(stdout, "\r\n", "\n"), "\ndiff ")
+	for _, fileDiff := range fileDiffs[1:] {
+		header := shfmtFileRe.FindStringSubmatch(fileDiff)
+		if header == nil {
+			continue
+		}
+		file, line := normalizeShfmtPath(header[1]), 0
+		if hunk := shfmtHunkRe.FindStringSubmatch(fileDiff); hunk != nil {
+			line, _ = strconv.Atoi(hunk[1])
 		}
 		diags = append(diags, domain.Diagnostic{
 			CheckID:     shfmtCheckID,
 			Rule:        shfmtFormatRule,
 			Severity:    domain.SeverityError,
-			File:        currentFile,
-			Line:        currentLine,
+			File:        file,
+			Line:        line,
 			Message:     "shell script formatting does not match shfmt (.editorconfig)",
-			Remediation: fmt.Sprintf("Run 'shfmt -w -- %s' to format according to .editorconfig.", currentFile),
+			Remediation: fmt.Sprintf("Run 'shfmt -w -- %s' to format according to .editorconfig.", file),
 		})
-		currentFile = ""
-		currentLine = 0
-		hasFile = false
 	}
-
-	for _, rawLine := range strings.Split(strings.ReplaceAll(stdout, "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(rawLine, "diff "):
-			flush()
-			hasFile = true
-		case hasFile && strings.HasPrefix(rawLine, "+++ "):
-			path := strings.TrimPrefix(rawLine, "+++ ")
-			if tab := strings.IndexByte(path, '\t'); tab != -1 {
-				path = path[:tab]
-			}
-			currentFile = normalizeShfmtPath(path)
-		case hasFile && currentLine == 0 && strings.HasPrefix(rawLine, "@@ "):
-			if m := shfmtHunkRe.FindStringSubmatch(rawLine); m != nil {
-				if lineNum, err := strconv.Atoi(m[1]); err == nil && lineNum > 0 {
-					currentLine = lineNum
-				}
-			}
-		}
-	}
-	flush()
 	return diags
 }
 

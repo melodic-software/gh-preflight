@@ -7,51 +7,58 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-func TestValidatePRBodySectionAliases(t *testing.T) {
-	const aliasHint = `accepted aliases: "## Changes", "## Changelog"`
-	fixAliases := map[string][]string{"Fix": {"Changes", "Changelog"}}
+var fixAliases = map[string][]string{"Fix": {"Changes", "Changelog"}}
 
-	cases := []struct {
-		name     string
+func validateFixSection(t *testing.T, required string, aliases map[string][]string, sections string) []domain.Diagnostic {
+	t.Helper()
+	contract := domain.DefaultPullRequestContract().Body
+	contract.RequiredSections = []string{required}
+	contract.SectionAliases = aliases
+	diags, err := domain.ValidatePRBody("Closes #1\n\n"+sections, contract)
+	if err != nil {
+		t.Fatalf("ValidatePRBody: %v", err)
+	}
+	return diags
+}
+
+func TestValidatePRBodyAcceptsSectionAliases(t *testing.T) {
+	for name, tc := range map[string]struct {
+		required string
+		sections string
+	}{
+		"populated canonical":                    {"Fix", "## Fix\nDone.\n"},
+		"populated alias":                        {"Fix", "## Changes\nDone.\n"},
+		"second alias":                           {"Fix", "## Changelog\nDone.\n"},
+		"alias heading case":                     {"Fix", "## CHANGES\nDone.\n"},
+		"canonical key case":                     {"fix", "## Changes\nDone.\n"},
+		"code-only alias":                        {"Fix", "## Changes\n`go test ./...`\n"},
+		"empty canonical and populated alias":    {"Fix", "## Fix\n\n## Changes\nDone.\n"},
+		"populated canonical and empty alias":    {"Fix", "## Fix\nDone.\n\n## Changes\n"},
+		"empty first alias and populated second": {"Fix", "## Changes\n\n## Changelog\nDone.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if diags := validateFixSection(t, tc.required, fixAliases, tc.sections); len(diags) != 0 {
+				t.Fatalf("got %+v, want no diagnostics", diags)
+			}
+		})
+	}
+}
+
+func TestValidatePRBodyNamesTheAliasesOfAMissingSection(t *testing.T) {
+	const aliasHint = `accepted aliases: "## Changes", "## Changelog"`
+	for name, tc := range map[string]struct {
 		aliases  map[string][]string
-		required []string
 		sections string
 		wantRule string
 	}{
-		{name: "populated canonical", aliases: fixAliases, sections: "## Fix\nDone.\n"},
-		{name: "populated alias", aliases: fixAliases, sections: "## Changes\nDone.\n"},
-		{name: "second alias", aliases: fixAliases, sections: "## Changelog\nDone.\n"},
-		{name: "alias heading case", aliases: fixAliases, sections: "## CHANGES\nDone.\n"},
-		{name: "canonical key case", aliases: fixAliases, required: []string{"fix"}, sections: "## Changes\nDone.\n"},
-		{name: "code-only alias", aliases: fixAliases, sections: "## Changes\n`go test ./...`\n"},
-		{name: "empty canonical and populated alias", aliases: fixAliases, sections: "## Fix\n\n## Changes\nDone.\n"},
-		{name: "populated canonical and empty alias", aliases: fixAliases, sections: "## Fix\nDone.\n\n## Changes\n"},
-		{name: "empty first alias and populated second", aliases: fixAliases, sections: "## Changes\n\n## Changelog\nDone.\n"},
-		{name: "empty alias", aliases: fixAliases, sections: "## Changes\n", wantRule: domain.RuleSectionEmpty},
-		{name: "comment-only alias", aliases: fixAliases, sections: "## Changes\n<!-- todo -->\n", wantRule: domain.RuleSectionEmpty},
-		{name: "canonical and aliases missing", aliases: fixAliases, sections: "## Other\nDone.\n", wantRule: domain.RuleSectionMissing},
-		{name: "commented-out alias heading", aliases: fixAliases, sections: "<!--\n## Changes\nDone.\n-->\n", wantRule: domain.RuleSectionMissing},
-		{name: "aliases omitted", sections: "## Changes\nDone.\n", wantRule: domain.RuleSectionMissing},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			contract := domain.DefaultPullRequestContract().Body
-			contract.RequiredSections = []string{"Fix"}
-			if tc.required != nil {
-				contract.RequiredSections = tc.required
-			}
-			contract.SectionAliases = tc.aliases
-
-			diags, err := domain.ValidatePRBody("Closes #1\n\n"+tc.sections, contract)
-			if err != nil {
-				t.Fatalf("ValidatePRBody: %v", err)
-			}
-			if tc.wantRule == "" {
-				if len(diags) != 0 {
-					t.Fatalf("got %+v, want no diagnostics", diags)
-				}
-				return
-			}
+		"empty alias":                   {fixAliases, "## Changes\n", domain.RuleSectionEmpty},
+		"comment-only alias":            {fixAliases, "## Changes\n<!-- todo -->\n", domain.RuleSectionEmpty},
+		"canonical and aliases missing": {fixAliases, "## Other\nDone.\n", domain.RuleSectionMissing},
+		"commented-out alias heading":   {fixAliases, "<!--\n## Changes\nDone.\n-->\n", domain.RuleSectionMissing},
+		"aliases omitted":               {nil, "## Changes\nDone.\n", domain.RuleSectionMissing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			diags := validateFixSection(t, "Fix", tc.aliases, tc.sections)
 			if len(diags) != 1 || diags[0].Rule != tc.wantRule {
 				t.Fatalf("got %+v, want one %q", diags, tc.wantRule)
 			}

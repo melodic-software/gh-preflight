@@ -40,44 +40,49 @@ func (m *markdownMask) renderLine(lines []string, lineIdx int) string {
 	}
 	var rendered strings.Builder
 	for idx := 0; idx < len(line); {
-		if m.commentOpen {
-			closeIdx := strings.Index(line[idx:], "-->")
-			if closeIdx == -1 {
-				break
-			}
-			m.commentOpen = false
-			idx += closeIdx + 3
-			continue
-		}
-
-		if line[idx] == '`' {
+		switch {
+		case m.commentOpen:
+			idx = m.commentEnd(line, idx)
+		case line[idx] == '`':
 			end := tickRunEnd(line, idx)
-			ticks := end - idx
-			wasInline := m.inlineTicks > 0
-			if !wasInline && hasClosingTickRun(lines, lineIdx, end, ticks) {
-				m.inlineTicks = ticks
-			} else if m.inlineTicks == ticks {
-				m.inlineTicks = 0
-			}
-			if !wasInline && m.inlineTicks == 0 {
+			if !m.isCodeDelimiter(lines, lineIdx, end, end-idx) {
 				rendered.WriteString(line[idx:end])
 			}
 			idx = end
-			continue
-		}
-
-		if m.inlineTicks == 0 && strings.HasPrefix(line[idx:], "<!--") {
+		case m.inlineTicks > 0:
+			idx++
+		case strings.HasPrefix(line[idx:], "<!--"):
 			m.commentOpen = true
-			idx += 4
-			continue
-		}
-
-		if m.inlineTicks == 0 {
+			idx += len("<!--")
+		default:
 			rendered.WriteByte(line[idx])
+			idx++
 		}
-		idx++
 	}
 	return rendered.String()
+}
+
+func (m *markdownMask) commentEnd(line string, start int) int {
+	length := strings.Index(line[start:], "-->")
+	if length == -1 {
+		return len(line)
+	}
+	m.commentOpen = false
+	return start + length + len("-->")
+}
+
+func (m *markdownMask) isCodeDelimiter(lines []string, lineIdx, end, ticks int) bool {
+	if m.inlineTicks > 0 {
+		if ticks == m.inlineTicks {
+			m.inlineTicks = 0
+		}
+		return true
+	}
+	if !hasClosingTickRun(lines, lineIdx, end, ticks) {
+		return false
+	}
+	m.inlineTicks = ticks
+	return true
 }
 
 func (m *markdownMask) maskCodeBlock(line string) bool {

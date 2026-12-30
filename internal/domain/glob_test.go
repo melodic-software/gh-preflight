@@ -58,6 +58,24 @@ func TestCompileGlobEdgeCases(t *testing.T) {
 	}
 }
 
+func TestCompileGlobDoubleStar(t *testing.T) {
+	for pattern, paths := range map[string]map[string]bool{
+		"a**z":     {"az": true, "a/b/z": true, "a/b": false},
+		"**/x.go":  {"x.go": true, "a/b/x.go": true, "ax.go": false},
+		"a/{b,}/c": {"a/b/c": true, "a//c": true, "a/,/c": false},
+	} {
+		re, err := domain.CompileGlob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, want := range paths {
+			if got := re.MatchString(path); got != want {
+				t.Errorf("%q matches %q = %t, want %t", pattern, path, got, want)
+			}
+		}
+	}
+}
+
 func TestCompileGlobKeepsMultibyteCharacters(t *testing.T) {
 	files := []string{"conf/a.toml", "conf/é.toml", "conf/{a,é}.toml", "日本/é.toml", "conf/Ã©.toml"}
 	want := map[string][]string{
