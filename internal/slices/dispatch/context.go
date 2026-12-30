@@ -35,49 +35,58 @@ func validateInstructionsLength(instructions string) error {
 	return nil
 }
 
-func normalizeContextRepos(rawItems []string, targetRepo string) ([]string, error) {
-	if len(rawItems) == 0 {
-		return nil, nil
-	}
-	_, targetOwner, targetName, targetOK := domain.SplitHostOwnerRepo(targetRepo)
-	targetKey := ""
-	if targetOK {
-		targetKey = strings.ToLower(targetOwner + "/" + targetName)
-	}
+type limitedList struct {
+	flag  string
+	limit int
+	seen  map[string]bool
+	items []string
+}
 
-	seen := make(map[string]bool)
-	out := make([]string, 0, len(rawItems))
+func (l *limitedList) add(key, item string) error {
+	if l.seen[key] {
+		return nil
+	}
+	l.seen[key] = true
+	l.items = append(l.items, item)
+	if len(l.items) > l.limit {
+		return fmt.Errorf("too many %s entries (%d): maximum is %d", l.flag, len(l.items), l.limit)
+	}
+	return nil
+}
+
+func normalizeContextRepos(rawItems []string, targetRepo string) ([]string, error) {
+	_, targetOwner, targetName, _ := domain.SplitHostOwnerRepo(targetRepo)
+	repos := limitedList{
+		flag:  "--context-repo",
+		limit: MaxContextRepos,
+		seen:  map[string]bool{strings.ToLower(targetOwner + "/" + targetName): true},
+	}
 	for _, raw := range rawItems {
-		parts, err := splitListEntry(raw, "--context-repo")
+		parts, err := splitListEntry(raw, repos.flag)
 		if err != nil {
 			return nil, err
 		}
 		for _, part := range parts {
-			if part == "" {
-				continue
+			if err := validateContextRepo(part, targetOwner); err != nil {
+				return nil, err
 			}
-			if !validContextRepoSlugPattern.MatchString(part) || strings.Contains(part, "..") {
-				return nil, fmt.Errorf("invalid --context-repo %q (expected owner/repo without path traversal)", part)
-			}
-			owner, repoName, _ := strings.Cut(part, "/")
-			if repoName == "." {
-				return nil, fmt.Errorf("invalid --context-repo %q (expected owner/repo without path traversal)", part)
-			}
-			if targetOwner != "" && !strings.EqualFold(owner, targetOwner) {
-				return nil, fmt.Errorf("context repository %q must belong to target owner %q", part, targetOwner)
-			}
-			key := strings.ToLower(part)
-			if key == targetKey || seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, part)
-			if len(out) > MaxContextRepos {
-				return nil, fmt.Errorf("too many --context-repo entries (%d): maximum is %d", len(out), MaxContextRepos)
+			if err := repos.add(strings.ToLower(part), part); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return out, nil
+	return repos.items, nil
+}
+
+func validateContextRepo(slug, targetOwner string) error {
+	owner, name, _ := strings.Cut(slug, "/")
+	if !validContextRepoSlugPattern.MatchString(slug) || strings.Contains(slug, "..") || name == "." {
+		return fmt.Errorf("invalid --context-repo %q (expected owner/repo without path traversal)", slug)
+	}
+	if targetOwner != "" && !strings.EqualFold(owner, targetOwner) {
+		return fmt.Errorf("context repository %q must belong to target owner %q", slug, targetOwner)
+	}
+	return nil
 }
 
 func containsASCIIControlOrSpace(s string) bool {
@@ -90,11 +99,7 @@ func containsASCIIControlOrSpace(s string) bool {
 }
 
 func normalizePrefetchURLs(rawItems []string) ([]string, error) {
-	if len(rawItems) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]bool)
-	out := make([]string, 0, len(rawItems))
+	urls := limitedList{flag: "--prefetch-url", limit: MaxPrefetchURLs, seen: map[string]bool{}}
 	for _, raw := range rawItems {
 		if strings.ContainsRune(raw, '\x00') {
 			return nil, fmt.Errorf("invalid --prefetch-url %q: must not contain control characters", raw)
@@ -104,29 +109,19 @@ func normalizePrefetchURLs(rawItems []string) ([]string, error) {
 			return nil, err
 		}
 		for _, part := range parts {
-			trimmed := strings.TrimSpace(part)
-			if trimmed == "" {
-				continue
-			}
-			normalized, err := normalizePrefetchURL(trimmed)
+			normalized, err := normalizePrefetchURL(part)
 			if err != nil {
 				return nil, err
 			}
-			if seen[normalized] {
-				continue
-			}
-			seen[normalized] = true
-			out = append(out, normalized)
-			if len(out) > MaxPrefetchURLs {
-				return nil, fmt.Errorf("too many --prefetch-url entries (%d): maximum is %d", len(out), MaxPrefetchURLs)
+			if err := urls.add(normalized, normalized); err != nil {
+				return nil, err
 			}
 		}
 	}
-	joined := strings.Join(out, "\n")
-	if utf8.RuneCountInString(joined) > MaxPrefetchURLsLen {
-		return nil, fmt.Errorf("serialized prefetch URLs exceed maximum length of %d characters (got %d)", MaxPrefetchURLsLen, utf8.RuneCountInString(joined))
+	if length := utf8.RuneCountInString(strings.Join(urls.items, "\n")); length > MaxPrefetchURLsLen {
+		return nil, fmt.Errorf("serialized prefetch URLs exceed maximum length of %d characters (got %d)", MaxPrefetchURLsLen, length)
 	}
-	return out, nil
+	return urls.items, nil
 }
 
 func normalizePrefetchURL(trimmed string) (string, error) {
@@ -162,37 +157,29 @@ func decodeJSONStringArray(raw string, label string) ([]string, bool, error) {
 }
 
 func splitListEntry(raw string, label string) ([]string, error) {
-	if items, isJSON, err := decodeJSONStringArray(raw, label); isJSON {
-		if err != nil {
-			return nil, err
-		}
-		var out []string
-		for _, item := range items {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-		return out, nil
+	items, isJSON, err := decodeJSONStringArray(raw, label)
+	if !isJSON {
+		items = strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == ',' })
 	}
+	return trimmedNonEmpty(items), err
+}
+
+func trimmedNonEmpty(items []string) []string {
 	var out []string
-	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		for _, part := range strings.Split(line, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				out = append(out, trimmed)
-			}
+	for _, item := range items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func splitPrefetchEntries(raw string) ([]string, error) {
-	if items, isJSON, err := decodeJSONStringArray(raw, "--prefetch-url"); isJSON {
-		if err != nil {
-			return nil, err
-		}
-		return items, nil
+	items, isJSON, err := decodeJSONStringArray(raw, "--prefetch-url")
+	if !isJSON {
+		items = strings.Split(raw, "\n")
 	}
-	return strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n"), nil
+	return trimmedNonEmpty(items), err
 }
 
 func isVisibilityCompatible(targetMeta domain.RepositoryMetadata, siblingMeta domain.RepositoryMetadata) bool {
@@ -244,49 +231,52 @@ func resolveContextRepoMetadata(
 		return contextRepoResolution{}, fmt.Errorf("cannot resolve --context-repo metadata: repository metadata reader is not configured")
 	}
 
-	targetHost, _, _, _ := domain.SplitHostOwnerRepo(targetRepo)
 	targetMeta, err := reader.GetRepositoryMetadata(ctx, targetRepo)
 	if err != nil {
 		return contextRepoResolution{}, fmt.Errorf("query target repository %q visibility: %w", targetRepo, err)
 	}
-	if targetMeta.ID <= 0 {
-		return contextRepoResolution{}, fmt.Errorf("target repository %q returned invalid numeric id %d", targetRepo, targetMeta.ID)
-	}
-	targetVis := normalizedVisibility(targetMeta)
-	if targetVis == "" {
-		return contextRepoResolution{}, fmt.Errorf("target repository %q returned unknown visibility (failing closed)", targetRepo)
+	targetVis, err := knownVisibility("target", targetRepo, targetMeta)
+	if err != nil {
+		return contextRepoResolution{}, err
 	}
 
+	hostPrefix := ""
+	if targetHost, _, _, _ := domain.SplitHostOwnerRepo(targetRepo); targetHost != "" {
+		hostPrefix = targetHost + "/"
+	}
 	ids := make([]string, 0, len(repos))
 	for _, repo := range repos {
-		lookupRef := repo
-		if targetHost != "" {
-			lookupRef = targetHost + "/" + repo
+		meta, err := reader.GetRepositoryMetadata(ctx, hostPrefix+repo)
+		if err != nil {
+			return contextRepoResolution{}, fmt.Errorf("query context repository %q metadata: %w", repo, err)
 		}
-		siblingMeta, metaErr := reader.GetRepositoryMetadata(ctx, lookupRef)
-		if metaErr != nil {
-			return contextRepoResolution{}, fmt.Errorf("query context repository %q metadata: %w", repo, metaErr)
+		visibility, err := knownVisibility("context", repo, meta)
+		if err != nil {
+			return contextRepoResolution{}, err
 		}
-		if siblingMeta.ID <= 0 {
-			return contextRepoResolution{}, fmt.Errorf("context repository %q returned invalid numeric id %d", repo, siblingMeta.ID)
-		}
-		siblingVis := normalizedVisibility(siblingMeta)
-		if siblingVis == "" {
-			return contextRepoResolution{}, fmt.Errorf("context repository %q returned unknown visibility (failing closed)", repo)
-		}
-		if !isVisibilityCompatible(targetMeta, siblingMeta) {
+		if !isVisibilityCompatible(targetMeta, meta) {
 			return contextRepoResolution{}, fmt.Errorf(
 				"refusing to attach %s context repository %q to %s target repository %q: public callers may only reference public context repos; internal callers may only reference public or internal context repos",
-				siblingVis, repo, targetVis, targetRepo,
+				visibility, repo, targetVis, targetRepo,
 			)
 		}
-		ids = append(ids, strconv.FormatInt(siblingMeta.ID, 10))
+		ids = append(ids, strconv.FormatInt(meta.ID, 10))
 	}
 
-	emitIDs := targetVis == "private" || targetVis == "internal"
 	return contextRepoResolution{
 		Repos: repos,
 		IDs:   ids,
-		Emit:  emitIDs,
+		Emit:  targetVis == "private" || targetVis == "internal",
 	}, nil
+}
+
+func knownVisibility(role, repo string, meta domain.RepositoryMetadata) (string, error) {
+	if meta.ID <= 0 {
+		return "", fmt.Errorf("%s repository %q returned invalid numeric id %d", role, repo, meta.ID)
+	}
+	visibility := normalizedVisibility(meta)
+	if visibility == "" {
+		return "", fmt.Errorf("%s repository %q returned unknown visibility (failing closed)", role, repo)
+	}
+	return visibility, nil
 }

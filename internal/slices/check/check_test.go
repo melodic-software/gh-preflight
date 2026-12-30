@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,6 +207,29 @@ func TestCheckPassesWhenNoChangedFileNeedsTheMissingTool(t *testing.T) {
 	}
 }
 
+func runCheckOnMainGo(providers []domain.CheckProvider, args ...string) (int, string) {
+	var stdout, stderr bytes.Buffer
+	code := check.RunCLI(context.Background(), append([]string{"--changed"}, args...), check.CommandDeps{
+		Describer:     stubDescriber{cfg: domain.PreflightConfig{RepoRoot: "/tmp/repo"}},
+		Detector:      stubDetector{changed: []string{"main.go"}},
+		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return providers },
+		Renderer:      renderer.New(),
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+		WorkDir:       "/tmp/repo",
+	})
+	return code, stdout.String()
+}
+
+func decodeSummary(t *testing.T, raw string) domain.RunSummary {
+	t.Helper()
+	var summary domain.RunSummary
+	if err := json.Unmarshal([]byte(raw), &summary); err != nil {
+		t.Fatal(err)
+	}
+	return summary
+}
+
 func TestCheckSeparatesUnverifiedChecksFromFindings(t *testing.T) {
 	stub := func(id string) stubProvider {
 		return stubProvider{
@@ -213,6 +237,7 @@ func TestCheckSeparatesUnverifiedChecksFromFindings(t *testing.T) {
 			probe: domain.CapabilityProbe{Available: true},
 		}
 	}
+	const unverifiedLine = "  [unverified] slow (timed out after 1s, not checked)\n    fix: run again\n"
 	slow, warns, fails := stub("slow"), stub("warns"), stub("fails")
 	slow.runErr = &domain.UnverifiedError{Reason: "timed out after 1s, not checked", Remediation: "run again"}
 	warns.diags = []domain.Diagnostic{{CheckID: "warns", Severity: domain.SeverityWarning, Message: "advice"}}
@@ -228,43 +253,22 @@ func TestCheckSeparatesUnverifiedChecksFromFindings(t *testing.T) {
 		{"a finding wins", []domain.CheckProvider{slow, fails}, domain.ExitFindings, "gh-preflight check: failed ("},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := func(args ...string) (int, string) {
-				var stdout, stderr bytes.Buffer
-				code := check.RunCLI(context.Background(), args, check.CommandDeps{
-					Describer:     stubDescriber{cfg: domain.PreflightConfig{RepoRoot: "/tmp/repo"}},
-					Detector:      stubDetector{changed: []string{"main.go"}},
-					BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return tc.providers },
-					Renderer:      renderer.New(),
-					Stdout:        &stdout,
-					Stderr:        &stderr,
-					WorkDir:       "/tmp/repo",
-				})
-				return code, stdout.String()
-			}
-
-			code, text := run("--changed")
+			code, text := runCheckOnMainGo(tc.providers)
 			if code != tc.wantCode {
 				t.Errorf("exit code = %d, want %d", code, tc.wantCode)
 			}
-			for _, want := range []string{tc.wantText, "  [unverified] slow (timed out after 1s, not checked)\n    fix: run again\n"} {
-				if !strings.Contains(text, want) {
-					t.Errorf("missing %q in:\n%s", want, text)
-				}
+			if !strings.Contains(text, tc.wantText) || !strings.Contains(text, unverifiedLine) {
+				t.Errorf("missing %q or %q in:\n%s", tc.wantText, unverifiedLine, text)
 			}
 
-			code, raw := run("--changed", "--json")
-			var summary domain.RunSummary
-			if err := json.Unmarshal([]byte(raw), &summary); err != nil {
-				t.Fatal(err)
-			}
+			code, raw := runCheckOnMainGo(tc.providers, "--json")
+			summary := decodeSummary(t, raw)
 			unverified := domain.UnverifiedResults(summary.Results)
 			if code != tc.wantCode || summary.OK || len(unverified) != 1 || unverified[0].CheckID != "slow" {
 				t.Errorf("code=%d ok=%t unverified=%+v", code, summary.OK, unverified)
 			}
-			for _, d := range summary.Diagnostics {
-				if d.CheckID == "slow" {
-					t.Errorf("unverified check must not appear as a finding: %+v", d)
-				}
+			if slices.ContainsFunc(summary.Diagnostics, func(d domain.Diagnostic) bool { return d.CheckID == "slow" }) {
+				t.Errorf("unverified check must not appear as a finding: %+v", summary.Diagnostics)
 			}
 		})
 	}

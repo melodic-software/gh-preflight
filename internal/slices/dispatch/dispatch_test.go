@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/configloader"
 	"github.com/melodic-software/gh-preflight/internal/adapters/renderer"
@@ -178,21 +180,84 @@ jobs: {}
 	}
 }
 
+func TestWorkflowIsDispatchableInEveryTriggerForm(t *testing.T) {
+	for _, workflow := range []string{
+		"on: workflow_dispatch",
+		"on: [push, workflow_dispatch]",
+		"on:\n  push:\n  workflow_dispatch:",
+		"on:\n  workflow_dispatch:\n    inputs:",
+	} {
+		schema, err := dispatch.ParseWorkflowSchema([]byte(workflow), "worker.yml")
+		if err != nil || !schema.Dispatchable || len(schema.Inputs) != 0 {
+			t.Errorf("%q: got (%+v, %v), want a dispatchable workflow without inputs", workflow, schema, err)
+		}
+	}
+	for _, workflow := range []string{"on: push", "on: [push, [workflow_dispatch]]", "name: none"} {
+		if schema, err := dispatch.ParseWorkflowSchema([]byte(workflow), "worker.yml"); err != nil || schema.Dispatchable {
+			t.Errorf("%q: got (%+v, %v), want a workflow that is not dispatchable", workflow, schema, err)
+		}
+	}
+}
+
+func TestValidateDispatchReportsEveryInvalidInput(t *testing.T) {
+	enabled := true
+	in := dispatch.ValidationInput{
+		PolicyCapability: "worker",
+		Automation: domain.AutomationConfig{Present: true, Capabilities: map[string]domain.CapabilityPolicy{
+			"worker": {Enabled: &enabled, AllowedEffects: []string{domain.EffectReadOnly}},
+		}},
+		Mode:          "readonly",
+		WorkflowFound: true,
+		WorkflowPath:  "worker.yml",
+		WorkflowSchema: domain.WorkflowSchema{Dispatchable: true, Inputs: map[string]domain.WorkflowInputSpec{
+			"blank":     {Type: "string", Required: true},
+			"defaulted": {Type: "string", Required: true, HasDefault: true},
+			"flag":      {Type: "boolean"},
+			"kind":      {Type: "choice", Options: []string{"a", "b"}},
+			"missing":   {Type: "string", Required: true},
+		}},
+		RequestedInputs: map[string]string{"blank": " ", "flag": "yes", "kind": "c", "other": "1"},
+	}
+	var got []string
+	for _, d := range dispatch.ValidateDispatch(in) {
+		got = append(got, d.Message)
+	}
+	want := []string{
+		`Boolean input "flag" received "yes" (expected "true" or "false").`,
+		`Input "kind" value "c" is not allowed by workflow "worker.yml" (options: a, b).`,
+		`Workflow "worker.yml" requires input "blank", which was not provided.`,
+		`Workflow "worker.yml" requires input "missing", which was not provided.`,
+		`Input "other" is not supported by workflow "worker.yml" (supported inputs: blank, defaulted, flag, kind, missing).`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("messages = %q, want %q", got, want)
+	}
+
+	in.PolicyCapability = "unknown"
+	in.WorkflowSchema.Inputs = nil
+	in.RequestedInputs = map[string]string{"other": "1"}
+	got = nil
+	for _, d := range dispatch.ValidateDispatch(in) {
+		got = append(got, d.Message)
+	}
+	want = []string{
+		`Capability "unknown" is not enabled in automation.json.`,
+		`Input "other" is not supported by workflow "worker.yml" (supported inputs: (none)).`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("messages = %q, want %q", got, want)
+	}
+}
+
 func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
-	repoDir := t.TempDir()
-	userDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, ".github", "workflows"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "worker.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	repoDir, loader := setupDispatchFixture(t, "")
+	cli := dispatchCLI{loader: loader, repoDir: repoDir, slug: "acme/widget"}
 
 	tests := []struct {
 		name       string
 		automation string
 		args       []string
-		wantRules  []string
+		wantRule   string
 	}{
 		{
 			name: "disabled capability rejected",
@@ -202,8 +267,8 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
     "task-worker": { "enabled": false, "allowedEffects": ["read-only"] }
   }
 }`,
-			args:      []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "readonly", "--json"},
-			wantRules: []string{dispatch.RuleCapabilityDisabled},
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "readonly", "--json"},
+			wantRule: dispatch.RuleCapabilityDisabled,
 		},
 		{
 			name: "missing branch-push and pull-request-write for draft-pr",
@@ -213,8 +278,8 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
     "task-worker": { "enabled": true, "allowedEffects": ["read-only"] }
   }
 }`,
-			args:      []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "draft-pr", "--json"},
-			wantRules: []string{dispatch.RuleEffectNotAllowed},
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "draft-pr", "--json"},
+			wantRule: dispatch.RuleEffectNotAllowed,
 		},
 		{
 			name: "hold without label effect rejected",
@@ -224,8 +289,8 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
     "task-worker": { "enabled": true, "allowedEffects": ["read-only", "branch-push", "pull-request-write"] }
   }
 }`,
-			args:      []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "pr", "--hold", "--json"},
-			wantRules: []string{dispatch.RuleEffectNotAllowed},
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--mode", "pr", "--hold", "--json"},
+			wantRule: dispatch.RuleEffectNotAllowed,
 		},
 		{
 			name: "disabled stage rejected",
@@ -238,8 +303,8 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
     "task-worker": { "enabled": true, "allowedEffects": ["read-only"] }
   }
 }`,
-			args:      []string{"--workflow", "worker.yml", "--capability", "task-worker", "--stage", "nightly-audit", "--mode", "readonly", "--json"},
-			wantRules: []string{dispatch.RuleStageDisabled},
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--stage", "nightly-audit", "--mode", "readonly", "--json"},
+			wantRule: dispatch.RuleStageDisabled,
 		},
 		{
 			name: "unsupported workflow input rejected",
@@ -249,8 +314,8 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
     "task-worker": { "enabled": true, "allowedEffects": ["read-only"] }
   }
 }`,
-			args:      []string{"--workflow", "worker.yml", "--capability", "task-worker", "--input", "unknown_flag=1", "--json"},
-			wantRules: []string{dispatch.RuleUnsupportedWorkflowInput},
+			args:     []string{"--workflow", "worker.yml", "--capability", "task-worker", "--input", "unknown_flag=1", "--json"},
+			wantRule: dispatch.RuleUnsupportedWorkflowInput,
 		},
 		{
 			name: "invalid choice option rejected",
@@ -260,8 +325,8 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
     "code-audit": { "enabled": true, "allowedEffects": ["read-only"] }
   }
 }`,
-			args:      []string{"--workflow", "worker.yml", "--capability", "code-audit", "--input", "capability=not-an-option", "--json"},
-			wantRules: []string{dispatch.RuleInvalidInputChoice},
+			args:     []string{"--workflow", "worker.yml", "--capability", "code-audit", "--input", "capability=not-an-option", "--json"},
+			wantRule: dispatch.RuleInvalidInputChoice,
 		},
 	}
 
@@ -270,41 +335,13 @@ func TestDispatchFailsFastOnPolicyAndInputViolations(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(tc.automation), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			loader := &configloader.Loader{
-				UserConfigPath: filepath.Join(userDir, "nonexistent.json"),
-				EnvLookup:      func(string) string { return "" },
-			}
 			disp := &fakeDispatcher{}
-			var stdout, stderr bytes.Buffer
-			code := dispatch.RunCLI(context.Background(), tc.args, dispatch.CommandDeps{
-				Describer:       loader,
-				RemoteDescriber: loader,
-				SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
-				Dispatcher:      disp,
-				Renderer:        renderer.New(),
-				Stdin:           strings.NewReader(""),
-				Stdout:          &stdout,
-				Stderr:          &stderr,
-				WorkDir:         repoDir,
-			})
-			if code != domain.ExitFindings {
-				t.Fatalf("exit=%d, want ExitFindings; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
-			}
+			rep := cli.run(disp, tc.args...).report(t, domain.ExitFindings)
 			if len(disp.dispatched) != 0 {
 				t.Fatalf("DispatchWorkflow MUST NOT be called when validation fails")
 			}
-			var rep domain.DispatchReport
-			if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-				t.Fatalf("invalid JSON: %v\nraw=%s", err, stdout.String())
-			}
-			found := make(map[string]bool)
-			for _, d := range rep.Diagnostics {
-				found[d.Rule] = true
-			}
-			for _, want := range tc.wantRules {
-				if !found[want] {
-					t.Fatalf("expected rule %q in diagnostics: %+v", want, rep.Diagnostics)
-				}
+			if !slices.ContainsFunc(rep.Diagnostics, func(d domain.Diagnostic) bool { return d.Rule == tc.wantRule }) {
+				t.Fatalf("expected rule %q in diagnostics: %+v", tc.wantRule, rep.Diagnostics)
 			}
 		})
 	}
@@ -615,56 +652,21 @@ func TestDispatchExplicitRefWithoutRepoReadsRemotelyAndPreservesHost(t *testing.
 }
 
 func TestDispatchWatchLifecycle(t *testing.T) {
-	repoDir := t.TempDir()
-	userDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, ".github", "workflows"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	auto := `{"schemaVersion":1,"capabilities":{"code-audit":{"enabled":true,"allowedEffects":["read-only"]}}}`
-	if err := os.WriteFile(filepath.Join(repoDir, "automation.json"), []byte(auto), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, ".github", "workflows", "worker.yml"), []byte(sampleWorkflowYAML), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	repoDir, loader := setupDispatchFixture(t, "")
+	cli := dispatchCLI{loader: loader, repoDir: repoDir, slug: "acme/widget"}
+	watchArgs := []string{"--workflow", "worker.yml", "--capability", "code-audit", "--watch"}
 
-	newLoader := func() *configloader.Loader {
-		return &configloader.Loader{
-			UserConfigPath: filepath.Join(userDir, "nonexistent.json"),
-			EnvLookup:      func(string) string { return "" },
-		}
-	}
-
-	runWatch := func(t *testing.T, disp *fakeDispatcher, wantExit int, flags ...string) []byte {
+	runWatch := func(t *testing.T, disp *fakeDispatcher, wantExit int, flags ...string) domain.DispatchReport {
 		t.Helper()
-		args := []string{"--workflow", "worker.yml", "--capability", "code-audit", "--watch"}
-		args = append(args, flags...)
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), append(args, "--json"), dispatch.CommandDeps{
-			Describer:       newLoader(),
-			RemoteDescriber: newLoader(),
-			SlugResolver:    fakeSlugResolver{slug: "acme/widget"},
-			Dispatcher:      disp,
-			Renderer:        renderer.New(),
-			Stdin:           strings.NewReader(""),
-			Stdout:          &stdout,
-			Stderr:          &stderr,
-			WorkDir:         repoDir,
-		})
-
-		if code != wantExit {
-			t.Fatalf("watch exit=%d, want %d stderr=%s stdout=%s", code, wantExit, stderr.String(), stdout.String())
-		}
-		return stdout.Bytes()
+		return cli.run(disp, slices.Concat(watchArgs, flags, []string{"--json"})...).report(t, wantExit)
 	}
 
 	t.Run("dry-run with --watch records watch=true without invoking WatchRun", func(t *testing.T) {
 		disp := &fakeDispatcher{}
-		stdout := runWatch(t, disp, domain.ExitOK, "--watch-timeout", "5m", "--dry-run")
+		rep := runWatch(t, disp, domain.ExitOK, "--watch-timeout", "5m", "--dry-run")
 		if len(disp.dispatched) != 0 || len(disp.watched) != 0 {
 			t.Fatalf("dry-run must not dispatch or watch, dispatched=%d watched=%d", len(disp.dispatched), len(disp.watched))
 		}
-		rep := decodeDispatchReport(t, stdout)
 		if !rep.OK || !rep.DryRun || !rep.Watch || rep.WatchTimeout != "5m0s" {
 			t.Fatalf("unexpected dry-run report: %+v", rep)
 		}
@@ -672,24 +674,9 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 
 	t.Run("invalid --watch-timeout rejected even with --dry-run", func(t *testing.T) {
 		for _, bad := range []string{"0s", "-5m", "not-a-duration"} {
-			var stdout, stderr bytes.Buffer
-			code := dispatch.RunCLI(context.Background(), []string{
-				"--workflow", "worker.yml", "--capability", "code-audit",
-				"--watch", "--watch-timeout", bad, "--dry-run",
-			}, dispatch.CommandDeps{
-				Describer:  newLoader(),
-				Dispatcher: &fakeDispatcher{},
-				Renderer:   renderer.New(),
-				Stdin:      strings.NewReader(""),
-				Stdout:     &stdout,
-				Stderr:     &stderr,
-				WorkDir:    repoDir,
-			})
-			if code != domain.ExitConfigError {
-				t.Fatalf("bad timeout %q exit=%d, want ExitConfigError", bad, code)
-			}
-			if !strings.Contains(stderr.String(), "--watch-timeout") {
-				t.Fatalf("expected --watch-timeout error for %q, got %q", bad, stderr.String())
+			run := cli.run(&fakeDispatcher{}, slices.Concat(watchArgs, []string{"--watch-timeout", bad, "--dry-run"})...)
+			if !run.refusedWith("--watch-timeout") {
+				t.Fatalf("got %+v, want a refusal with %q", run, "--watch-timeout")
 			}
 		}
 	})
@@ -698,7 +685,7 @@ func TestDispatchWatchLifecycle(t *testing.T) {
 	testWatchFailures(t, runWatch)
 }
 
-type watchCommand func(t *testing.T, disp *fakeDispatcher, wantExit int, flags ...string) []byte
+type watchCommand func(t *testing.T, disp *fakeDispatcher, wantExit int, flags ...string) domain.DispatchReport
 
 func testWatchSuccess(t *testing.T, runWatch watchCommand) {
 	t.Helper()
@@ -711,14 +698,13 @@ func testWatchSuccess(t *testing.T, runWatch watchCommand) {
 				ExitCode:   0,
 			},
 		}
-		stdout := runWatch(t, disp, domain.ExitOK, "--watch-timeout", "2m")
+		rep := runWatch(t, disp, domain.ExitOK, "--watch-timeout", "2m")
 		if len(disp.watched) != 1 || disp.watched[0].RunID != "556677" || disp.watched[0].Repo != "acme/widget" {
 			t.Fatalf("unexpected WatchRun calls: %+v", disp.watched)
 		}
 		if !disp.watchHadDeadline {
 			t.Fatalf("expected WatchRun context to carry timeout deadline")
 		}
-		rep := decodeDispatchReport(t, stdout)
 		if !rep.OK || !rep.Watch || rep.RunID != "556677" || rep.WatchStatus != "completed" || rep.WatchConclusion != "success" {
 			t.Fatalf("unexpected report: %+v", rep)
 		}
@@ -736,8 +722,7 @@ func testWatchFailures(t *testing.T, runWatch watchCommand) {
 				ExitCode:   1,
 			},
 		}
-		stdout := runWatch(t, disp, domain.ExitFindings)
-		rep := decodeDispatchReport(t, stdout)
+		rep := runWatch(t, disp, domain.ExitFindings)
 		requireWatchFailure(t, rep, dispatch.RuleWatchRunFailed)
 		if rep.WatchConclusion != "failure" {
 			t.Fatalf("unexpected failed watch report: %+v", rep)
@@ -749,8 +734,7 @@ func testWatchFailures(t *testing.T, runWatch watchCommand) {
 			runURL:   "https://github.com/acme/widget/actions/runs/556679",
 			watchErr: context.DeadlineExceeded,
 		}
-		stdout := runWatch(t, disp, domain.ExitFindings, "--watch-timeout", "10s")
-		rep := decodeDispatchReport(t, stdout)
+		rep := runWatch(t, disp, domain.ExitFindings, "--watch-timeout", "10s")
 		requireWatchFailure(t, rep, dispatch.RuleWatchTimeout)
 		if rep.WatchStatus != "timed_out" {
 			t.Fatalf("unexpected timeout report: %+v", rep)
@@ -761,11 +745,10 @@ func testWatchFailures(t *testing.T, runWatch watchCommand) {
 		disp := &fakeDispatcher{
 			runURL: "",
 		}
-		stdout := runWatch(t, disp, domain.ExitFindings)
+		rep := runWatch(t, disp, domain.ExitFindings)
 		if len(disp.watched) != 0 {
 			t.Fatalf("WatchRun must not be called when runID cannot be parsed")
 		}
-		rep := decodeDispatchReport(t, stdout)
 		requireWatchFailure(t, rep, dispatch.RuleWatchRunIDMissing)
 	})
 }
@@ -865,12 +848,50 @@ func requireWatchFailure(t *testing.T, rep domain.DispatchReport, rule string) {
 	}
 }
 
+type dispatchCLI struct {
+	loader  *configloader.Loader
+	repoDir string
+	slug    string
+	now     func() time.Time
+}
+
+type dispatchRun struct {
+	code           int
+	stdout, stderr string
+}
+
+func (c dispatchCLI) run(disp *fakeDispatcher, args ...string) dispatchRun {
+	var stdout, stderr bytes.Buffer
+	code := dispatch.RunCLI(context.Background(), args, dispatch.CommandDeps{
+		Describer:       c.loader,
+		RemoteDescriber: c.loader,
+		SlugResolver:    fakeSlugResolver{slug: c.slug},
+		Dispatcher:      disp,
+		Renderer:        renderer.New(),
+		Stdin:           strings.NewReader(""),
+		Stdout:          &stdout,
+		Stderr:          &stderr,
+		WorkDir:         c.repoDir,
+		Now:             c.now,
+	})
+	return dispatchRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+func (r dispatchRun) report(t *testing.T, wantExit int) domain.DispatchReport {
+	t.Helper()
+	if r.code != wantExit {
+		t.Fatalf("exit=%d, want %d; stderr=%s stdout=%s", r.code, wantExit, r.stderr, r.stdout)
+	}
+	return decodeDispatchReport(t, []byte(r.stdout))
+}
+
+func (r dispatchRun) refusedWith(message string) bool {
+	return r.code == domain.ExitConfigError && strings.Contains(r.stderr, message)
+}
+
 func requireSuccessfulDispatch(t *testing.T, code int, stdout, stderr *bytes.Buffer) domain.DispatchReport {
 	t.Helper()
-	if code != domain.ExitOK {
-		t.Fatalf("exit=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
-	}
-	return decodeDispatchReport(t, stdout.Bytes())
+	return dispatchRun{code: code, stdout: stdout.String(), stderr: stderr.String()}.report(t, domain.ExitOK)
 }
 
 func decodeDispatchReport(t *testing.T, data []byte) domain.DispatchReport {

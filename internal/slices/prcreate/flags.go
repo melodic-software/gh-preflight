@@ -113,42 +113,35 @@ func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 	}
 
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
-
-		if arg == "--" {
+		if args[i] == "--" {
 			parsed.ForwardArgs = append(parsed.ForwardArgs, args[i:]...)
 			break
 		}
-
-		if consumed, nextIdx, err := parsePreflightFlag(&parsed, args, i); err != nil {
+		lastConsumed, err := parseCreateArgument(&parsed, args, i)
+		if err != nil {
 			return ParsedCreateFlags{}, err
-		} else if consumed {
-			i = nextIdx
-			continue
 		}
-
-		if strings.HasPrefix(arg, "--") {
-			nextIdx, err := parseLongCreateFlag(&parsed, args, i)
-			if err != nil {
-				return ParsedCreateFlags{}, err
-			}
-			i = nextIdx
-			continue
-		}
-
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			nextIdx, err := parseShortCreateFlags(&parsed, args, i)
-			if err != nil {
-				return ParsedCreateFlags{}, err
-			}
-			i = nextIdx
-			continue
-		}
-
-		parsed.ForwardArgs = append(parsed.ForwardArgs, arg)
+		i = lastConsumed
 	}
 
 	return parsed, nil
+}
+
+func parseCreateArgument(p *ParsedCreateFlags, args []string, idx int) (int, error) {
+	consumed, lastConsumed, err := parsePreflightFlag(p, args, idx)
+	if err != nil || consumed {
+		return lastConsumed, err
+	}
+	arg := args[idx]
+	switch {
+	case strings.HasPrefix(arg, "--"):
+		return parseLongCreateFlag(p, args, idx)
+	case strings.HasPrefix(arg, "-") && len(arg) > 1:
+		return parseShortCreateFlags(p, args, idx)
+	default:
+		p.ForwardArgs = append(p.ForwardArgs, arg)
+		return idx, nil
+	}
 }
 
 func parsePreflightFlag(p *ParsedCreateFlags, args []string, idx int) (bool, int, error) {
@@ -228,43 +221,40 @@ func parseLongCreateFlag(p *ParsedCreateFlags, args []string, idx int) (int, err
 }
 
 func parseShortCreateFlags(p *ParsedCreateFlags, args []string, idx int) (int, error) {
-	arg := args[idx]
-	cluster := arg[1:]
-	for ci := 0; ci < len(cluster); ci++ {
-		ch := cluster[ci]
-		spec, ok := shortFlagRegistry[ch]
+	cluster := args[idx][1:]
+	for i := range len(cluster) {
+		spec, ok := shortFlagRegistry[cluster[i]]
 		if !ok {
 			break
 		}
-		if spec.kind == flagKindBool {
-			if spec.applyBool != nil {
-				spec.applyBool(p)
-			}
-			continue
+		if spec.kind != flagKindBool {
+			return parseShortFlagValue(p, args, idx, i+1, spec)
 		}
-		rest := cluster[ci+1:]
-		if rest != "" {
-			argIdx := len(p.ForwardArgs)
-			p.ForwardArgs = append(p.ForwardArgs, arg)
-			if spec.applyValue != nil {
-				spec.applyValue(p, flagValueToken{val: rest, argIdx: argIdx, attached: true, prefix: "-" + cluster[:ci+1]})
-			}
-			return idx, nil
+		if spec.applyBool != nil {
+			spec.applyBool(p)
 		}
-		if idx+1 >= len(args) {
-			return idx, fmt.Errorf("flag -%c requires a value", ch)
-		}
-		val := args[idx+1]
-		p.ForwardArgs = append(p.ForwardArgs, arg)
-		valIdx := len(p.ForwardArgs)
-		p.ForwardArgs = append(p.ForwardArgs, val)
-		if spec.applyValue != nil {
-			spec.applyValue(p, flagValueToken{val: val, argIdx: valIdx})
-		}
-		return idx + 1, nil
 	}
-	p.ForwardArgs = append(p.ForwardArgs, arg)
+	p.ForwardArgs = append(p.ForwardArgs, args[idx])
 	return idx, nil
+}
+
+func parseShortFlagValue(p *ParsedCreateFlags, args []string, idx, flagPos int, spec flagSpec) (int, error) {
+	arg := args[idx]
+	flags, attached := arg[:flagPos+1], arg[flagPos+1:]
+	token := flagValueToken{val: attached, argIdx: len(p.ForwardArgs), attached: true, prefix: flags}
+	forwarded := args[idx : idx+1]
+	if attached == "" {
+		if idx+1 >= len(args) {
+			return idx, fmt.Errorf("flag -%c requires a value", arg[flagPos])
+		}
+		token = flagValueToken{val: args[idx+1], argIdx: len(p.ForwardArgs) + 1}
+		forwarded = args[idx : idx+2]
+	}
+	p.ForwardArgs = append(p.ForwardArgs, forwarded...)
+	if spec.applyValue != nil {
+		spec.applyValue(p, token)
+	}
+	return idx + len(forwarded) - 1, nil
 }
 
 func (p *ParsedCreateFlags) RewriteBodyFile(newPath string) {

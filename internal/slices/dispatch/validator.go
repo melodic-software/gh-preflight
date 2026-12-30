@@ -110,113 +110,110 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 }
 
 func validateCapability(in ValidationInput) []domain.Diagnostic {
-	var diags []domain.Diagnostic
-	capPolicy, exists := in.Automation.Capabilities[in.PolicyCapability]
+	policy, exists := in.Automation.Capabilities[in.PolicyCapability]
 	if !exists {
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     CheckID,
-			Rule:        RuleCapabilityDisabled,
-			Severity:    domain.SeverityError,
-			File:        in.Automation.Source,
-			Message:     fmt.Sprintf("Capability %q is not enabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
-			Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
-		})
-	} else if !capPolicy.IsEnabled() {
-		diags = append(diags, domain.Diagnostic{
-			CheckID:     CheckID,
-			Rule:        RuleCapabilityDisabled,
-			Severity:    domain.SeverityError,
-			File:        in.Automation.Source,
-			Message:     fmt.Sprintf("Capability %q is disabled in %s.", in.PolicyCapability, sourceLabel(in.Automation.Source)),
-			Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
-		})
-	} else {
-		for _, reqEffect := range RequiredEffects(in.Mode, in.Hold) {
-			if capPolicy.RefusesEffect(reqEffect) {
-				allowed := "(none)"
-				if len(capPolicy.AllowedEffects) > 0 {
-					allowed = strings.Join(capPolicy.AllowedEffects, ", ")
-				}
-				reason := fmt.Sprintf("mode=%s", in.Mode)
-				if reqEffect == domain.EffectLabel && in.Hold {
-					reason = "--hold"
-				}
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleEffectNotAllowed,
-					Severity:    domain.SeverityError,
-					File:        in.Automation.Source,
-					Message:     fmt.Sprintf("Capability %q lacks required allowedEffect %q for %s (allowed: %s).", in.PolicyCapability, reqEffect, reason, allowed),
-					Remediation: fmt.Sprintf("Add %q to capabilities.%s.allowedEffects in automation.json, or choose a mode permitted by the repository.", reqEffect, in.PolicyCapability),
-				})
-			}
+		return []domain.Diagnostic{capabilityDisabled(in, "not enabled")}
+	}
+	if !policy.IsEnabled() {
+		return []domain.Diagnostic{capabilityDisabled(in, "disabled")}
+	}
+	var diags []domain.Diagnostic
+	for _, effect := range RequiredEffects(in.Mode, in.Hold) {
+		if policy.RefusesEffect(effect) {
+			diags = append(diags, effectNotAllowed(in, effect, policy.AllowedEffects))
 		}
 	}
 	return diags
 }
 
+func capabilityDisabled(in ValidationInput, state string) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        RuleCapabilityDisabled,
+		Severity:    domain.SeverityError,
+		File:        in.Automation.Source,
+		Message:     fmt.Sprintf("Capability %q is %s in %s.", in.PolicyCapability, state, sourceLabel(in.Automation.Source)),
+		Remediation: fmt.Sprintf("Set capabilities.%s.enabled to true in automation.json.", in.PolicyCapability),
+	}
+}
+
+func effectNotAllowed(in ValidationInput, effect string, allowed []string) domain.Diagnostic {
+	reason := fmt.Sprintf("mode=%s", in.Mode)
+	if effect == domain.EffectLabel && in.Hold {
+		reason = "--hold"
+	}
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        RuleEffectNotAllowed,
+		Severity:    domain.SeverityError,
+		File:        in.Automation.Source,
+		Message:     fmt.Sprintf("Capability %q lacks required allowedEffect %q for %s (allowed: %s).", in.PolicyCapability, effect, reason, listOrNone(allowed)),
+		Remediation: fmt.Sprintf("Add %q to capabilities.%s.allowedEffects in automation.json, or choose a mode permitted by the repository.", effect, in.PolicyCapability),
+	}
+}
+
+func listOrNone(items []string) string {
+	if len(items) == 0 {
+		return "(none)"
+	}
+	return strings.Join(items, ", ")
+}
+
 func validateWorkflowInputs(in ValidationInput) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	supportedKeys := slices.Sorted(maps.Keys(in.WorkflowSchema.Inputs))
-	supportedSummary := "(none)"
-	if len(supportedKeys) > 0 {
-		supportedSummary = strings.Join(supportedKeys, ", ")
-	}
-
 	for _, key := range slices.Sorted(maps.Keys(in.RequestedInputs)) {
-		val := in.RequestedInputs[key]
-		spec, exists := in.WorkflowSchema.Inputs[key]
-		if !exists {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
-				Rule:        RuleUnsupportedWorkflowInput,
-				Severity:    domain.SeverityError,
-				File:        in.WorkflowPath,
-				Message:     fmt.Sprintf("Input %q is not supported by workflow %q (supported inputs: %s).", key, in.WorkflowPath, supportedSummary),
-				Remediation: "Remove the unsupported flag/input or update dispatchBindings.inputMap to match the workflow schema.",
-			})
+		spec, supported := in.WorkflowSchema.Inputs[key]
+		if !supported {
+			diags = append(diags, inputDiagnostic(in, RuleUnsupportedWorkflowInput,
+				fmt.Sprintf("Input %q is not supported by workflow %q (supported inputs: %s).", key, in.WorkflowPath, listOrNone(supportedKeys)),
+				"Remove the unsupported flag/input or update dispatchBindings.inputMap to match the workflow schema.",
+			))
 			continue
 		}
-
-		if spec.Type == "choice" && len(spec.Options) > 0 && !containsOption(spec.Options, val) {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
-				Rule:        RuleInvalidInputChoice,
-				Severity:    domain.SeverityError,
-				File:        in.WorkflowPath,
-				Message:     fmt.Sprintf("Input %q value %q is not allowed by workflow %q (options: %s).", key, val, in.WorkflowPath, strings.Join(spec.Options, ", ")),
-				Remediation: fmt.Sprintf("Set %s to one of: %s.", key, strings.Join(spec.Options, ", ")),
-			})
-		}
-
-		if spec.Type == "boolean" && val != "true" && val != "false" {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     CheckID,
-				Rule:        RuleInvalidInputBoolean,
-				Severity:    domain.SeverityError,
-				File:        in.WorkflowPath,
-				Message:     fmt.Sprintf("Boolean input %q received %q (expected \"true\" or \"false\").", key, val),
-				Remediation: fmt.Sprintf("Pass \"true\" or \"false\" for input %q.", key),
-			})
-		}
+		diags = append(diags, validateInputValue(in, key, spec)...)
 	}
 
 	for _, key := range supportedKeys {
 		spec := in.WorkflowSchema.Inputs[key]
-		if spec.Required && !spec.HasDefault {
-			if v, provided := in.RequestedInputs[key]; !provided || strings.TrimSpace(v) == "" {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleRequiredInputMissing,
-					Severity:    domain.SeverityError,
-					File:        in.WorkflowPath,
-					Message:     fmt.Sprintf("Workflow %q requires input %q, which was not provided.", in.WorkflowPath, key),
-					Remediation: fmt.Sprintf("Provide input %q via the corresponding flag or --input %s=<value>.", key, key),
-				})
-			}
+		if spec.Required && !spec.HasDefault && strings.TrimSpace(in.RequestedInputs[key]) == "" {
+			diags = append(diags, inputDiagnostic(in, RuleRequiredInputMissing,
+				fmt.Sprintf("Workflow %q requires input %q, which was not provided.", in.WorkflowPath, key),
+				fmt.Sprintf("Provide input %q via the corresponding flag or --input %s=<value>.", key, key),
+			))
 		}
 	}
 	return diags
+}
+
+func validateInputValue(in ValidationInput, key string, spec domain.WorkflowInputSpec) []domain.Diagnostic {
+	val := in.RequestedInputs[key]
+	switch {
+	case spec.Type == "choice" && len(spec.Options) > 0 && !containsOption(spec.Options, val):
+		options := strings.Join(spec.Options, ", ")
+		return []domain.Diagnostic{inputDiagnostic(in, RuleInvalidInputChoice,
+			fmt.Sprintf("Input %q value %q is not allowed by workflow %q (options: %s).", key, val, in.WorkflowPath, options),
+			fmt.Sprintf("Set %s to one of: %s.", key, options),
+		)}
+	case spec.Type == "boolean" && val != "true" && val != "false":
+		return []domain.Diagnostic{inputDiagnostic(in, RuleInvalidInputBoolean,
+			fmt.Sprintf("Boolean input %q received %q (expected \"true\" or \"false\").", key, val),
+			fmt.Sprintf("Pass \"true\" or \"false\" for input %q.", key),
+		)}
+	default:
+		return nil
+	}
+}
+
+func inputDiagnostic(in ValidationInput, rule, message, remediation string) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        rule,
+		Severity:    domain.SeverityError,
+		File:        in.WorkflowPath,
+		Message:     message,
+		Remediation: remediation,
+	}
 }
 
 func sourceLabel(src string) string {
