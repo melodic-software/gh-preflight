@@ -16,6 +16,7 @@ import (
 const (
 	actionsLockCheckID     = "actions-lock"
 	actionsLockRelPath     = ".github/workflows/actions.lock"
+	actionsLockRefresh     = "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`."
 	actionsLockRemediation = "Install the gh-actions-lock extension (`gh extension install github/gh-actions-lock`) and refresh `.github/workflows/actions.lock`."
 )
 
@@ -132,70 +133,53 @@ func (p *ActionsLockProvider) Run(ctx context.Context, files []string, repoCtx d
 
 func ParseActionsLockOutput(stdout string, stderr string, exitCode int) []domain.Diagnostic {
 	trimmed := strings.TrimSpace(stdout)
-	if strings.HasPrefix(trimmed, "{") {
-		var parsed actionsLockJSON
-		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
-			diags := make([]domain.Diagnostic, 0, len(parsed.Findings))
-			for _, f := range parsed.Findings {
-				file := f.File
-				if file == "" {
-					file = f.Workflow
-				}
-				rule := f.Category
-				if rule == "" {
-					rule = f.Rule
-				}
-				if rule == "" {
-					rule = f.Kind
-				}
-				sev := mapActionsLockSeverity(f.Severity)
-				msg := strings.TrimSpace(f.Detail)
-				if msg == "" {
-					msg = strings.TrimSpace(f.Message)
-				}
-				if f.Dependency != "" && msg != "" {
-					msg = fmt.Sprintf("%s: %s", f.Dependency, msg)
-				} else if msg == "" {
-					msg = "actions.lock verification finding"
-				}
-				remediation := strings.TrimSpace(f.Remediation)
-				if remediation == "" {
-					remediation = "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`."
-				}
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     actionsLockCheckID,
-					Rule:        rule,
-					Severity:    sev,
-					File:        filepath.ToSlash(file),
-					Line:        f.Line,
-					Message:     msg,
-					Remediation: remediation,
-				})
-			}
-			if !parsed.Valid && len(diags) == 0 {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     actionsLockCheckID,
-					Severity:    domain.SeverityError,
-					File:        actionsLockRelPath,
-					Message:     fmt.Sprintf("gh actions-lock reported invalid lockfile: %s", firstLine(stderr, stdout)),
-					Remediation: "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`.",
-				})
-			}
-			return diags
-		}
+	var report actionsLockJSON
+	if strings.HasPrefix(trimmed, "{") && json.Unmarshal([]byte(trimmed), &report) == nil {
+		return report.diagnostics(firstLine(stderr, stdout))
 	}
-
 	if exitCode == 0 {
 		return nil
 	}
-	return []domain.Diagnostic{
-		{
-			CheckID:     actionsLockCheckID,
-			Severity:    domain.SeverityError,
-			File:        actionsLockRelPath,
-			Message:     fmt.Sprintf("gh actions-lock failed (exit %d): %s", exitCode, firstLine(stderr, stdout)),
-			Remediation: "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`.",
-		},
+	return []domain.Diagnostic{actionsLockFailure(fmt.Sprintf("failed (exit %d): %s", exitCode, firstLine(stderr, stdout)))}
+}
+
+func (report actionsLockJSON) diagnostics(output string) []domain.Diagnostic {
+	if !report.Valid && len(report.Findings) == 0 {
+		return []domain.Diagnostic{actionsLockFailure("reported invalid lockfile: " + output)}
+	}
+	diags := make([]domain.Diagnostic, len(report.Findings))
+	for i, finding := range report.Findings {
+		diags[i] = finding.diagnostic()
+	}
+	return diags
+}
+
+func (f actionsLockFinding) diagnostic() domain.Diagnostic {
+	message := cmp.Or(strings.TrimSpace(f.Detail), strings.TrimSpace(f.Message))
+	switch {
+	case message == "":
+		message = "actions.lock verification finding"
+	case f.Dependency != "":
+		message = f.Dependency + ": " + message
+	}
+	return domain.Diagnostic{
+		CheckID:     actionsLockCheckID,
+		Rule:        cmp.Or(f.Category, f.Rule, f.Kind),
+		Severity:    mapActionsLockSeverity(f.Severity),
+		File:        filepath.ToSlash(cmp.Or(f.File, f.Workflow)),
+		Line:        f.Line,
+		Message:     message,
+		Remediation: cmp.Or(strings.TrimSpace(f.Remediation), actionsLockRefresh),
+	}
+}
+
+func actionsLockFailure(problem string) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     actionsLockCheckID,
+		Severity:    domain.SeverityError,
+		File:        actionsLockRelPath,
+		Message:     "gh actions-lock " + problem,
+		Remediation: actionsLockRefresh,
 	}
 }
 

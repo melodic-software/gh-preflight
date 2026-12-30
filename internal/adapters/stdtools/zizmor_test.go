@@ -218,6 +218,34 @@ func assertNormalizedConfig(t *testing.T, recordedConfigBodyFile string) {
 	}
 }
 
+type zizmorRule struct {
+	Ignore  []string `yaml:"ignore"`
+	Disable bool     `yaml:"disable"`
+	Config  struct {
+		Policies map[string]string `yaml:"policies"`
+	} `yaml:"config"`
+}
+
+func effectiveZizmorRules(t *testing.T, baseline, repoConfig string) map[string]zizmorRule {
+	t.Helper()
+	effective, cleanup, err := prepareZizmorConfig(baseline, repoConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	raw, err := os.ReadFile(effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Rules map[string]zizmorRule `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	return config.Rules
+}
+
 func TestPrepareZizmorConfigLaysRepositoryConfigOverBaseline(t *testing.T) {
 	tmp := t.TempDir()
 	write := func(name string, body string) string {
@@ -260,13 +288,6 @@ func TestPrepareZizmorConfigLaysRepositoryConfigOverBaseline(t *testing.T) {
 `)
 	const empty = ""
 
-	type rule struct {
-		Ignore  []string `yaml:"ignore"`
-		Disable bool     `yaml:"disable"`
-		Config  struct {
-			Policies map[string]string `yaml:"policies"`
-		} `yaml:"config"`
-	}
 	for _, tc := range []struct {
 		name        string
 		repoConfig  string
@@ -280,29 +301,15 @@ func TestPrepareZizmorConfigLaysRepositoryConfigOverBaseline(t *testing.T) {
 		{"repository is stricter", stricter, "hash-pin", []string{"shared.yml"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			effective, cleanup, err := prepareZizmorConfig(baseline, tc.repoConfig)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer cleanup()
-			raw, err := os.ReadFile(effective)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got struct {
-				Rules map[string]rule `yaml:"rules"`
-			}
-			if err := yaml.Unmarshal(raw, &got); err != nil {
-				t.Fatal(err)
-			}
-			policies := got.Rules["pinned-refs"].Config.Policies
+			rules := effectiveZizmorRules(t, baseline, tc.repoConfig)
+			policies := rules["pinned-refs"].Config.Policies
 			if policies["acme/*"] != tc.wantAcme || policies["*"] != "hash-pin" {
 				t.Errorf("policies = %v, want acme/* %s and * hash-pin", policies, tc.wantAcme)
 			}
-			if ignored := got.Rules["risky-triggers"].Ignore; !slices.Equal(ignored, tc.wantIgnored) {
+			if ignored := rules["risky-triggers"].Ignore; !slices.Equal(ignored, tc.wantIgnored) {
 				t.Errorf("ignored = %v, want %v", ignored, tc.wantIgnored)
 			}
-			if !got.Rules["noisy-rule"].Disable {
+			if !rules["noisy-rule"].Disable {
 				t.Error("the baseline's disabled rule was lost")
 			}
 		})

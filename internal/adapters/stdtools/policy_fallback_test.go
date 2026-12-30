@@ -57,45 +57,45 @@ func runProvider(t *testing.T, run providerRun, root string, files ...string) []
 
 func verifyPolicyFallback(t *testing.T, tc policyFallbackCase) int {
 	t.Helper()
-	checked := 0
-	for _, own := range append([]string{""}, tc.candidates...) {
-		t.Run("repo config "+own, func(t *testing.T) {
-			tmp := t.TempDir()
-			files := make([]string, commandBatchSize+1)
-			for i := range files {
-				files[i] = fmt.Sprintf(tc.file, i)
-				writeFixture(t, tmp, files[i], "x\n")
-			}
-			if own != "" {
-				writeFixture(t, tmp, own, "\n")
-			}
-			recorded := filepath.Join(tmp, "recorded-args")
-			stub := writeStub(t, tmp, "echo \"$*\" >> \""+recorded+"\"\necho '[]'")
-			runProvider(t, tc.run(stub), tmp, files...)
-
-			raw, err := os.ReadFile(recorded)
-			if err != nil {
-				t.Fatal(err)
-			}
-			batches := strings.Split(strings.TrimSpace(string(raw)), "\n")
-			flag := strings.Join(tc.flag, " ")
-			var checkedFiles []string
-			for _, batch := range batches {
-				args := strings.Fields(batch)
-				separator := slices.Index(args, "--")
-				before := args[:separator]
-				checkedFiles = append(checkedFiles, args[separator+1:]...)
-				if got := strings.Contains(strings.Join(before, " "), flag); got != (own == "") {
-					t.Errorf("policy flag %q present=%t in %q", flag, got, before)
-				}
-			}
-			slices.Sort(files)
-			slices.Sort(checkedFiles)
-			if len(batches) < 2 || !slices.Equal(checkedFiles, files) {
-				t.Fatalf("%d batches got %d files, want each of the %d files once in at least 2 batches", len(batches), len(checkedFiles), len(files))
-			}
-		})
-		checked++
+	ownConfigs := append([]string{""}, tc.candidates...)
+	for _, own := range ownConfigs {
+		t.Run("repo config "+own, func(t *testing.T) { verifyPolicyFlag(t, tc, own) })
 	}
-	return checked
+	return len(ownConfigs)
+}
+
+func verifyPolicyFlag(t *testing.T, tc policyFallbackCase, ownConfig string) {
+	t.Helper()
+	tmp := t.TempDir()
+	files := make([]string, commandBatchSize+1)
+	for i := range files {
+		files[i] = fmt.Sprintf(tc.file, i)
+		writeFixture(t, tmp, files[i], "x\n")
+	}
+	if ownConfig != "" {
+		writeFixture(t, tmp, ownConfig, "\n")
+	}
+	recorded := filepath.Join(tmp, "recorded-args")
+	stub := writeStub(t, tmp, "echo \"$*\" >> \""+recorded+"\"\necho '[]'")
+	runProvider(t, tc.run(stub), tmp, files...)
+
+	raw, err := os.ReadFile(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batches := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	flag := strings.Join(tc.flag, " ")
+	var checkedFiles []string
+	for _, batch := range batches {
+		options, batchFiles, _ := strings.Cut(batch, " -- ")
+		checkedFiles = append(checkedFiles, strings.Fields(batchFiles)...)
+		if got := strings.Contains(options, flag); got != (ownConfig == "") {
+			t.Errorf("policy flag %q present=%t in %q", flag, got, options)
+		}
+	}
+	slices.Sort(files)
+	slices.Sort(checkedFiles)
+	if len(batches) < 2 || !slices.Equal(checkedFiles, files) {
+		t.Fatalf("%d batches got %d files, want each of the %d files once in at least 2 batches", len(batches), len(checkedFiles), len(files))
+	}
 }

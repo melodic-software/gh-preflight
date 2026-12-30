@@ -3,6 +3,7 @@ package domain_test
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,76 +12,52 @@ import (
 
 func TestValidatePRTitle(t *testing.T) {
 	base := domain.DefaultPullRequestContract().Title
+	scoped := base
+	scoped.RequireScope = true
+	custom := base
+	custom.CustomPattern = `^JIRA-\d+: .+$`
+	off := base
+	off.Mode = domain.TitleModeOff
 
-	validTitles := []string{
-		"feat: add preflight command",
-		"fix(parser): handle curly apostrophes",
-		"refactor!: drop legacy flags",
-		"ci(workflows): update build matrix",
-		`Revert "feat: add preflight command"`,
-	}
-	for _, title := range validTitles {
-		diags, err := domain.ValidatePRTitle(title, base)
-		if err != nil {
-			t.Fatalf("ValidatePRTitle(%q) unexpected error: %v", title, err)
-		}
-		if len(diags) != 0 {
-			t.Fatalf("ValidatePRTitle(%q) got diagnostics %+v, want none", title, diags)
-		}
-	}
-
-	invalidCases := []struct {
-		title string
-		rule  string
+	for _, tc := range []struct {
+		contract domain.TitleContract
+		title    string
+		wantRule string
 	}{
-		{"", domain.RuleTitleEmpty},
-		{"   ", domain.RuleTitleEmpty},
-		{"Update README", domain.RuleTitleNotConventional},
-		{"unknown: not in allowed types", domain.RuleTitleNotConventional},
-		{"feat:missing space", domain.RuleTitleNotConventional},
-		{`Revert ""`, domain.RuleTitleNotConventional},
-		{`Revert " leading space"`, domain.RuleTitleNotConventional},
-	}
-	for _, tc := range invalidCases {
-		diags, err := domain.ValidatePRTitle(tc.title, base)
+		{base, "feat: add preflight command", ""},
+		{base, "fix(parser): handle curly apostrophes", ""},
+		{base, "refactor!: drop legacy flags", ""},
+		{base, "ci(workflows): update build matrix", ""},
+		{base, `Revert "feat: add preflight command"`, ""},
+		{base, "", domain.RuleTitleEmpty},
+		{base, "   ", domain.RuleTitleEmpty},
+		{base, "Update README", domain.RuleTitleNotConventional},
+		{base, "unknown: not in allowed types", domain.RuleTitleNotConventional},
+		{base, "feat:missing space", domain.RuleTitleNotConventional},
+		{base, `Revert ""`, domain.RuleTitleNotConventional},
+		{base, `Revert " leading space"`, domain.RuleTitleNotConventional},
+		{scoped, "feat: no scope", domain.RuleTitleNotConventional},
+		{scoped, "feat(cli): scoped", ""},
+		{custom, "JIRA-42: ship feature", ""},
+		{custom, "feat: wrong format", domain.RuleTitleNotConventional},
+		{off, "", ""},
+	} {
+		diags, err := domain.ValidatePRTitle(tc.title, tc.contract)
 		if err != nil {
 			t.Fatalf("ValidatePRTitle(%q) unexpected error: %v", tc.title, err)
 		}
-		if len(diags) != 1 || diags[0].Rule != tc.rule {
-			t.Fatalf("ValidatePRTitle(%q) got %+v, want rule %q", tc.title, diags, tc.rule)
+		gotRule := ""
+		if len(diags) > 0 {
+			gotRule = diags[0].Rule
 		}
-	}
-
-	testRevertDisabled(t, base)
-
-	scoped := base
-	scoped.RequireScope = true
-	if diags, _ := domain.ValidatePRTitle("feat: no scope", scoped); len(diags) != 1 {
-		t.Fatalf("expected scope-required rejection, got %+v", diags)
-	}
-	if diags, _ := domain.ValidatePRTitle("feat(cli): scoped", scoped); len(diags) != 0 {
-		t.Fatalf("expected scoped title to pass, got %+v", diags)
-	}
-
-	custom := base
-	custom.CustomPattern = `^JIRA-\d+: .+$`
-	if diags, _ := domain.ValidatePRTitle("JIRA-42: ship feature", custom); len(diags) != 0 {
-		t.Fatalf("expected custom pattern pass, got %+v", diags)
-	}
-	if diags, _ := domain.ValidatePRTitle("feat: wrong format", custom); len(diags) != 1 {
-		t.Fatalf("expected custom pattern fail, got %+v", diags)
-	}
-
-	off := base
-	off.Mode = domain.TitleModeOff
-	if diags, _ := domain.ValidatePRTitle("", off); len(diags) != 0 {
-		t.Fatalf("expected title mode off to skip checks, got %+v", diags)
+		if gotRule != tc.wantRule || len(diags) > 1 {
+			t.Errorf("ValidatePRTitle(%q) got %+v, want rule %q", tc.title, diags, tc.wantRule)
+		}
 	}
 }
 
-func testRevertDisabled(t *testing.T, base domain.TitleContract) {
-	t.Helper()
-	noRevert := base
+func TestValidatePRTitleWithoutReverts(t *testing.T) {
+	noRevert := domain.DefaultPullRequestContract().Title
 	noRevert.AcceptsRevert = false
 	diags, err := domain.ValidatePRTitle(`Revert "feat: add preflight command"`, noRevert)
 	if err != nil {
@@ -205,82 +182,77 @@ func TestLinkageLockstepMatrix(t *testing.T) {
 	}
 }
 
-func addNegatedClosers(contract domain.PullRequestContract, add func(string, expectedLinkage)) {
-	clauseDelimiters := []string{".", "!", "?", ";", ","}
-	nonDelimiters := []string{":", "-", "(", ")", `"`, "/", "[", "]", "*", "&"}
-	suffixHosts := []string{"wo", "ca", "is", "should"}
-	githubClosingKeywords := []string{
-		"close", "closes", "closed",
-		"fix", "fixes", "fixed",
-		"resolve", "resolves", "resolved",
-	}
-	neg := contract.Body.NegatedClosers
-	triggers := append([]string(nil), neg.TriggerWords...)
-	for _, suffix := range neg.TriggerSuffixes {
-		triggers = append(triggers, "does"+suffix)
-	}
-	firstTrigger := neg.TriggerWords[0]
-	inside := "alpha bravo charlie delta"       // 4 words (wordWindow - 1)
-	outside := "alpha bravo charlie delta echo" // 5 words (wordWindow)
-	capitalize := func(w string) string { return strings.ToUpper(w[:1]) + w[1:] }
+type addLinkage func(line string, expect expectedLinkage)
 
+func capitalize(word string) string { return strings.ToUpper(word[:1]) + word[1:] }
+
+func curlyApostrophes(word string) string { return strings.ReplaceAll(word, "'", "\u2019") }
+
+func addNegatedClosers(contract domain.PullRequestContract, add addLinkage) {
+	negation := contract.Body.NegatedClosers
+	firstTrigger := negation.TriggerWords[0]
 	for _, closer := range contract.Body.ClosingKeywords {
-		lower := strings.ToLower(closer)
-		negLine := fmt.Sprintf("This does %s %s #12", firstTrigger, lower)
-
-		for _, trigger := range triggers {
-			add(fmt.Sprintf("%s %s %s #12", trigger, inside, closer), expectedLinkage{negated: trigger})
-			add(fmt.Sprintf("%s %s %s #12", trigger, outside, closer), expectedLinkage{closing: true})
-			for _, cased := range []string{strings.ToUpper(trigger), capitalize(trigger)} {
-				add(fmt.Sprintf("This %s %s #12", cased, lower), expectedLinkage{negated: cased})
-			}
-			if strings.Contains(trigger, "'") {
-				for _, written := range []string{trigger, strings.ToUpper(trigger)} {
-					curly := strings.ReplaceAll(written, "'", "\u2019")
-					add(fmt.Sprintf("This %s %s #12", curly, lower), expectedLinkage{negated: written})
-				}
-			}
+		addNegationTriggers(negation, closer, add)
+		addNegationSuffixes(negation, closer, add)
+		addNegationWindow(firstTrigger, closer, add)
+		addClauseBoundaries(firstTrigger, closer, add)
+		for _, phrase := range negation.AffirmativePhrases {
+			add(fmt.Sprintf("This %s %s #12", phrase, strings.ToLower(closer)), expectedLinkage{closing: true})
+			add(fmt.Sprintf("This %s %s #12", strings.ToUpper(phrase), strings.ToLower(closer)), expectedLinkage{closing: true})
 		}
-
-		for _, suffix := range neg.TriggerSuffixes {
-			for _, host := range suffixHosts {
-				word := host + suffix
-				for _, cased := range []string{word, strings.ToUpper(word), capitalize(word)} {
-					add(fmt.Sprintf("This %s %s #12", cased, lower), expectedLinkage{negated: cased})
-					if strings.Contains(cased, "'") {
-						curly := strings.ReplaceAll(cased, "'", "\u2019")
-						add(fmt.Sprintf("This %s %s #12", curly, lower), expectedLinkage{negated: cased})
-					}
-				}
-			}
-		}
-
-		add(fmt.Sprintf("This %se %s #12", firstTrigger, lower), expectedLinkage{closing: true})
-		add(fmt.Sprintf("This can%s %s #12", firstTrigger, lower), expectedLinkage{closing: true})
-		add(fmt.Sprintf("%s %s %s #12", firstTrigger, strings.Replace(outside, " ", "-", 1), closer), expectedLinkage{closing: true})
-		add(fmt.Sprintf("%s #1 #2 #3 #4 #5 %s #12", firstTrigger, closer), expectedLinkage{negated: firstTrigger})
-		add(fmt.Sprintf("%s\n%s #12", firstTrigger, closer), expectedLinkage{closing: true})
-
-		for _, delim := range clauseDelimiters {
-			add(fmt.Sprintf("It is %s%s %s #12", firstTrigger, delim, closer), expectedLinkage{closing: true})
-		}
-		for _, mark := range nonDelimiters {
-			add(fmt.Sprintf("It is %s%s %s #12", firstTrigger, mark, closer), expectedLinkage{negated: firstTrigger})
-		}
-		for _, phrase := range neg.AffirmativePhrases {
-			add(fmt.Sprintf("This %s %s #12", phrase, lower), expectedLinkage{closing: true})
-			add(fmt.Sprintf("This %s %s #12", strings.ToUpper(phrase), lower), expectedLinkage{closing: true})
-		}
-
-		add(fmt.Sprintf("%s #11 but does %s %s #12", closer, firstTrigger, lower), expectedLinkage{closing: true, negated: firstTrigger})
-		add(fmt.Sprintf("%s; %s #11", negLine, closer), expectedLinkage{closing: true, negated: firstTrigger})
 	}
 
-	for _, form := range githubClosingKeywords {
+	for _, form := range []string{"close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"} {
 		add(capitalize(form)+" #12", expectedLinkage{closing: true})
 		add(strings.ToUpper(form)+" #12", expectedLinkage{closing: true})
 		add(fmt.Sprintf("This does %s %s #12", firstTrigger, form), expectedLinkage{negated: firstTrigger})
 	}
+}
+
+func addNegationTriggers(negation domain.NegatedCloserContract, closer string, add addLinkage) {
+	triggers := slices.Clone(negation.TriggerWords)
+	for _, suffix := range negation.TriggerSuffixes {
+		triggers = append(triggers, "does"+suffix)
+	}
+	for _, trigger := range triggers {
+		add(fmt.Sprintf("%s alpha bravo charlie delta %s #12", trigger, closer), expectedLinkage{negated: trigger})
+		add(fmt.Sprintf("%s alpha bravo charlie delta echo %s #12", trigger, closer), expectedLinkage{closing: true})
+		for _, cased := range []string{trigger, strings.ToUpper(trigger), capitalize(trigger)} {
+			add(fmt.Sprintf("This %s %s #12", cased, strings.ToLower(closer)), expectedLinkage{negated: cased})
+			add(fmt.Sprintf("This %s %s #12", curlyApostrophes(cased), strings.ToLower(closer)), expectedLinkage{negated: cased})
+		}
+	}
+}
+
+func addNegationSuffixes(negation domain.NegatedCloserContract, closer string, add addLinkage) {
+	for _, suffix := range negation.TriggerSuffixes {
+		for _, host := range []string{"wo", "ca", "is", "should"} {
+			word := host + suffix
+			for _, cased := range []string{word, strings.ToUpper(word), capitalize(word)} {
+				add(fmt.Sprintf("This %s %s #12", cased, strings.ToLower(closer)), expectedLinkage{negated: cased})
+				add(fmt.Sprintf("This %s %s #12", curlyApostrophes(cased), strings.ToLower(closer)), expectedLinkage{negated: cased})
+			}
+		}
+	}
+}
+
+func addNegationWindow(trigger, closer string, add addLinkage) {
+	add(fmt.Sprintf("This %se %s #12", trigger, strings.ToLower(closer)), expectedLinkage{closing: true})
+	add(fmt.Sprintf("This can%s %s #12", trigger, strings.ToLower(closer)), expectedLinkage{closing: true})
+	add(fmt.Sprintf("%s alpha-bravo charlie delta echo %s #12", trigger, closer), expectedLinkage{closing: true})
+	add(fmt.Sprintf("%s #1 #2 #3 #4 #5 %s #12", trigger, closer), expectedLinkage{negated: trigger})
+}
+
+func addClauseBoundaries(trigger, closer string, add addLinkage) {
+	for _, delimiter := range []string{".", "!", "?", ";", ",", "\n"} {
+		add(fmt.Sprintf("It is %s%s %s #12", trigger, delimiter, closer), expectedLinkage{closing: true})
+	}
+	for _, mark := range []string{":", "-", "(", ")", `"`, "/", "[", "]", "*", "&"} {
+		add(fmt.Sprintf("It is %s%s %s #12", trigger, mark, closer), expectedLinkage{negated: trigger})
+	}
+	both := expectedLinkage{closing: true, negated: trigger}
+	add(fmt.Sprintf("%s #11 but does %s %s #12", closer, trigger, strings.ToLower(closer)), both)
+	add(fmt.Sprintf("This does %s %s #12; %s #11", trigger, strings.ToLower(closer), closer), both)
 }
 
 func addMaskedLinkage(add func(string, expectedLinkage)) {
@@ -380,5 +352,19 @@ func TestScaffoldPRBodyRendersSectionsAndGuidanceAndFailsUnfilledValidation(t *t
 	}
 	if !domain.HasBlockingDiagnostics(diags) {
 		t.Fatalf("expected unfilled scaffold to fail validation, got 0 blocking diagnostics")
+	}
+}
+
+func TestLinkageModeOffIgnoresTheIssueReference(t *testing.T) {
+	contract := domain.DefaultPullRequestContract().Body
+	contract.LinkageMode = domain.LinkModeOff
+	contract.IssueRefPattern = "("
+	if diags, err := domain.ValidatePRBody("No link.", contract); err != nil || len(diags) != 0 {
+		t.Fatalf("got (%+v, %v), want no finding", diags, err)
+	}
+
+	contract.LinkageMode = domain.LinkModeEnforce
+	if diags, err := domain.ValidatePRBody("No link.", contract); err == nil {
+		t.Fatalf("got %+v, want an error about the pattern", diags)
 	}
 }

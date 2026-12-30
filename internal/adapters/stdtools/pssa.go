@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -118,10 +119,7 @@ type pssaRecord struct {
 func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
-		return nil, &domain.CapabilityUnavailableError{
-			Reason:      domain.CapabilityReasonUnavailable + ": pwsh not found on PATH",
-			Remediation: pssaRemediation,
-		}
+		return nil, pssaUnavailable("pwsh not found on PATH")
 	}
 	existing := p.WithoutExcluded(matchedFiles, repoCtx)
 	if len(existing) == 0 {
@@ -141,66 +139,58 @@ func (p *PowerShellAnalyzerProvider) Run(ctx context.Context, matchedFiles []str
 		fileByAbs[abs] = rel
 	}
 
-	for start := 0; start < len(absFiles); start += commandBatchSize {
-		end := start + commandBatchSize
-		if end > len(absFiles) {
-			end = len(absFiles)
-		}
-		stdinBytes, marshalErr := json.Marshal(pssaPayload{
-			SettingsPath: settingsPath,
-			TargetPaths:  absFiles[start:end],
-		})
-		if marshalErr != nil {
-			return nil, fmt.Errorf("encode PSScriptAnalyzer payload: %w", marshalErr)
-		}
-		args := []string{
-			"-NoProfile",
-			"-NonInteractive",
-			"-Command",
-			pssaInlineInvokerCommand,
-		}
-
-		out, err := runCommandReq(ctx, commandRequest{
-			WorkDir: repoCtx.RepoRoot,
-			Env:     repoCtx.Env,
-			Stdin:   stdinBytes,
-			Bin:     bin,
-			Args:    args,
-		})
+	for batch := range slices.Chunk(absFiles, commandBatchSize) {
+		out, err := analyzePowerShell(ctx, bin, repoCtx, pssaPayload{SettingsPath: settingsPath, TargetPaths: batch})
 		if err != nil {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": pwsh could not be executed",
-				Remediation: pssaRemediation,
-			}
-		}
-		if out.ExitCode == pssaMissingModuleExit {
-			return nil, &domain.CapabilityUnavailableError{
-				Reason:      domain.CapabilityReasonUnavailable + ": PSScriptAnalyzer module is not installed",
-				Remediation: pssaRemediation,
-			}
+			return nil, err
 		}
 		if out.ExitCode != 0 {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     PowerShellAnalyzerCheckID,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("PSScriptAnalyzer execution failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)),
-				Remediation: pssaRemediation,
-			})
-			return diags, nil
+			return append(diags, pssaFailure(fmt.Sprintf("execution failed (exit %d): %s", out.ExitCode, firstLine(out.Stderr, out.Stdout)))), nil
 		}
-		parsed, parseErr := ParsePSSAJSON(out.Stdout, fileByAbs)
-		if parseErr != nil {
-			diags = append(diags, domain.Diagnostic{
-				CheckID:     PowerShellAnalyzerCheckID,
-				Severity:    domain.SeverityError,
-				Message:     fmt.Sprintf("PSScriptAnalyzer returned invalid JSON: %v", parseErr),
-				Remediation: pssaRemediation,
-			})
-			return diags, nil
+		found, err := ParsePSSAJSON(out.Stdout, fileByAbs)
+		if err != nil {
+			return append(diags, pssaFailure(fmt.Sprintf("returned invalid JSON: %v", err))), nil
 		}
-		diags = append(diags, parsed...)
+		diags = append(diags, found...)
 	}
 	return diags, nil
+}
+
+func analyzePowerShell(ctx context.Context, bin string, repoCtx domain.RepoContext, payload pssaPayload) (commandOutput, error) {
+	stdin, err := json.Marshal(payload)
+	if err != nil {
+		return commandOutput{}, fmt.Errorf("encode PSScriptAnalyzer payload: %w", err)
+	}
+	out, err := runCommandReq(ctx, commandRequest{
+		WorkDir: repoCtx.RepoRoot,
+		Env:     repoCtx.Env,
+		Stdin:   stdin,
+		Bin:     bin,
+		Args:    []string{"-NoProfile", "-NonInteractive", "-Command", pssaInlineInvokerCommand},
+	})
+	if err != nil {
+		return commandOutput{}, pssaUnavailable("pwsh could not be executed")
+	}
+	if out.ExitCode == pssaMissingModuleExit {
+		return commandOutput{}, pssaUnavailable("PSScriptAnalyzer module is not installed")
+	}
+	return out, nil
+}
+
+func pssaUnavailable(reason string) error {
+	return &domain.CapabilityUnavailableError{
+		Reason:      domain.CapabilityReasonUnavailable + ": " + reason,
+		Remediation: pssaRemediation,
+	}
+}
+
+func pssaFailure(problem string) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     PowerShellAnalyzerCheckID,
+		Severity:    domain.SeverityError,
+		Message:     "PSScriptAnalyzer " + problem,
+		Remediation: pssaRemediation,
+	}
 }
 
 func ParsePSSAJSON(stdout string, fileByAbs map[string]string) ([]domain.Diagnostic, error) {

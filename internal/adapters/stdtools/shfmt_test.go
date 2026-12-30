@@ -223,3 +223,20 @@ func TestShfmtProviderRunWithRealBinaryRespectsEditorConfig(t *testing.T) {
 		t.Fatalf("real shfmt run must stay read-only, file content changed")
 	}
 }
+
+func TestParseShfmtOutputReadsOnlyTheHeaderOfEachDiff(t *testing.T) {
+	stdout := strings.Join([]string{
+		"diff no-header.sh.orig no-header.sh",
+		"diff a.sh.orig a.sh",
+		"--- a.sh.orig\t2026-12-30",
+		"+++ a.sh\t2026-12-30",
+		"@@ -7,2 +7,2 @@",
+		"-  ++ x",
+		"+++ x",
+		"@@ -20,2 +20,2 @@",
+	}, "\r\n")
+	diags := stdtools.ParseShfmtOutput(stdout, "")
+	if len(diags) != 1 || diags[0].File != "a.sh" || diags[0].Line != 7 {
+		t.Fatalf("got %+v, want one finding at a.sh:7", diags)
+	}
+}

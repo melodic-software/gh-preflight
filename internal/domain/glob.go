@@ -26,52 +26,32 @@ func MatchGlobs(files []string, patterns []string) []string {
 }
 
 func CompileGlob(pattern string) (*regexp.Regexp, error) {
-	norm := normalizeSlashPath(strings.TrimSpace(pattern))
-	var b strings.Builder
-	b.WriteString("^")
-	for i := 0; i < len(norm); {
-		switch norm[i] {
-		case '*':
-			if i+1 < len(norm) && norm[i+1] == '*' {
-				if i+2 < len(norm) && norm[i+2] == '/' {
-					b.WriteString("(?:.*/)?")
-					i += 3
-					continue
-				}
-				b.WriteString(".*")
-				i += 2
-				continue
-			}
-			b.WriteString("[^/]*")
-			i++
-		case '?':
-			b.WriteString("[^/]")
-			i++
-		case '{':
-			closeIdx := strings.IndexByte(norm[i+1:], '}')
-			if closeIdx == -1 {
-				b.WriteString(`\{`)
-				i++
-				continue
-			}
-			inner := norm[i+1 : i+1+closeIdx]
-			parts := strings.Split(inner, ",")
-			b.WriteString("(?:")
-			for pi, part := range parts {
-				if pi > 0 {
-					b.WriteByte('|')
-				}
-				b.WriteString(regexp.QuoteMeta(part))
-			}
-			b.WriteString(")")
-			i += closeIdx + 2
-		default:
-			b.WriteString(regexp.QuoteMeta(norm[i : i+1]))
-			i++
-		}
+	rest := normalizeSlashPath(strings.TrimSpace(pattern))
+	expression := "^"
+	for rest != "" {
+		part, length := globPrefixExpression(rest)
+		expression += part
+		rest = rest[length:]
 	}
-	b.WriteString("$")
-	return regexp.Compile(b.String())
+	return regexp.Compile(expression + "$")
+}
+
+func globPrefixExpression(glob string) (expression string, length int) {
+	switch {
+	case strings.HasPrefix(glob, "**/"):
+		return "(?:.*/)?", 3
+	case strings.HasPrefix(glob, "**"):
+		return ".*", 2
+	case glob[0] == '*':
+		return "[^/]*", 1
+	case glob[0] == '?':
+		return "[^/]", 1
+	}
+	if end := strings.IndexByte(glob, '}'); glob[0] == '{' && end > 0 {
+		alternatives := regexp.QuoteMeta(glob[1:end])
+		return "(?:" + strings.ReplaceAll(alternatives, ",", "|") + ")", end + 1
+	}
+	return regexp.QuoteMeta(glob[:1]), 1
 }
 
 func normalizeSlashPath(raw string) string {

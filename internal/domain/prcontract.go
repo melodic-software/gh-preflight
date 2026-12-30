@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strings"
@@ -117,63 +118,54 @@ func ValidatePRTitle(title string, contract TitleContract) ([]Diagnostic, error)
 
 func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
 	rendered := MaskNonRendered(body)
-	var diags []Diagnostic
-
-	diags = append(diags, validateSections(rendered, body, contract)...)
-
-	if contract.LinkageMode != LinkModeOff {
-		analysis, err := AnalyzeRenderedBodyLinkage(rendered, contract)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, neg := range analysis.NegatedMatches {
-			diags = append(diags, Diagnostic{
-				CheckID:     PRContractCheckID,
-				Rule:        RuleNegatedClosingKeyword,
-				Severity:    SeverityError,
-				Message:     fmt.Sprintf(`Negated closing reference "%s" (trigger "%s"); use a non-closing marker (Refs: #N) instead.`, neg.Reference, neg.Trigger),
-				Remediation: "Replace the negated closing keyword with `Refs: #N` or `Relates to: #N`.",
-			})
-		}
-
-		if !analysis.HasClosing && !analysis.HasNonClosing && !analysis.HasNoIssue {
-			keywords := strings.Join(contract.ClosingKeywords, "/")
-			nonClosing := make([]string, 0, len(contract.NonClosingMarkers))
-			for _, m := range contract.NonClosingMarkers {
-				nonClosing = append(nonClosing, m+": #N")
-			}
-			nonClosingHint := ""
-			if len(nonClosing) > 0 {
-				nonClosingHint = fmt.Sprintf(" or non-closing marker (%s)", strings.Join(nonClosing, "/"))
-			}
-			escapeMarker := "No related issue"
-			if len(contract.NoIssueMarkers) > 0 {
-				escapeMarker = contract.NoIssueMarkers[0]
-			}
-			missingSeverity := SeverityError
-			if contract.LinkageMode == LinkModeAdvisory {
-				missingSeverity = SeverityWarning
-			}
-			diags = append(diags, Diagnostic{
-				CheckID:     PRContractCheckID,
-				Rule:        RuleClosingKeywordMissing,
-				Severity:    missingSeverity,
-				Message:     fmt.Sprintf(`Missing a native closing keyword (%s #N)%s. If this PR closes no GitHub issue, state "%s" in the body instead.`, keywords, nonClosingHint, escapeMarker),
-				Remediation: fmt.Sprintf(`Add a closing keyword (e.g. Closes #123), a non-closing marker (e.g. Refs: #123), or "%s".`, escapeMarker),
-			})
-		}
+	diags := validateSections(rendered, body, contract)
+	if contract.LinkageMode == LinkModeOff {
+		return diags, nil
 	}
 
+	analysis, err := AnalyzeRenderedBodyLinkage(rendered, contract)
+	if err != nil {
+		return nil, err
+	}
+	for _, neg := range analysis.NegatedMatches {
+		diags = append(diags, Diagnostic{
+			CheckID:     PRContractCheckID,
+			Rule:        RuleNegatedClosingKeyword,
+			Severity:    SeverityError,
+			Message:     fmt.Sprintf(`Negated closing reference "%s" (trigger "%s"); use a non-closing marker (Refs: #N) instead.`, neg.Reference, neg.Trigger),
+			Remediation: "Replace the negated closing keyword with `Refs: #N` or `Relates to: #N`.",
+		})
+	}
+	if !analysis.HasClosing && !analysis.HasNonClosing && !analysis.HasNoIssue {
+		diags = append(diags, missingLinkage(contract))
+	}
 	return diags, nil
 }
 
-func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (LinkageAnalysis, error) {
-	issueRef := defaultIssueRefPattern
-	if strings.TrimSpace(contract.IssueRefPattern) != "" {
-		issueRef = strings.TrimSpace(contract.IssueRefPattern)
+func missingLinkage(contract BodyContract) Diagnostic {
+	nonClosingHint := ""
+	if len(contract.NonClosingMarkers) > 0 {
+		nonClosingHint = fmt.Sprintf(" or non-closing marker (%s: #N)", strings.Join(contract.NonClosingMarkers, ": #N/"))
 	}
+	escapeMarker := "No related issue"
+	if len(contract.NoIssueMarkers) > 0 {
+		escapeMarker = contract.NoIssueMarkers[0]
+	}
+	severity := SeverityError
+	if contract.LinkageMode == LinkModeAdvisory {
+		severity = SeverityWarning
+	}
+	return Diagnostic{
+		CheckID:     PRContractCheckID,
+		Rule:        RuleClosingKeywordMissing,
+		Severity:    severity,
+		Message:     fmt.Sprintf(`Missing a native closing keyword (%s #N)%s. If this PR closes no GitHub issue, state "%s" in the body instead.`, strings.Join(contract.ClosingKeywords, "/"), nonClosingHint, escapeMarker),
+		Remediation: fmt.Sprintf(`Add a closing keyword (e.g. Closes #123), a non-closing marker (e.g. Refs: #123), or "%s".`, escapeMarker),
+	}
+}
 
+func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (LinkageAnalysis, error) {
+	issueRef := cmp.Or(strings.TrimSpace(contract.IssueRefPattern), defaultIssueRefPattern)
 	closingRe, err := buildClosingKeywordPattern(contract.ClosingKeywords, issueRef)
 	if err != nil {
 		return LinkageAnalysis{}, err
@@ -187,47 +179,38 @@ func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (Linkage
 		return LinkageAnalysis{}, err
 	}
 
-	negConfig := normalizeNegationConfig(contract.NegatedClosers)
-	result := LinkageAnalysis{}
-
+	result := LinkageAnalysis{
+		HasNonClosing: nonClosingRe != nil && nonClosingRe.MatchString(rendered),
+		HasNoIssue:    noIssueRe != nil && noIssueRe.MatchString(rendered),
+	}
 	if closingRe != nil {
+		negation := normalizeNegationConfig(contract.NegatedClosers)
 		for _, line := range strings.Split(rendered, "\n") {
-			indices := closingRe.FindAllStringIndex(line, -1)
-			for _, idx := range indices {
-				start, end := idx[0], idx[1]
-				if end < len(line) && isWordByte(line[end]) {
-					continue
-				}
-				before := strings.ReplaceAll(line[:start], "\u2019", "'")
-				clauses := clauseBoundaryPattern.Split(before, -1)
-				clause := ""
-				if len(clauses) > 0 {
-					clause = clauses[len(clauses)-1]
-				}
-				words := clauseWordPattern.FindAllString(clause, -1)
-				if len(words) > negConfig.wordWindow {
-					words = words[len(words)-negConfig.wordWindow:]
-				}
-				trigger := findNegationTrigger(words, negConfig)
-				if trigger == "" {
-					result.HasClosing = true
-				} else {
-					result.NegatedMatches = append(result.NegatedMatches, NegatedCloserMatch{
-						Reference: line[start:end],
-						Trigger:   trigger,
-					})
-				}
-			}
+			result.addClosingReferences(line, closingRe, negation)
 		}
 	}
-
-	if nonClosingRe != nil {
-		result.HasNonClosing = nonClosingRe.MatchString(rendered)
-	}
-	if noIssueRe != nil {
-		result.HasNoIssue = noIssueRe.MatchString(rendered)
-	}
 	return result, nil
+}
+
+func (a *LinkageAnalysis) addClosingReferences(line string, closingRe *regexp.Regexp, negation normalizedNegation) {
+	for _, match := range closingRe.FindAllStringIndex(line, -1) {
+		start, end := match[0], match[1]
+		if end < len(line) && isWordByte(line[end]) {
+			continue
+		}
+		trigger := negation.triggerBefore(line[:start])
+		if trigger == "" {
+			a.HasClosing = true
+			continue
+		}
+		a.NegatedMatches = append(a.NegatedMatches, NegatedCloserMatch{Reference: line[start:end], Trigger: trigger})
+	}
+}
+
+func (n normalizedNegation) triggerBefore(text string) string {
+	clauses := clauseBoundaryPattern.Split(strings.ReplaceAll(text, "\u2019", "'"), -1)
+	words := clauseWordPattern.FindAllString(clauses[len(clauses)-1], -1)
+	return findNegationTrigger(words[max(0, len(words)-n.wordWindow):], n)
 }
 
 func ScaffoldPRBody(contract BodyContract) string {

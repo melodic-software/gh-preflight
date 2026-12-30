@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/stdtools"
@@ -49,5 +50,44 @@ func TestActionsLockReportsAnExtensionWithoutTheOfflineMode(t *testing.T) {
 	var unavailable *domain.CapabilityUnavailableError
 	if !errors.As(err, &unavailable) {
 		t.Fatalf("Run() error = %v; want CapabilityUnavailableError", err)
+	}
+}
+
+func TestParseActionsLockOutputFillsWhatIsMissing(t *testing.T) {
+	const refresh = "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`."
+	const lockfile = ".github/workflows/actions.lock"
+
+	for name, tc := range map[string]struct {
+		stdout   string
+		exitCode int
+		want     []domain.Diagnostic
+	}{
+		"valid report": {stdout: `{"valid":true}`},
+		"no output":    {},
+		"finding without text": {
+			`{"findings":[{"file":"ci.yml","line":3,"kind":"stale","severity":"warn","dependency":"actions/checkout"}]}`, 1,
+			[]domain.Diagnostic{{Rule: "stale", Severity: domain.SeverityWarning, File: "ci.yml", Line: 3, Message: "actions.lock verification finding", Remediation: refresh}},
+		},
+		"category before rule, detail before message": {
+			`{"findings":[{"workflow":"ci.yml","category":"a","rule":"b","detail":" d ","message":"m","remediation":" fix "}]}`, 1,
+			[]domain.Diagnostic{{Rule: "a", Severity: domain.SeverityError, File: "ci.yml", Message: "d", Remediation: "fix"}},
+		},
+		"invalid lockfile without a finding": {
+			`{"valid":false}`, 1,
+			[]domain.Diagnostic{{Severity: domain.SeverityError, File: lockfile, Message: "gh actions-lock reported invalid lockfile: broken", Remediation: refresh}},
+		},
+		"output that is no JSON": {
+			"{", 2,
+			[]domain.Diagnostic{{Severity: domain.SeverityError, File: lockfile, Message: "gh actions-lock failed (exit 2): broken", Remediation: refresh}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i := range tc.want {
+				tc.want[i].CheckID = "actions-lock"
+			}
+			if got := stdtools.ParseActionsLockOutput(tc.stdout, "broken\n", tc.exitCode); !slices.Equal(got, tc.want) {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
