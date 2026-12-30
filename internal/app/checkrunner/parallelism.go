@@ -32,7 +32,7 @@ func ParsePositiveJobs(raw string, source string) (int, error) {
 	return n, nil
 }
 
-func ResolveParallelism(explicitJobs int, envLookup func(string) string, numCPU int) (int, error) {
+func RequestedJobs(explicitJobs int, envLookup func(string) string) (int, error) {
 	if explicitJobs < 0 {
 		return 0, fmt.Errorf("invalid jobs value %d: must be a positive integer (>= 1)", explicitJobs)
 	}
@@ -45,5 +45,5 @@ func ResolveParallelism(explicitJobs int, envLookup func(string) string, numCPU 
 	if raw := envLookup(EnvJobs); strings.TrimSpace(raw) != "" {
 		return ParsePositiveJobs(raw, EnvJobs)
 	}
-	return DefaultParallelism(numCPU), nil
+	return 0, nil
 }

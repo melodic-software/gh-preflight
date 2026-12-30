@@ -3,6 +3,7 @@ package checkrunner_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,7 +214,7 @@ func TestDefaultParallelism(t *testing.T) {
 	}
 }
 
-func TestResolveParallelism(t *testing.T) {
+func TestRequestedJobs(t *testing.T) {
 	envWith := func(val string) func(string) string {
 		return func(key string) string {
 			if key == checkrunner.EnvJobs {
@@ -223,9 +224,9 @@ func TestResolveParallelism(t *testing.T) {
 		}
 	}
 
-	requireParallelism := func(t *testing.T, jobs int, env string, cpus, want int) {
+	requireJobs := func(t *testing.T, jobs int, env string, want int) {
 		t.Helper()
-		got, err := checkrunner.ResolveParallelism(jobs, envWith(env), cpus)
+		got, err := checkrunner.RequestedJobs(jobs, envWith(env))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -234,29 +235,29 @@ func TestResolveParallelism(t *testing.T) {
 		}
 	}
 
-	t.Run("bounded default when flag and env unset", func(t *testing.T) {
-		requireParallelism(t, 0, "", 24, checkrunner.DefaultMaxParallelChecks)
+	t.Run("no number when flag and env unset", func(t *testing.T) {
+		requireJobs(t, 0, "", 0)
 
-		requireParallelism(t, 0, "   ", 3, 3)
+		requireJobs(t, 0, "   ", 0)
 	})
 
-	t.Run("env overrides bounded default", func(t *testing.T) {
-		requireParallelism(t, 0, " 10 ", 24, 10)
+	t.Run("env gives the number", func(t *testing.T) {
+		requireJobs(t, 0, " 10 ", 10)
 	})
 
 	t.Run("explicit jobs takes precedence over env", func(t *testing.T) {
-		requireParallelism(t, 2, "9", 24, 2)
+		requireJobs(t, 2, "9", 2)
 
-		requireParallelism(t, 3, "invalid", 24, 3)
+		requireJobs(t, 3, "invalid", 3)
 	})
 
 	t.Run("invalid values return clear errors", func(t *testing.T) {
-		if _, err := checkrunner.ResolveParallelism(-1, envWith(""), 8); err == nil || !strings.Contains(err.Error(), "positive integer") {
+		if _, err := checkrunner.RequestedJobs(-1, envWith("")); err == nil || !strings.Contains(err.Error(), "positive integer") {
 			t.Fatalf("expected positive integer error for negative explicit jobs, got %v", err)
 		}
 
 		for _, raw := range []string{"0", "-3", "abc", "2.5", "999999999999999999999999"} {
-			_, err := checkrunner.ResolveParallelism(0, envWith(raw), 8)
+			_, err := checkrunner.RequestedJobs(0, envWith(raw))
 			if err == nil {
 				t.Fatalf("expected error for %s=%q, got nil", checkrunner.EnvJobs, raw)
 			}
@@ -265,6 +266,24 @@ func TestResolveParallelism(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestJobsLimitTheProcessesOfACheck(t *testing.T) {
+	for jobs, want := range map[int]int{0: runtime.NumCPU(), 1: 1} {
+		provider := &spyProvider{desc: domain.ProviderDescriptor{ID: "spy", Profiles: []domain.Profile{domain.ProfileFast}}}
+		_, err := checkrunner.Execute(t.Context(), domain.PreflightConfig{RepoRoot: t.TempDir()}, checkrunner.Options{
+			Jobs:      jobs,
+			EnvLookup: func(string) string { return "" },
+		}, checkrunner.Deps{
+			Detector: stubDetector{changed: []string{"a.sh"}},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+				return []domain.CheckProvider{provider}
+			},
+		})
+		if got := provider.capturedRepoCtx.ProcessLimit; err != nil || got != want {
+			t.Errorf("jobs %d: ProcessLimit = %d, %v, want %d", jobs, got, err, want)
+		}
+	}
 }
 
 type concurrencyTrackingProvider struct {

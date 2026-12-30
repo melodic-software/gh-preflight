@@ -78,16 +78,21 @@ func verifyPolicyFallback(t *testing.T, tc policyFallbackCase) int {
 				t.Fatal(err)
 			}
 			batches := strings.Split(strings.TrimSpace(string(raw)), "\n")
-			if len(batches) != 2 {
-				t.Fatalf("got %d batches, want 2", len(batches))
-			}
 			flag := strings.Join(tc.flag, " ")
+			var checkedFiles []string
 			for _, batch := range batches {
 				args := strings.Fields(batch)
-				before := args[:slices.Index(args, "--")]
+				separator := slices.Index(args, "--")
+				before := args[:separator]
+				checkedFiles = append(checkedFiles, args[separator+1:]...)
 				if got := strings.Contains(strings.Join(before, " "), flag); got != (own == "") {
 					t.Errorf("policy flag %q present=%t in %q", flag, got, before)
 				}
+			}
+			slices.Sort(files)
+			slices.Sort(checkedFiles)
+			if len(batches) < 2 || !slices.Equal(checkedFiles, files) {
+				t.Fatalf("%d batches got %d files, want each of the %d files once in at least 2 batches", len(batches), len(checkedFiles), len(files))
 			}
 		})
 		checked++

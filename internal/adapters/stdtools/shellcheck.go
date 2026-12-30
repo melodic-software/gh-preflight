@@ -94,6 +94,7 @@ func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, rep
 		ExecRemediation: shellcheckRemediation,
 		FailRemediation: "Fix the reported shellcheck error or verify .shellcheckrc.",
 		SkipOnExitZero:  true,
+		SingleThreaded:  true,
 		BuildArgs: func(batch []string) []string {
 			return slices.Concat(options, batch)
 		},
