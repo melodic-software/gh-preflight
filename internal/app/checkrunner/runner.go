@@ -1,6 +1,7 @@
 package checkrunner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,7 +40,7 @@ type Deps struct {
 }
 
 func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps Deps) (domain.RunSummary, error) {
-	parallelism, err := ResolveParallelism(opts.Jobs, opts.EnvLookup, runtime.NumCPU())
+	jobs, err := RequestedJobs(opts.Jobs, opts.EnvLookup)
 	if err != nil {
 		return domain.RunSummary{}, err
 	}
@@ -71,6 +72,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 		TrustRepoProviders: opts.TrustRepoProviders,
 		TrustedRepos:       cfg.TrustedRepos,
 		Env:                opts.Env,
+		ProcessLimit:       cmp.Or(jobs, runtime.NumCPU()),
 		Checks:             cfg.Automation.Checks,
 	}
 
@@ -87,7 +89,7 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 
 	runStarted := time.Now()
 	results := make([]domain.CheckResult, len(selected))
-	sem := make(chan struct{}, parallelism)
+	sem := make(chan struct{}, cmp.Or(jobs, DefaultParallelism(runtime.NumCPU())))
 	var wg sync.WaitGroup
 
 	for i, provider := range selected {

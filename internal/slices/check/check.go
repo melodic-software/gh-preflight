@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -31,7 +30,7 @@ Flags:
   --profile fast|full      Check profile tier (default: fast)
   --only <id1,id2>         Comma-separated allowlist of check IDs to run (an unknown ID is an error)
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip
-  --jobs <n>               Maximum concurrent checks (or GH_PREFLIGHT_JOBS; default: min(CPU, 6))
+  --jobs <n>               Maximum concurrent checks, and shell files that ShellCheck reads at once (or GH_PREFLIGHT_JOBS; default: min(CPU, 6) checks, one shell file per CPU)
   --budget-ms <ms>         Advisory latency budget in milliseconds (or GH_PREFLIGHT_BUDGET_MS)
   --trust-repo-providers   Allow execution of external providers declared in repository .preflight.json (or GH_PREFLIGHT_TRUST_REPO_PROVIDERS)
   --json                   Emit machine-readable JSON output
@@ -179,7 +178,7 @@ func resolveJobs(fs *flag.FlagSet, jobsRaw string, lookup func(string) string) (
 	if cliflags.NamesSet(fs)["jobs"] {
 		return checkrunner.ParsePositiveJobs(jobsRaw, "--jobs")
 	}
-	return checkrunner.ResolveParallelism(0, lookup, runtime.NumCPU())
+	return checkrunner.RequestedJobs(0, lookup)
 }
 
 func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSummary, error) {

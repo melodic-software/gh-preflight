@@ -2,14 +2,12 @@ package stdtools
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -130,7 +128,7 @@ type batchToolSpec struct {
 	ExecRemediation string
 	FailRemediation string
 	SkipOnExitZero  bool
-	BatchSize       int
+	SingleThreaded  bool
 	Stdin           []byte
 	BuildArgs       func(batch []string) []string
 	ParseOutput     func(out commandOutput) ([]domain.Diagnostic, bool)
@@ -157,16 +155,10 @@ func runBatchedTool(
 		}
 		parsed, okParsed := spec.ParseOutput(out)
 		if okParsed {
-			if out.ExitCode != 0 && len(parsed) == 0 {
-				diags = append(diags, batchFailureDiagnostic(spec, out))
-				return diags, nil
-			}
 			diags = append(diags, parsed...)
-			continue
 		}
-		if out.ExitCode != 0 {
-			diags = append(diags, batchFailureDiagnostic(spec, out))
-			return diags, nil
+		if failure := batchFailureDiagnostic(spec, out); out.ExitCode != 0 && len(parsed) == 0 && !slices.Contains(diags, failure) {
+			diags = append(diags, failure)
 		}
 	}
 	return diags, nil
@@ -178,9 +170,13 @@ type batchRun struct {
 }
 
 func runBatches(ctx context.Context, repoCtx domain.RepoContext, bin string, files []string, spec batchToolSpec) []batchRun {
-	batches := slices.Collect(slices.Chunk(files, cmp.Or(spec.BatchSize, commandBatchSize)))
+	size, processes := commandBatchSize, 1
+	if spec.SingleThreaded {
+		size, processes = 1, max(repoCtx.ProcessLimit, 1)
+	}
+	batches := slices.Collect(slices.Chunk(files, size))
 	runs := make([]batchRun, len(batches))
-	slots := make(chan struct{}, runtime.NumCPU())
+	slots := make(chan struct{}, processes)
 	var wg sync.WaitGroup
 	for i, batch := range batches {
 		slots <- struct{}{}

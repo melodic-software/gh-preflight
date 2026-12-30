@@ -13,6 +13,7 @@ type RepoContext struct {
 	TrustRepoProviders bool
 	TrustedRepos       []string
 	Env                []string
+	ProcessLimit       int
 	Checks             *AutomationChecksPolicy
 }
 
