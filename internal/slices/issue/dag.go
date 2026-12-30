@@ -1,7 +1,10 @@
 package issue
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,11 +55,10 @@ func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic)
 		inDegree[id] = 0
 	}
 
-	addEdge := func(depID string, targetID string) {
-		for _, existing := range depsOf[targetID] {
-			if existing == depID {
-				return
-			}
+	addEdge := func(dep ItemRef, targetID string) {
+		depID := dep.LocalID
+		if depID == "" || slices.Contains(depsOf[targetID], depID) {
+			return
 		}
 		depsOf[targetID] = append(depsOf[targetID], depID)
 		dependents[depID] = append(dependents[depID], targetID)
@@ -108,69 +110,68 @@ func indexPlanItems(plan domain.IssueTreePlan) (map[string]PlannedTreeItem, []do
 	return itemsByID, diags
 }
 
-func resolveDependencies(plan domain.IssueTreePlan, itemsByID map[string]PlannedTreeItem, addEdge func(string, string)) []domain.Diagnostic {
+type edgeKind struct {
+	field         string
+	target        string
+	selfReference string
+}
+
+var (
+	parentEdge    = edgeKind{field: "parent", target: "parent", selfReference: "declare itself as its own parent"}
+	blockedByEdge = edgeKind{field: "blocked_by", target: "blocked_by target", selfReference: "be blocked by itself"}
+)
+
+func (kind edgeKind) resolve(id, target string, itemsByID map[string]PlannedTreeItem) (ItemRef, *domain.Diagnostic) {
+	ref, ok := resolveItemRef(target, itemsByID)
+	if !ok {
+		return ItemRef{}, &domain.Diagnostic{
+			CheckID:     CheckID,
+			Rule:        RuleUnknownReference,
+			Severity:    domain.SeverityError,
+			Message:     fmt.Sprintf("Item %q references unknown %s %q.", id, kind.target, target),
+			Remediation: "Reference another item's `id` in the plan or an existing issue number (e.g. '#42').",
+		}
+	}
+	if ref.LocalID == id {
+		return ItemRef{}, &domain.Diagnostic{
+			CheckID:     CheckID,
+			Rule:        RuleSelfReference,
+			Severity:    domain.SeverityError,
+			Message:     fmt.Sprintf("Item %q cannot %s.", id, kind.selfReference),
+			Remediation: fmt.Sprintf("Remove the self-referential `%s` edge.", kind.field),
+		}
+	}
+	return ref, nil
+}
+
+func resolveDependencies(plan domain.IssueTreePlan, itemsByID map[string]PlannedTreeItem, addEdge func(ItemRef, string)) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	for _, raw := range plan.Items {
 		id := strings.TrimSpace(raw.ID)
 		planned := itemsByID[id]
 
-		if parentRaw := strings.TrimSpace(raw.Parent); parentRaw != "" {
-			ref, ok := resolveItemRef(parentRaw, itemsByID)
-			if !ok {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleUnknownReference,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Item %q references unknown parent %q.", id, parentRaw),
-					Remediation: "Reference another item's `id` in the plan or an existing issue number (e.g. '#42').",
-				})
-			} else if ref.LocalID == id {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleSelfReference,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Item %q cannot declare itself as its own parent.", id),
-					Remediation: "Remove the self-referential `parent` edge.",
-				})
+		if parent := strings.TrimSpace(raw.Parent); parent != "" {
+			ref, diag := parentEdge.resolve(id, parent, itemsByID)
+			if diag == nil {
+				planned.Parent = &ref
+				addEdge(ref, id)
 			} else {
-				refCopy := ref
-				planned.Parent = &refCopy
-				if ref.LocalID != "" {
-					addEdge(ref.LocalID, id)
-				}
+				diags = append(diags, *diag)
 			}
 		}
 
 		for _, blockerRaw := range raw.BlockedBy {
-			b := strings.TrimSpace(blockerRaw)
-			if b == "" {
+			blocker := strings.TrimSpace(blockerRaw)
+			if blocker == "" {
 				continue
 			}
-			ref, ok := resolveItemRef(b, itemsByID)
-			if !ok {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleUnknownReference,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Item %q references unknown blocked_by target %q.", id, b),
-					Remediation: "Reference another item's `id` in the plan or an existing issue number (e.g. '#42').",
-				})
-				continue
-			}
-			if ref.LocalID == id {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleSelfReference,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Item %q cannot be blocked by itself.", id),
-					Remediation: "Remove the self-referential `blocked_by` edge.",
-				})
+			ref, diag := blockedByEdge.resolve(id, blocker, itemsByID)
+			if diag != nil {
+				diags = append(diags, *diag)
 				continue
 			}
 			planned.BlockedBy = append(planned.BlockedBy, ref)
-			if ref.LocalID != "" {
-				addEdge(ref.LocalID, id)
-			}
+			addEdge(ref, id)
 		}
 
 		itemsByID[id] = planned
@@ -239,55 +240,50 @@ func resolveItemRef(raw string, items map[string]PlannedTreeItem) (ItemRef, bool
 	return ItemRef{}, false
 }
 
-func findCyclePath(items map[string]PlannedTreeItem, depsOf map[string][]string) []string {
-	ids := make([]string, 0, len(items))
-	for id := range items {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		return items[ids[i]].InputIndex < items[ids[j]].InputIndex
-	})
+type visitState int
 
-	const (
-		unvisited = 0
-		visiting  = 1
-		visited   = 2
-	)
-	color := make(map[string]int, len(items))
-	var stack []string
+const (
+	unvisited visitState = iota
+	visiting
+	visited
+)
 
-	var dfs func(node string) []string
-	dfs = func(node string) []string {
-		color[node] = visiting
-		stack = append(stack, node)
-		deps := append([]string(nil), depsOf[node]...)
-		sort.Strings(deps)
-		for _, dep := range deps {
-			switch color[dep] {
-			case visiting:
-				for i, s := range stack {
-					if s == dep {
-						cycle := append([]string(nil), stack[i:]...)
-						cycle = append(cycle, dep)
-						return cycle
-					}
-				}
-			case unvisited:
-				if found := dfs(dep); len(found) > 0 {
-					return found
-				}
+type cycleSearch struct {
+	depsOf map[string][]string
+	state  map[string]visitState
+	path   []string
+}
+
+func (s *cycleSearch) visit(node string) []string {
+	s.state[node] = visiting
+	s.path = append(s.path, node)
+	for _, dep := range slices.Sorted(slices.Values(s.depsOf[node])) {
+		switch s.state[dep] {
+		case visiting:
+			start := slices.Index(s.path, dep)
+			return append(slices.Clone(s.path[start:]), dep)
+		case unvisited:
+			if cycle := s.visit(dep); cycle != nil {
+				return cycle
 			}
 		}
-		stack = stack[:len(stack)-1]
-		color[node] = visited
-		return nil
 	}
+	s.path = s.path[:len(s.path)-1]
+	s.state[node] = visited
+	return nil
+}
 
+func findCyclePath(items map[string]PlannedTreeItem, depsOf map[string][]string) []string {
+	ids := slices.SortedFunc(maps.Keys(items), func(a, b string) int {
+		return cmp.Compare(items[a].InputIndex, items[b].InputIndex)
+	})
+	search := cycleSearch{depsOf: depsOf, state: make(map[string]visitState, len(items))}
 	for _, id := range ids {
-		if color[id] == unvisited {
-			if found := dfs(id); len(found) > 0 {
-				return found
-			}
+		if search.state[id] != unvisited {
+			continue
+		}
+		if cycle := search.visit(id); cycle != nil {
+			return cycle
 		}
 	}
 	return nil
