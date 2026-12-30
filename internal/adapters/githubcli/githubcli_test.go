@@ -308,108 +308,102 @@ func TestWorkItemClientCheckArtifactSupport(t *testing.T) {
 	}
 }
 
-func TestDispatcherWatchRun(t *testing.T) {
-	t.Run("success on default host", testWatchDefaultHost)
+func TestWatchRunFailsWithoutACompletedRun(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		viewOut  string
+		viewErr  error
+		watchErr string
+	}{
+		{
+			name:     "view fails due to auth error",
+			viewErr:  errors.New("exit status 1"),
+			watchErr: "HTTP 403: Resource not accessible by personal access token",
+		},
+		{
+			name:     "run still in_progress after watch lost connection",
+			viewOut:  `{"status":"in_progress","conclusion":""}`,
+			watchErr: "connection reset by peer",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &githubcli.Dispatcher{
+				EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, _ []string) ([]byte, []byte, error) {
+					if len(args) >= 2 && args[1] == "watch" {
+						return nil, []byte(tc.watchErr), errors.New("exit status 1")
+					}
+					return []byte(tc.viewOut), nil, tc.viewErr
+				},
+			}
 
-	t.Run("propagates GH_HOST and queries gh run view for authoritative conclusion on non-zero exit", testWatchEnterpriseHost)
-
-	t.Run("returns error when gh run view fails or reports non-completed status", func(t *testing.T) {
-		for _, tc := range []struct {
-			name     string
-			viewOut  string
-			viewErr  error
-			watchErr string
-		}{
-			{
-				name:     "view fails due to auth error",
-				viewErr:  errors.New("exit status 1"),
-				watchErr: "HTTP 403: Resource not accessible by personal access token",
-			},
-			{
-				name:     "run still in_progress after watch lost connection",
-				viewOut:  `{"status":"in_progress","conclusion":""}`,
-				watchErr: "connection reset by peer",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				d := &githubcli.Dispatcher{
-					EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, _ []string) ([]byte, []byte, error) {
-						if len(args) >= 2 && args[1] == "watch" {
-							return nil, []byte(tc.watchErr), errors.New("exit status 1")
-						}
-						return []byte(tc.viewOut), nil, tc.viewErr
-					},
-				}
-
-				_, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
-					Repo:   "acme/widget",
-					RunID:  "12345",
-					RunURL: "https://github.com/acme/widget/actions/runs/12345",
-				})
-				if err == nil {
-					t.Fatalf("expected observation error, got nil")
-				}
-				if !strings.Contains(err.Error(), tc.watchErr) {
-					t.Fatalf("expected error to include original watch stderr %q, got %q", tc.watchErr, err.Error())
-				}
+			_, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+				Repo:   "acme/widget",
+				RunID:  "12345",
+				RunURL: "https://github.com/acme/widget/actions/runs/12345",
 			})
-		}
-	})
-
-	t.Run("returns deadline exceeded on context timeout", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		d := &githubcli.Dispatcher{
-			EnvRunner: func(ctx context.Context, _ string, _ []string, _ []byte, _ []string) ([]byte, []byte, error) {
-				return nil, nil, ctx.Err()
-			},
-		}
-		res, err := d.WatchRun(ctx, domain.WatchRunRequest{
-			Repo:  "acme/widget",
-			RunID: "12345",
+			if err == nil {
+				t.Fatalf("expected observation error, got nil")
+			}
+			if !strings.Contains(err.Error(), tc.watchErr) {
+				t.Fatalf("expected error to include original watch stderr %q, got %q", tc.watchErr, err.Error())
+			}
 		})
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled, got %v", err)
-		}
-		if res.Status != "timed_out" || res.Conclusion != "timed_out" {
-			t.Fatalf("unexpected WatchRunResult on timeout: %+v", res)
-		}
-	})
+	}
+}
 
-	t.Run("forwards -i <seconds> when Interval is configured", func(t *testing.T) {
-		for _, tc := range []struct {
-			name     string
-			interval time.Duration
-			wantSec  string
-		}{
-			{name: "default 30s interval", interval: 30 * time.Second, wantSec: "30"},
-			{name: "custom 90s interval", interval: 90 * time.Second, wantSec: "90"},
-			{name: "sub-second clamps to 1s", interval: 500 * time.Millisecond, wantSec: "1"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				var gotArgs []string
-				d := &githubcli.Dispatcher{
-					EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, _ []string) ([]byte, []byte, error) {
-						gotArgs = append([]string(nil), args...)
-						return []byte("✓ Run Task (12345) completed with 'success'\n"), nil, nil
-					},
-				}
-				_, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
-					Repo:     "acme/widget",
-					RunID:    "12345",
-					RunURL:   "https://github.com/acme/widget/actions/runs/12345",
-					Interval: tc.interval,
-				})
-				if err != nil {
-					t.Fatalf("WatchRun error: %v", err)
-				}
-				wantArgs := []string{"run", "watch", "12345", "-R", "acme/widget", "-i", tc.wantSec, "--exit-status"}
-				if !reflect.DeepEqual(gotArgs, wantArgs) {
-					t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
-				}
-			})
-		}
+func TestWatchRunReportsATimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := &githubcli.Dispatcher{
+		EnvRunner: func(ctx context.Context, _ string, _ []string, _ []byte, _ []string) ([]byte, []byte, error) {
+			return nil, nil, ctx.Err()
+		},
+	}
+	res, err := d.WatchRun(ctx, domain.WatchRunRequest{
+		Repo:  "acme/widget",
+		RunID: "12345",
 	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if res.Status != "timed_out" || res.Conclusion != "timed_out" {
+		t.Fatalf("unexpected WatchRunResult on timeout: %+v", res)
+	}
+}
+
+func TestWatchRunForwardsTheInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		interval time.Duration
+		wantSec  string
+	}{
+		{name: "default 30s interval", interval: 30 * time.Second, wantSec: "30"},
+		{name: "custom 90s interval", interval: 90 * time.Second, wantSec: "90"},
+		{name: "sub-second clamps to 1s", interval: 500 * time.Millisecond, wantSec: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotArgs []string
+			d := &githubcli.Dispatcher{
+				EnvRunner: func(_ context.Context, _ string, args []string, _ []byte, _ []string) ([]byte, []byte, error) {
+					gotArgs = append([]string(nil), args...)
+					return []byte("✓ Run Task (12345) completed with 'success'\n"), nil, nil
+				},
+			}
+			_, err := d.WatchRun(context.Background(), domain.WatchRunRequest{
+				Repo:     "acme/widget",
+				RunID:    "12345",
+				RunURL:   "https://github.com/acme/widget/actions/runs/12345",
+				Interval: tc.interval,
+			})
+			if err != nil {
+				t.Fatalf("WatchRun error: %v", err)
+			}
+			wantArgs := []string{"run", "watch", "12345", "-R", "acme/widget", "-i", tc.wantSec, "--exit-status"}
+			if !reflect.DeepEqual(gotArgs, wantArgs) {
+				t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+			}
+		})
+	}
 }
 
 func assertPayloadContains(t *testing.T, payload string, fragments ...string) {
@@ -421,7 +415,7 @@ func assertPayloadContains(t *testing.T, payload string, fragments ...string) {
 	}
 }
 
-func testWatchDefaultHost(t *testing.T) {
+func TestWatchRunSucceedsOnTheDefaultHost(t *testing.T) {
 	var gotArgs []string
 	var gotEnv []string
 	d := &githubcli.Dispatcher{
@@ -450,7 +444,7 @@ func testWatchDefaultHost(t *testing.T) {
 	assertWatchCompleted(t, res, "success", 0)
 }
 
-func testWatchEnterpriseHost(t *testing.T) {
+func TestWatchRunAsksTheEnterpriseHostForTheConclusion(t *testing.T) {
 	var calls [][]string
 	var envs [][]string
 	d := &githubcli.Dispatcher{

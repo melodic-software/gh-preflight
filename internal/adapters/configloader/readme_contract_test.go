@@ -1,7 +1,6 @@
 package configloader
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +14,8 @@ import (
 )
 
 var (
+	shellBlockPattern          = regexp.MustCompile("(?ms)^[ \\t]*```(?:bash|sh|shell)[ \\t]*$(.*?)(?:^[ \\t]*```[ \\t]*$|\\z)")
+	continuedLinePattern       = regexp.MustCompile(`[ \t]*\\[ \t]*\n[ \t]*`)
 	synopsisBracketFlagPattern = regexp.MustCompile(`\[-[A-Za-z-]`)
 	synopsisPlaceholderPattern = regexp.MustCompile(`(?:^|\s)--?[A-Za-z][A-Za-z0-9-]*\s+<[^>\n]+>`)
 )
@@ -33,83 +34,25 @@ func decodeStrictJSON(raw string, target any) error {
 
 func extractSectionJSONBlock(t *testing.T, markdown string, headingPrefix string) string {
 	t.Helper()
-	lines := strings.Split(markdown, "\n")
-	inSection := false
-	inJSON := false
-	var buf bytes.Buffer
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if !inSection {
-			if strings.HasPrefix(trimmed, headingPrefix) {
-				inSection = true
-			}
-			continue
-		}
-		if !inJSON {
-			if strings.HasPrefix(trimmed, "#") {
-				break
-			}
-			if trimmed == "```json" {
-				inJSON = true
-			}
-			continue
-		}
-		if trimmed == "```" {
-			return buf.String()
-		}
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	_, section, _ := strings.Cut(markdown, "\n"+headingPrefix)
+	text, rest, hasBlock := strings.Cut(section, "\n```json\n")
+	block, _, isClosed := strings.Cut(rest, "\n```\n")
+	if !hasBlock || !isClosed || strings.Contains(text, "\n#") {
+		t.Fatalf("README.md section %q missing a ```json code block", headingPrefix)
 	}
-	t.Fatalf("README.md section %q missing a ```json code block", headingPrefix)
-	return ""
+	return block
 }
 
 func findMirroredCLISynopses(markdown string) []string {
-	lines := strings.Split(markdown, "\n")
-	inShellBlock := false
-	var joined []string
-	var current strings.Builder
-	flush := func() {
-		if current.Len() > 0 {
-			joined = append(joined, strings.TrimSpace(current.String()))
-			current.Reset()
-		}
-	}
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if !inShellBlock {
-			if trimmed == "```bash" || trimmed == "```sh" || trimmed == "```shell" {
-				inShellBlock = true
-			}
-			continue
-		}
-		if trimmed == "```" {
-			flush()
-			inShellBlock = false
-			continue
-		}
-		if strings.HasSuffix(trimmed, `\`) {
-			if current.Len() > 0 {
-				current.WriteByte(' ')
-			}
-			current.WriteString(strings.TrimSpace(strings.TrimSuffix(trimmed, `\`)))
-			continue
-		}
-		if current.Len() > 0 {
-			current.WriteByte(' ')
-		}
-		current.WriteString(trimmed)
-		flush()
-	}
-	flush()
-
 	var matches []string
-	for _, cmd := range joined {
-		if !strings.HasPrefix(cmd, "gh preflight ") {
-			continue
-		}
-		if synopsisBracketFlagPattern.MatchString(cmd) || synopsisPlaceholderPattern.MatchString(cmd) {
-			matches = append(matches, cmd)
+	for _, block := range shellBlockPattern.FindAllStringSubmatch(markdown, -1) {
+		commands := continuedLinePattern.ReplaceAllString(block[1], " ")
+		for command := range strings.Lines(commands) {
+			command = strings.TrimSpace(command)
+			hasPlaceholder := synopsisBracketFlagPattern.MatchString(command) || synopsisPlaceholderPattern.MatchString(command)
+			if strings.HasPrefix(command, "gh preflight ") && hasPlaceholder {
+				matches = append(matches, command)
+			}
 		}
 	}
 	return matches

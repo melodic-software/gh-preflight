@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +130,91 @@ func assertPeerSnapshots(t *testing.T, batch domain.RemotePeerBatch) {
 	}
 	if len(r0.RecentBranches) != 1 || r0.RecentBranches[0].Name != "feat/recent" || r0.RecentBranches[0].Author != "bob" {
 		t.Fatalf("unexpected recentBranches: %+v", r0.RecentBranches)
+	}
+}
+
+func answeringPeerClient(responses ...string) *PeerClient {
+	next := 0
+	return &PeerClient{
+		Now: func() time.Time { return time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC) },
+		Runner: func(context.Context, string, []string, []byte) ([]byte, []byte, error) {
+			next++
+			return []byte(responses[next-1]), nil, nil
+		},
+	}
+}
+
+func TestPeerClientAddsUpTheRateLimitOfAllHosts(t *testing.T) {
+	client := answeringPeerClient(
+		`{"data":{"rateLimit":{"cost":2,"remaining":90,"resetAt":"first"},"r0":{"nameWithOwner":"o/one"},"r1":{"nameWithOwner":"o/three"}}}`,
+		`{"data":{"rateLimit":{"cost":3,"remaining":40,"resetAt":"second"},"r0":{"nameWithOwner":"o/two"}}}`,
+	)
+	batch, err := client.ReadPeerSnapshots(context.Background(), []string{"o/one", "ghe.example/o/two", "o/three"}, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.RateLimitInfo{Cost: 5, Remaining: 40, ResetAt: "second"}
+	if batch.RateLimit == nil || *batch.RateLimit != want {
+		t.Errorf("rate limit = %+v, want %+v", batch.RateLimit, want)
+	}
+	for i, want := range []string{"o/one", "ghe.example/o/two", "o/three"} {
+		if got := batch.Repos[i].Repo; got != want {
+			t.Errorf("repository %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestPeerClientReportsWhyARepositoryIsMissing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		response string
+		want     string
+	}{
+		"error of the repository":     {`{"data":{"r0":null},"errors":[{"message":"no access","path":["r0"]},{"message":"partial"}]}`, "no access"},
+		"error of the whole response": {`{"data":{"r0":null},"errors":[{"message":"partial"},{"message":"slow"}]}`, "partial; slow"},
+		"no error":                    {`{"data":{"r0":null}}`, "repository not found or inaccessible"},
+		"unreadable repository":       {`{"data":{"r0":[]},"errors":[{"message":"no access","path":["r0"]}]}`, "decode repository payload"},
+		"repository with an error":    {`{"data":{"r0":{"nameWithOwner":"o/one"}},"errors":[{"message":"no issues","path":["r0"]}]}`, "no issues"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			batch, err := answeringPeerClient(tc.response).ReadPeerSnapshots(context.Background(), []string{"o/one"}, "", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := batch.Repos[0]; got.Repo != "o/one" || !strings.HasPrefix(got.Error, tc.want) {
+				t.Errorf("snapshot = %+v, want o/one with error %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPeerClientFailsWithoutAnyData(t *testing.T) {
+	_, err := answeringPeerClient(`{"errors":[{"message":"bad credentials"}]}`).ReadPeerSnapshots(context.Background(), []string{"o/one"}, "", 0)
+	if err == nil || !strings.Contains(err.Error(), "peer GraphQL error: bad credentials") {
+		t.Errorf("err = %v, want bad credentials", err)
+	}
+	_, err = answeringPeerClient().ReadPeerSnapshots(context.Background(), []string{"one"}, "", 0)
+	if err == nil || !strings.Contains(err.Error(), "invalid repository") {
+		t.Errorf("err = %v, want invalid repository", err)
+	}
+}
+
+func TestPeerClientKeepsOnlyRecentBranchesWithADate(t *testing.T) {
+	batch, err := answeringPeerClient(`{"data":{"r0":{"nameWithOwner":"o/one","refs":{"nodes":[
+		{"name":"no-commit"},
+		{"name":"no-date","target":{"oid":"1"}},
+		{"name":"no-author","target":{"committedDate":"2026-12-27T11:59:00Z"}},
+		{"name":"no-account","target":{"committedDate":"2026-12-27T11:59:00Z","author":{"name":"Ada","user":null}}},
+		{"name":"account","target":{"committedDate":"2026-12-27T11:59:00Z","author":{"name":"Ada","user":{"login":"ada"}}}}
+	]}}}}`).ReadPeerSnapshots(context.Background(), []string{"o/one"}, "", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, branch := range batch.Repos[0].RecentBranches {
+		got = append(got, branch.Name+" by "+branch.Author)
+	}
+	if want := []string{"no-author by ", "no-account by Ada", "account by ada"}; !slices.Equal(got, want) {
+		t.Errorf("branches = %q, want %q", got, want)
 	}
 }
 

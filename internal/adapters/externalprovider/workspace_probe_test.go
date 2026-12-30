@@ -120,76 +120,35 @@ func TestWorkspaceProbeFailSoftConditions(t *testing.T) {
 	}
 	tmp := t.TempDir()
 
-	t.Run("missing binary", func(t *testing.T) {
-		probe := NewWorkspaceProbe(domain.WorkspaceProbeSpec{
-			ID:      "missing-bin",
-			Command: []string{"definitely-not-a-real-binary-xyz-123"},
-			Source:  domain.ExternalSourceUser,
-		}, domain.RepoContext{RepoRoot: tmp})
+	for name, tc := range map[string]struct {
+		command []string
+		want    string
+	}{
+		"missing binary":            {[]string{"definitely-not-a-real-binary-xyz-123"}, "not found"},
+		"malformed JSON":            {writeProbeScript(t, tmp, "badjson", `printf 'not json'`), "invalid JSON"},
+		"unsupported schemaVersion": {writeProbeScript(t, tmp, "badver", `printf '{"schemaVersion":"v0","workspaces":[]}'`), "unsupported schemaVersion"},
+		"timeout":                   {writeProbeScript(t, tmp, "slow", `sleep 5`), "timed out"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probe := NewWorkspaceProbe(domain.WorkspaceProbeSpec{
+				ID:             "probe",
+				Command:        tc.command,
+				TimeoutSeconds: 1,
+				Source:         domain.ExternalSourceUser,
+			}, domain.RepoContext{RepoRoot: tmp})
 
-		res, err := probe.ProbeWorkspaces(context.Background(), domain.WorkspaceProbeRequest{RepoRoot: tmp})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, "not found") {
-			t.Fatalf("expected missing binary failure, got %+v", res.Failures)
-		}
-	})
-
-	t.Run("malformed JSON", func(t *testing.T) {
-		cmd := writeProbeScript(t, tmp, "badjson", `printf 'not json'`)
-		probe := NewWorkspaceProbe(domain.WorkspaceProbeSpec{
-			ID:      "bad-json",
-			Command: cmd,
-			Source:  domain.ExternalSourceUser,
-		}, domain.RepoContext{RepoRoot: tmp})
-
-		res, err := probe.ProbeWorkspaces(context.Background(), domain.WorkspaceProbeRequest{RepoRoot: tmp})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, "invalid JSON") {
-			t.Fatalf("expected invalid JSON failure, got %+v", res.Failures)
-		}
-	})
-
-	t.Run("unsupported schemaVersion", func(t *testing.T) {
-		cmd := writeProbeScript(t, tmp, "badver", `printf '{"schemaVersion":"v0","workspaces":[]}'`)
-		probe := NewWorkspaceProbe(domain.WorkspaceProbeSpec{
-			ID:      "bad-ver",
-			Command: cmd,
-			Source:  domain.ExternalSourceUser,
-		}, domain.RepoContext{RepoRoot: tmp})
-
-		res, err := probe.ProbeWorkspaces(context.Background(), domain.WorkspaceProbeRequest{RepoRoot: tmp})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, "unsupported schemaVersion") {
-			t.Fatalf("expected schemaVersion failure, got %+v", res.Failures)
-		}
-	})
-
-	t.Run("timeout", func(t *testing.T) {
-		cmd := writeProbeScript(t, tmp, "slow", `sleep 5`)
-		probe := NewWorkspaceProbe(domain.WorkspaceProbeSpec{
-			ID:             "slow-probe",
-			Command:        cmd,
-			TimeoutSeconds: 1,
-			Source:         domain.ExternalSourceUser,
-		}, domain.RepoContext{RepoRoot: tmp})
-
-		started := time.Now()
-		res, err := probe.ProbeWorkspaces(context.Background(), domain.WorkspaceProbeRequest{RepoRoot: tmp})
-		elapsed := time.Since(started)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, "timed out") {
-			t.Fatalf("expected timeout failure, got %+v", res.Failures)
-		}
-		if elapsed >= 2500*time.Millisecond {
-			t.Fatalf("timeout probe waited %v for descendant pipe drain; expected prompt termination under 2.5s", elapsed)
-		}
-	})
+			started := time.Now()
+			res, err := probe.ProbeWorkspaces(context.Background(), domain.WorkspaceProbeRequest{RepoRoot: tmp})
+			elapsed := time.Since(started)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, tc.want) {
+				t.Fatalf("expected one failure with %q, got %+v", tc.want, res.Failures)
+			}
+			if elapsed >= 2500*time.Millisecond {
+				t.Fatalf("probe waited %v for descendant pipe drain; expected prompt termination under 2.5s", elapsed)
+			}
+		})
+	}
 }

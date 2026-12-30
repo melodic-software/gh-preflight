@@ -106,45 +106,34 @@ func run(t *testing.T, provider *Provider) []domain.Diagnostic {
 	return findings
 }
 
+func TestSettingsWithinTheRulesOfTheRunningServicePass(t *testing.T) {
+	address := serviceAnswering(t, contractBody)
+	for name, settings := range map[string]string{
+		"known settings":     `{"version":1,"jobs":{"build":{"host":"ci.example"}}}`,
+		"an ignored section": `{"version":1,"checks":{"newer":true}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if findings := run(t, providerFor(t, address, settings)); len(findings) != 0 {
+				t.Fatalf("findings = %+v, want none", findings)
+			}
+		})
+	}
+}
+
 func TestSettingsAreHeldToTheRulesOfTheRunningService(t *testing.T) {
 	address := serviceAnswering(t, contractBody)
-	cases := map[string]struct {
+	for name, tc := range map[string]struct {
 		settings string
 		rule     string
 		message  string
 	}{
-		"known settings pass":           {settings: `{"version":1,"jobs":{"build":{"host":"ci.example"}}}`},
-		"an ignored section is skipped": {settings: `{"version":1,"checks":{"newer":true}}`},
-		"an unknown section fails by name": {
-			settings: `{"version":1,"setup":{"command":"prepare"}}`,
-			rule:     ruleUnknownSetting,
-			message:  `does not know the setting "setup"`,
-		},
-		"an unknown nested setting fails by its path": {
-			settings: `{"version":1,"jobs":{"build":{"retries":2}}}`,
-			rule:     ruleUnknownSetting,
-			message:  `does not know the setting "jobs.build.retries"`,
-		},
-		"an unknown name in a closed list fails by name": {
-			settings: `{"version":1,"jobs":{"nightly":{}}}`,
-			rule:     ruleUnknownSetting,
-			message:  `does not know the setting "nightly"`,
-		},
-		"a refused value fails with its place": {
-			settings: `{"version":1,"jobs":{"build":{"host":"localhost"}}}`,
-			rule:     ruleRefusedValue,
-			message:  `/jobs/build/host`,
-		},
-	}
-	for name, tc := range cases {
+		"an unknown section fails by name":               {`{"version":1,"setup":{"command":"prepare"}}`, ruleUnknownSetting, `does not know the setting "setup"`},
+		"an unknown nested setting fails by its path":    {`{"version":1,"jobs":{"build":{"retries":2}}}`, ruleUnknownSetting, `does not know the setting "jobs.build.retries"`},
+		"an unknown name in a closed list fails by name": {`{"version":1,"jobs":{"nightly":{}}}`, ruleUnknownSetting, `does not know the setting "nightly"`},
+		"a refused value fails with its place":           {`{"version":1,"jobs":{"build":{"host":"localhost"}}}`, ruleRefusedValue, `/jobs/build/host`},
+	} {
 		t.Run(name, func(t *testing.T) {
 			findings := run(t, providerFor(t, address, tc.settings))
-			if tc.rule == "" {
-				if len(findings) != 0 {
-					t.Fatalf("findings = %+v, want none", findings)
-				}
-				return
-			}
 			if len(findings) != 1 {
 				t.Fatalf("findings = %+v, want exactly one", findings)
 			}

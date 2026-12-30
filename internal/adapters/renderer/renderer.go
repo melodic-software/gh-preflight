@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,55 +25,59 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 	}
 
 	var b strings.Builder
-	if report.RepoRoot != "" {
-		fmt.Fprintf(&b, "Repository: %s\n", report.RepoRoot)
-	}
-	if len(report.ConfigSources) > 0 {
-		fmt.Fprintf(&b, "Config sources: %s\n", strings.Join(report.ConfigSources, ", "))
-	}
-
+	writeField(&b, "Repository", report.RepoRoot)
+	writeField(&b, "Config sources", strings.Join(report.ConfigSources, ", "))
 	writePRContract(&b, report.Contract)
-
 	if report.Automation != nil && report.Automation.Present {
 		writeAutomationSummary(&b, report.Automation)
 	}
-
 	writePolicySources(&b, report)
-
-	if len(report.DispatchBindings) > 0 {
-		b.WriteString("Dispatch bindings:\n")
-		keys := sortedMapKeys(report.DispatchBindings)
-		for _, k := range keys {
-			binding := report.DispatchBindings[k]
-			fmt.Fprintf(&b, "  - %s -> %s", k, binding.Workflow)
-			if binding.Provider != "" {
-				fmt.Fprintf(&b, " (provider: %s)", binding.Provider)
-			}
-			b.WriteByte('\n')
-		}
-	}
-
-	if len(report.Providers) > 0 {
-		b.WriteString("Providers:\n")
-		for _, p := range report.Providers {
-			profiles := make([]string, len(p.Profiles))
-			for i, prof := range p.Profiles {
-				profiles[i] = string(prof)
-			}
-			trustTag := ""
-			if p.External {
-				if p.Trusted {
-					trustTag = ", external/trusted"
-				} else {
-					trustTag = ", external/UNTRUSTED"
-				}
-			}
-			fmt.Fprintf(&b, "  - %s [profiles: %s%s]: %s\n", p.ID, strings.Join(profiles, ","), trustTag, p.Summary)
-		}
-	}
+	writeSection(&b, "Dispatch bindings", sortedMapKeys(report.DispatchBindings), func(name string) string {
+		return dispatchBindingLine(name, report.DispatchBindings[name])
+	})
+	writeSection(&b, "Providers", report.Providers, providerLine)
 
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func writeField(b *strings.Builder, name, value string) {
+	if value != "" {
+		fmt.Fprintf(b, "%s: %s\n", name, value)
+	}
+}
+
+func writeSection[T any](b *strings.Builder, title string, items []T, line func(T) string) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "%s:\n", title)
+	for _, item := range items {
+		fmt.Fprintf(b, "  - %s\n", line(item))
+	}
+}
+
+func dispatchBindingLine(name string, binding domain.DispatchBinding) string {
+	line := name + " -> " + binding.Workflow
+	if binding.Provider != "" {
+		line += fmt.Sprintf(" (provider: %s)", binding.Provider)
+	}
+	return line
+}
+
+func providerLine(p domain.ProviderDescriptor) string {
+	profiles := make([]string, len(p.Profiles))
+	for i, profile := range p.Profiles {
+		profiles[i] = string(profile)
+	}
+	trust := ""
+	switch {
+	case p.External && p.Trusted:
+		trust = ", external/trusted"
+	case p.External:
+		trust = ", external/UNTRUSTED"
+	}
+	return fmt.Sprintf("%s [profiles: %s%s]: %s", p.ID, strings.Join(profiles, ","), trust, p.Summary)
 }
 
 func writePolicySources(b *strings.Builder, report domain.DescribeReport) {
@@ -139,83 +144,83 @@ func writePRContract(b *strings.Builder, c domain.PullRequestContract) {
 
 func writeAutomationSummary(b *strings.Builder, auto *domain.AutomationConfig) {
 	fmt.Fprintf(b, "Automation (source: %s):\n", auto.Source)
-	if auto.Checks != nil {
-		if auto.Checks.PrePrCommand != "" {
-			fmt.Fprintf(b, "  prePrCommand: %s\n", auto.Checks.PrePrCommand)
-		}
-		if auto.Checks.AffectedTestCommand != "" {
-			fmt.Fprintf(b, "  affectedTestCommand: %s\n", auto.Checks.AffectedTestCommand)
-		}
-		if len(auto.Checks.Languages) > 0 {
-			fmt.Fprintf(b, "  languages: %s\n", strings.Join(auto.Checks.Languages, ", "))
-		}
+	if checks := auto.Checks; checks != nil {
+		writeField(b, "  prePrCommand", checks.PrePrCommand)
+		writeField(b, "  affectedTestCommand", checks.AffectedTestCommand)
+		writeField(b, "  languages", strings.Join(checks.Languages, ", "))
 	}
-	if auto.WorkTracking != nil {
-		parts := []string{}
-		if auto.WorkTracking.Provider != "" {
-			parts = append(parts, "provider="+auto.WorkTracking.Provider)
-		}
-		if auto.WorkTracking.StatusField != "" {
-			parts = append(parts, "statusField="+auto.WorkTracking.StatusField)
-		}
-		if auto.WorkTracking.Project != "" {
-			parts = append(parts, "project="+auto.WorkTracking.Project)
-		}
-		if len(parts) > 0 {
-			fmt.Fprintf(b, "  workTracking: %s\n", strings.Join(parts, ", "))
-		}
+	if tracking := auto.WorkTracking; tracking != nil {
+		writeField(b, "  workTracking", joinSettings(
+			setting{"provider", tracking.Provider},
+			setting{"statusField", tracking.StatusField},
+			setting{"project", tracking.Project},
+		))
 	}
-	if auto.WorkAdmission != nil {
-		parts := []string{fmt.Sprintf("enabled=%t", auto.WorkAdmission.IsEnabled())}
-		if auto.WorkAdmission.LowWater != nil {
-			parts = append(parts, fmt.Sprintf("lowWater=%d", *auto.WorkAdmission.LowWater))
-		}
-		if auto.WorkAdmission.HighWater != nil {
-			parts = append(parts, fmt.Sprintf("highWater=%d", *auto.WorkAdmission.HighWater))
-		}
-		if len(auto.WorkAdmission.BypassTags) > 0 {
-			parts = append(parts, "bypassTags="+strings.Join(auto.WorkAdmission.BypassTags, ","))
-		}
-		fmt.Fprintf(b, "  workAdmission: %s\n", strings.Join(parts, ", "))
+	if admission := auto.WorkAdmission; admission != nil {
+		writeField(b, "  workAdmission", joinSettings(
+			setting{"enabled", strconv.FormatBool(admission.IsEnabled())},
+			setting{"lowWater", optionalNumber(admission.LowWater)},
+			setting{"highWater", optionalNumber(admission.HighWater)},
+			setting{"bypassTags", strings.Join(admission.BypassTags, ",")},
+		))
 	}
-	writeStagesAndCapabilities(b, auto)
+	writeSubsection(b, "stages", auto.Stages, stageSummary)
+	writeSubsection(b, "capabilities", auto.Capabilities, capabilitySummary)
 }
 
-func writeStagesAndCapabilities(b *strings.Builder, auto *domain.AutomationConfig) {
-	if len(auto.Stages) > 0 {
-		b.WriteString("  stages:\n")
-		for _, name := range sortedMapKeys(auto.Stages) {
-			st := auto.Stages[name]
-			state := "disabled"
-			if st.IsEnabled() {
-				state = "enabled"
-			} else if st.Enabled == nil && st.Mode == "" {
-				state = "default"
-			}
-			if st.Mode != "" {
-				fmt.Fprintf(b, "    - %s: %s (mode=%s)\n", name, state, st.Mode)
-			} else {
-				fmt.Fprintf(b, "    - %s: %s\n", name, state)
-			}
+type setting struct{ name, value string }
+
+func joinSettings(settings ...setting) string {
+	var parts []string
+	for _, s := range settings {
+		if s.value != "" {
+			parts = append(parts, s.name+"="+s.value)
 		}
 	}
-	if len(auto.Capabilities) > 0 {
-		b.WriteString("  capabilities:\n")
-		for _, name := range sortedMapKeys(auto.Capabilities) {
-			capPolicy := auto.Capabilities[name]
-			state := "disabled"
-			if capPolicy.IsEnabled() {
-				state = "enabled"
-			}
-			effects := "(none)"
-			if capPolicy.AllowedEffects == nil {
-				effects = "automation's default"
-			} else if len(capPolicy.AllowedEffects) > 0 {
-				effects = strings.Join(capPolicy.AllowedEffects, ", ")
-			}
-			fmt.Fprintf(b, "    - %s: %s (effects: %s)\n", name, state, effects)
-		}
+	return strings.Join(parts, ", ")
+}
+
+func optionalNumber(n *int) string {
+	if n == nil {
+		return ""
 	}
+	return strconv.Itoa(*n)
+}
+
+func writeSubsection[V any](b *strings.Builder, title string, entries map[string]V, summary func(V) string) {
+	if len(entries) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "  %s:\n", title)
+	for _, name := range sortedMapKeys(entries) {
+		fmt.Fprintf(b, "    - %s: %s\n", name, summary(entries[name]))
+	}
+}
+
+func stageSummary(stage domain.StagePolicy) string {
+	state := "disabled"
+	switch {
+	case stage.IsEnabled():
+		state = "enabled"
+	case stage.Enabled == nil && stage.Mode == "":
+		state = "default"
+	}
+	if stage.Mode == "" {
+		return state
+	}
+	return fmt.Sprintf("%s (mode=%s)", state, stage.Mode)
+}
+
+func capabilitySummary(policy domain.CapabilityPolicy) string {
+	state := "disabled"
+	if policy.IsEnabled() {
+		state = "enabled"
+	}
+	effects := cmp.Or(strings.Join(policy.AllowedEffects, ", "), "(none)")
+	if policy.AllowedEffects == nil {
+		effects = "automation's default"
+	}
+	return fmt.Sprintf("%s (effects: %s)", state, effects)
 }
 
 func (r *Renderer) RenderPRCheck(w io.Writer, report domain.PullRequestCheckReport, asJSON bool) error {
@@ -378,54 +383,48 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 		return writeJSON(w, report)
 	}
 	var b strings.Builder
-	if !report.OK {
-		fmt.Fprintf(&b, "gh-preflight dispatch: %d finding(s)\n", len(report.Diagnostics))
-		if report.RunURL != "" {
-			fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
-		}
-		if report.Watch {
-			writeWatchResult(&b, report)
-		}
-		writeDiagnostics(&b, report.Diagnostics)
-		_, err := io.WriteString(w, b.String())
-		return err
+	if report.OK {
+		writeDispatch(&b, report)
+	} else {
+		writeRefusedDispatch(&b, report)
 	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeRefusedDispatch(b *strings.Builder, report domain.DispatchReport) {
+	fmt.Fprintf(b, "gh-preflight dispatch: %d finding(s)\n", len(report.Diagnostics))
+	writeField(b, "  run", report.RunURL)
+	if report.Watch {
+		writeWatchResult(b, report)
+	}
+	writeDiagnostics(b, report.Diagnostics)
+}
+
+func writeDispatch(b *strings.Builder, report domain.DispatchReport) {
 	action := "dispatched"
 	if report.DryRun {
 		action = "dry-run ok"
 	}
-	fmt.Fprintf(&b, "gh-preflight dispatch: %s (workflow=%s", action, report.Workflow)
-	if report.Repo != "" {
-		fmt.Fprintf(&b, ", repo=%s", report.Repo)
+	fmt.Fprintf(b, "gh-preflight dispatch: %s (%s)\n", action, joinSettings(
+		setting{"workflow", report.Workflow},
+		setting{"repo", report.Repo},
+		setting{"ref", report.Ref},
+		setting{"mode", report.Mode},
+	))
+	for _, name := range sortedMapKeys(report.Inputs) {
+		fmt.Fprintf(b, "  input %s=%s\n", name, report.Inputs[name])
 	}
-	if report.Ref != "" {
-		fmt.Fprintf(&b, ", ref=%s", report.Ref)
+	writeField(b, "  run", report.RunURL)
+	switch {
+	case report.Watch && report.DryRun:
+		fmt.Fprintf(b, "  watch: enabled (%s)\n", joinSettings(
+			setting{"timeout", report.WatchTimeout},
+			setting{"interval", report.WatchInterval},
+		))
+	case report.Watch:
+		writeWatchResult(b, report)
 	}
-	if report.Mode != "" {
-		fmt.Fprintf(&b, ", mode=%s", report.Mode)
-	}
-	b.WriteString(")\n")
-	if len(report.Inputs) > 0 {
-		for _, k := range sortedMapKeys(report.Inputs) {
-			fmt.Fprintf(&b, "  input %s=%s\n", k, report.Inputs[k])
-		}
-	}
-	if report.RunURL != "" {
-		fmt.Fprintf(&b, "  run: %s\n", report.RunURL)
-	}
-	if report.Watch {
-		if report.DryRun {
-			if report.WatchInterval == "" {
-				fmt.Fprintf(&b, "  watch: enabled (timeout=%s)\n", report.WatchTimeout)
-			} else {
-				fmt.Fprintf(&b, "  watch: enabled (timeout=%s, interval=%s)\n", report.WatchTimeout, report.WatchInterval)
-			}
-		} else {
-			writeWatchResult(&b, report)
-		}
-	}
-	_, err := io.WriteString(w, b.String())
-	return err
 }
 
 func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bool) error {
@@ -436,74 +435,48 @@ func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bo
 	var b strings.Builder
 	b.WriteString(report.SummaryLine)
 	b.WriteByte('\n')
-
-	writeWorktrees(&b, report.Workspaces)
-
-	if len(report.OpenPRs) > 0 {
-		b.WriteString("Open PRs:\n")
-		for _, pr := range report.OpenPRs {
-			draft := ""
-			if pr.IsDraft {
-				draft = " [draft]"
-			}
-			fmt.Fprintf(&b, "  - %s#%d%s %s (branch: %s) %s\n", pr.Repo, pr.Number, draft, pr.Title, pr.HeadRefName, pr.URL)
+	writeSection(&b, "Worktrees", report.Workspaces, worktreeLine)
+	writeSection(&b, "Open PRs", report.OpenPRs, func(pr domain.PeerPR) string {
+		draft := ""
+		if pr.IsDraft {
+			draft = " [draft]"
 		}
-	}
-
-	if len(report.ClaimedIssues) > 0 {
-		fmt.Fprintf(&b, "Claimed Issues (%s):\n", report.ClaimLabel)
-		for _, iss := range report.ClaimedIssues {
-			fmt.Fprintf(&b, "  - %s#%d %s %s\n", iss.Repo, iss.Number, iss.Title, iss.URL)
+		return fmt.Sprintf("%s#%d%s %s (branch: %s) %s", pr.Repo, pr.Number, draft, pr.Title, pr.HeadRefName, pr.URL)
+	})
+	writeSection(&b, fmt.Sprintf("Claimed Issues (%s)", report.ClaimLabel), report.ClaimedIssues, func(issue domain.PeerIssue) string {
+		return fmt.Sprintf("%s#%d %s %s", issue.Repo, issue.Number, issue.Title, issue.URL)
+	})
+	writeSection(&b, fmt.Sprintf("Recent Branches (<%dm)", report.RecentWindowMinutes), report.RecentBranches, func(branch domain.RecentBranch) string {
+		author := ""
+		if branch.Author != "" {
+			author = " by " + branch.Author
 		}
-	}
-
-	if len(report.RecentBranches) > 0 {
-		fmt.Fprintf(&b, "Recent Branches (<%dm):\n", report.RecentWindowMinutes)
-		for _, br := range report.RecentBranches {
-			author := ""
-			if br.Author != "" {
-				author = " by " + br.Author
-			}
-			fmt.Fprintf(&b, "  - %s:%s%s (%s)\n", br.Repo, br.Name, author, br.CommittedDate)
-		}
-	}
-
-	if len(report.Unverified) > 0 {
-		b.WriteString("Unverified:\n")
-		for _, uv := range report.Unverified {
-			fmt.Fprintf(&b, "  - %s: %s\n", uv.Source, uv.Reason)
-		}
-	}
-
-	if len(report.Remediations) > 0 {
-		b.WriteString("Remediation:\n")
-		for _, fix := range report.Remediations {
-			fmt.Fprintf(&b, "  - fix: %s\n", fix)
-		}
-	}
+		return fmt.Sprintf("%s:%s%s (%s)", branch.Repo, branch.Name, author, branch.CommittedDate)
+	})
+	writeSection(&b, "Unverified", report.Unverified, func(source domain.ProbeFailure) string {
+		return source.Source + ": " + source.Reason
+	})
+	writeSection(&b, "Remediation", report.Remediations, func(fix string) string {
+		return "fix: " + fix
+	})
 
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
-func writeWorktrees(b *strings.Builder, workspaces []domain.WorkspaceEntry) {
-	if len(workspaces) > 0 {
-		b.WriteString("Worktrees:\n")
-		for _, ws := range workspaces {
-			tag := ""
-			if ws.CurrentTarget {
-				tag = " (current)"
-			}
-			state := fmt.Sprintf("branch=%s, dirty=%d", ws.Branch, ws.DirtyCount)
-			if ws.Ahead > 0 || ws.Behind > 0 {
-				state += fmt.Sprintf(", ahead=%d, behind=%d", ws.Ahead, ws.Behind)
-			}
-			if ws.Error != "" {
-				state += fmt.Sprintf(", error=%s", ws.Error)
-			}
-			fmt.Fprintf(b, "  - [%s] %s%s (%s)\n", ws.Host, ws.Path, tag, state)
-		}
+func worktreeLine(ws domain.WorkspaceEntry) string {
+	tag := ""
+	if ws.CurrentTarget {
+		tag = " (current)"
 	}
+	state := fmt.Sprintf("branch=%s, dirty=%d", ws.Branch, ws.DirtyCount)
+	if ws.Ahead > 0 || ws.Behind > 0 {
+		state += fmt.Sprintf(", ahead=%d, behind=%d", ws.Ahead, ws.Behind)
+	}
+	if ws.Error != "" {
+		state += fmt.Sprintf(", error=%s", ws.Error)
+	}
+	return fmt.Sprintf("[%s] %s%s (%s)", ws.Host, ws.Path, tag, state)
 }
 
 func writeWatchResult(b *strings.Builder, report domain.DispatchReport) {

@@ -378,3 +378,85 @@ func TestRenderDispatchAndPeers(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderDispatchText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		report domain.DispatchReport
+		want   string
+	}{
+		"dry run with an interval": {
+			domain.DispatchReport{OK: true, DryRun: true, Workflow: "worker.yml", Watch: true, WatchTimeout: "15m0s", WatchInterval: "1m30s"},
+			"gh-preflight dispatch: dry-run ok (workflow=worker.yml)\n  watch: enabled (timeout=15m0s, interval=1m30s)\n",
+		},
+		"completed run": {
+			domain.DispatchReport{OK: true, Workflow: "worker.yml", Repo: "o/one", Ref: "main", Mode: "readonly", Inputs: map[string]string{"empty": ""}, RunURL: "https://example.invalid/1", Watch: true, WatchStatus: "completed", WatchConclusion: "success", DurationMs: 5},
+			"gh-preflight dispatch: dispatched (workflow=worker.yml, repo=o/one, ref=main, mode=readonly)\n  input empty=\n  run: https://example.invalid/1\n  watch: status=completed, conclusion=success, duration=5ms\n",
+		},
+		"failed run": {
+			domain.DispatchReport{Workflow: "worker.yml", RunURL: "https://example.invalid/1", Watch: true, WatchStatus: "completed", WatchConclusion: "failure", Diagnostics: []domain.Diagnostic{{CheckID: "dispatch-preflight", Rule: "watch-run-failed", Severity: domain.SeverityError, Message: "failed"}}},
+			"gh-preflight dispatch: 1 finding(s)\n  run: https://example.invalid/1\n  watch: status=completed, conclusion=failure\n  [error] dispatch-preflight/watch-run-failed: failed\n",
+		},
+		"refused": {
+			domain.DispatchReport{Workflow: "worker.yml", Diagnostics: []domain.Diagnostic{{CheckID: "dispatch-preflight", Severity: domain.SeverityError, Message: "refused"}}},
+			"gh-preflight dispatch: 1 finding(s)\n  [error] dispatch-preflight: refused\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := renderer.New().RenderDispatch(&buf, tc.report, false); err != nil {
+				t.Fatal(err)
+			}
+			if got := buf.String(); got != tc.want {
+				t.Errorf("text:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderDescribePrintsOnlyWhatIsSet(t *testing.T) {
+	limit := 0
+	disabled := false
+	for name, tc := range map[string]struct {
+		automation domain.AutomationConfig
+		want       string
+	}{
+		"nothing set": {domain.AutomationConfig{}, ""},
+		"empty policies": {
+			domain.AutomationConfig{Checks: &domain.AutomationChecksPolicy{}, WorkTracking: &domain.WorkTrackingPolicy{}, WorkAdmission: &domain.WorkAdmissionPolicy{}},
+			"  workAdmission: enabled=true\n",
+		},
+		"limits, stages and capabilities": {
+			domain.AutomationConfig{
+				WorkAdmission: &domain.WorkAdmissionPolicy{LowWater: &limit, HighWater: &limit, BypassTags: []string{"a", "b"}},
+				Stages:        map[string]domain.StagePolicy{"b": {Enabled: &disabled, Mode: "off"}, "a": {}},
+				Capabilities:  map[string]domain.CapabilityPolicy{"y": {AllowedEffects: []string{}}, "x": {}},
+			},
+			"  workAdmission: enabled=true, lowWater=0, highWater=0, bypassTags=a,b\n" +
+				"  stages:\n    - a: default\n    - b: disabled (mode=off)\n" +
+				"  capabilities:\n    - x: disabled (effects: automation's default)\n    - y: disabled (effects: (none))\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.automation.Present, tc.automation.Source = true, "automation.json"
+			var buf bytes.Buffer
+			if err := renderer.New().RenderDescribe(&buf, domain.DescribeReport{Automation: &tc.automation}, false); err != nil {
+				t.Fatal(err)
+			}
+			_, got, _ := strings.Cut(buf.String(), "Automation (source: automation.json):\n")
+			if got != tc.want {
+				t.Errorf("text:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderPeersSkipsEmptySections(t *testing.T) {
+	var buf bytes.Buffer
+	report := domain.PeersReport{SummaryLine: "Peer overlap: none", Workspaces: []domain.WorkspaceEntry{{Host: "local", Path: "/wt", Branch: "main", Error: "gone"}}}
+	if err := renderer.New().RenderPeers(&buf, report, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "Peer overlap: none\nWorktrees:\n  - [local] /wt (branch=main, dirty=0, error=gone)\n"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+}

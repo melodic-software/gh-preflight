@@ -2,9 +2,11 @@ package githubcli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,61 +112,58 @@ func (c *PeerClient) ReadPeerSnapshots(ctx context.Context, repos []string, clai
 		return domain.RemotePeerBatch{}, fmt.Errorf("too many repositories for batched peer query (%d > max %d)", len(repos), domain.MaxPeerBatchRepos)
 	}
 
-	label := strings.TrimSpace(claimLabel)
-	if label == "" {
-		label = domain.DefaultPeerClaimLabel
-	}
+	label := cmp.Or(strings.TrimSpace(claimLabel), domain.DefaultPeerClaimLabel)
 	if recentWindowMinutes <= 0 {
 		recentWindowMinutes = domain.DefaultPeerRecentMinutes
 	}
-
-	hostOrder := make([]string, 0, 1)
-	byHost := make(map[string][]parsedRepoTarget)
-	for i, slug := range repos {
-		host, owner, name, ok := domain.SplitHostOwnerRepo(slug)
-		if !ok {
-			return domain.RemotePeerBatch{}, invalidRepositoryError(slug)
-		}
-		if _, exists := byHost[host]; !exists {
-			hostOrder = append(hostOrder, host)
-		}
-		byHost[host] = append(byHost[host], parsedRepoTarget{
-			index:   i,
-			rawSlug: slug,
-			host:    host,
-			owner:   owner,
-			name:    name,
-		})
-	}
-
-	snapshots := make([]domain.RepoPeerSnapshot, len(repos))
-	var combinedLimit *domain.RateLimitInfo
 	cutoff := c.now().Add(-time.Duration(recentWindowMinutes) * time.Minute)
 
-	for _, host := range hostOrder {
-		group := byHost[host]
-		hostSnaps, rl, err := c.readHostSnapshots(ctx, host, group, label, cutoff)
+	hosts, err := groupByHost(repos)
+	if err != nil {
+		return domain.RemotePeerBatch{}, err
+	}
+
+	batch := domain.RemotePeerBatch{Repos: make([]domain.RepoPeerSnapshot, len(repos))}
+	for _, targets := range hosts {
+		snapshots, limit, err := c.readHostSnapshots(ctx, targets[0].host, targets, label, cutoff)
 		if err != nil {
 			return domain.RemotePeerBatch{}, err
 		}
-		for idx, snap := range hostSnaps {
-			snapshots[idx] = snap
+		for i, snapshot := range snapshots {
+			batch.Repos[i] = snapshot
 		}
-		if rl != nil {
-			if combinedLimit == nil {
-				combinedLimit = rl
-			} else {
-				combinedLimit.Cost += rl.Cost
-				combinedLimit.Remaining = rl.Remaining
-				combinedLimit.ResetAt = rl.ResetAt
-			}
-		}
+		batch.RateLimit = combineRateLimits(batch.RateLimit, limit)
 	}
+	return batch, nil
+}
 
-	return domain.RemotePeerBatch{
-		Repos:     snapshots,
-		RateLimit: combinedLimit,
-	}, nil
+func groupByHost(repos []string) ([][]parsedRepoTarget, error) {
+	var groups [][]parsedRepoTarget
+	for i, slug := range repos {
+		host, owner, name, ok := domain.SplitHostOwnerRepo(slug)
+		if !ok {
+			return nil, invalidRepositoryError(slug)
+		}
+		group := slices.IndexFunc(groups, func(targets []parsedRepoTarget) bool { return targets[0].host == host })
+		if group < 0 {
+			group = len(groups)
+			groups = append(groups, nil)
+		}
+		groups[group] = append(groups[group], parsedRepoTarget{index: i, rawSlug: slug, host: host, owner: owner, name: name})
+	}
+	return groups, nil
+}
+
+func combineRateLimits(total, next *domain.RateLimitInfo) *domain.RateLimitInfo {
+	if total == nil {
+		return next
+	}
+	if next != nil {
+		total.Cost += next.Cost
+		total.Remaining = next.Remaining
+		total.ResetAt = next.ResetAt
+	}
+	return total
 }
 
 func (c *PeerClient) readHostSnapshots(ctx context.Context, host string, group []parsedRepoTarget, label string, cutoff time.Time) (map[int]domain.RepoPeerSnapshot, *domain.RateLimitInfo, error) {
@@ -229,6 +228,13 @@ type graphqlPeerResponse struct {
 	} `json:"errors"`
 }
 
+type graphqlCommitAuthor struct {
+	Name string `json:"name"`
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
 type graphqlRepoNode struct {
 	NameWithOwner    string `json:"nameWithOwner"`
 	DefaultBranchRef *struct {
@@ -262,14 +268,9 @@ type graphqlRepoNode struct {
 		Nodes []struct {
 			Name   string `json:"name"`
 			Target *struct {
-				OID           string `json:"oid"`
-				CommittedDate string `json:"committedDate"`
-				Author        *struct {
-					Name string `json:"name"`
-					User *struct {
-						Login string `json:"login"`
-					} `json:"user"`
-				} `json:"author"`
+				OID           string               `json:"oid"`
+				CommittedDate string               `json:"committedDate"`
+				Author        *graphqlCommitAuthor `json:"author"`
 			} `json:"target"`
 		} `json:"nodes"`
 	} `json:"refs"`
@@ -282,46 +283,35 @@ func parseBatchedPeerGraphQLResponse(stdout []byte, targets []parsedRepoTarget, 
 	}
 
 	aliasErrors, topLevelErrors := resp.splitErrors()
-
+	topLevelError := strings.Join(topLevelErrors, "; ")
 	if len(resp.Data) == 0 && len(topLevelErrors) > 0 {
-		return nil, nil, fmt.Errorf("peer GraphQL error: %s", strings.Join(topLevelErrors, "; "))
+		return nil, nil, fmt.Errorf("peer GraphQL error: %s", topLevelError)
 	}
-
 	rateLimit := resp.rateLimit()
 
 	results := make(map[int]domain.RepoPeerSnapshot, len(targets))
 	for _, target := range targets {
-		snap := domain.RepoPeerSnapshot{
-			Repo: target.rawSlug,
-		}
-		rawRepo, exists := resp.Data[target.aliasKey]
-		if !exists || len(rawRepo) == 0 || string(rawRepo) == "null" {
-			if msg, hasErr := aliasErrors[target.aliasKey]; hasErr {
-				snap.Error = msg
-			} else if len(topLevelErrors) > 0 {
-				snap.Error = strings.Join(topLevelErrors, "; ")
-			} else {
-				snap.Error = "repository not found or inaccessible"
+		rawRepo, aliasError := resp.Data[target.aliasKey], aliasErrors[target.aliasKey]
+		if len(rawRepo) == 0 || string(rawRepo) == "null" {
+			results[target.index] = domain.RepoPeerSnapshot{
+				Repo:  target.rawSlug,
+				Error: cmp.Or(aliasError, topLevelError, "repository not found or inaccessible"),
 			}
-			results[target.index] = snap
 			continue
 		}
-
-		var node graphqlRepoNode
-		if err := json.Unmarshal(rawRepo, &node); err != nil {
-			snap.Error = fmt.Sprintf("decode repository payload: %v", err)
-			results[target.index] = snap
-			continue
-		}
-
-		snap = node.snapshot(target, cutoff)
-		if msg, hasErr := aliasErrors[target.aliasKey]; hasErr {
-			snap.Error = msg
-		}
-		results[target.index] = snap
+		snapshot := decodePeerSnapshot(rawRepo, target, cutoff)
+		snapshot.Error = cmp.Or(snapshot.Error, aliasError)
+		results[target.index] = snapshot
 	}
-
 	return results, rateLimit, nil
+}
+
+func decodePeerSnapshot(rawRepo json.RawMessage, target parsedRepoTarget, cutoff time.Time) domain.RepoPeerSnapshot {
+	var node graphqlRepoNode
+	if err := json.Unmarshal(rawRepo, &node); err != nil {
+		return domain.RepoPeerSnapshot{Repo: target.rawSlug, Error: fmt.Sprintf("decode repository payload: %v", err)}
+	}
+	return node.snapshot(target, cutoff)
 }
 
 func (resp graphqlPeerResponse) rateLimit() *domain.RateLimitInfo {
@@ -386,32 +376,28 @@ func (node *graphqlRepoNode) appendRecentBranches(snap *domain.RepoPeerSnapshot,
 		if ref.Name == "" || ref.Name == snap.DefaultBranch || ref.Target == nil {
 			continue
 		}
-		if ref.Target.CommittedDate == "" {
+		committed, err := time.Parse(time.RFC3339, ref.Target.CommittedDate)
+		if err != nil || committed.Before(cutoff) {
 			continue
-		}
-		ts, err := time.Parse(time.RFC3339, ref.Target.CommittedDate)
-		if err != nil {
-			continue
-		}
-		if ts.Before(cutoff) {
-			continue
-		}
-		author := ""
-		if ref.Target.Author != nil {
-			if ref.Target.Author.User != nil && ref.Target.Author.User.Login != "" {
-				author = ref.Target.Author.User.Login
-			} else {
-				author = ref.Target.Author.Name
-			}
 		}
 		snap.RecentBranches = append(snap.RecentBranches, domain.RecentBranch{
 			Repo:          snap.Repo,
 			Name:          ref.Name,
 			CommitOID:     ref.Target.OID,
 			CommittedDate: ref.Target.CommittedDate,
-			Author:        author,
+			Author:        ref.Target.Author.displayName(),
 		})
 	}
+}
+
+func (author *graphqlCommitAuthor) displayName() string {
+	if author == nil {
+		return ""
+	}
+	if author.User != nil && author.User.Login != "" {
+		return author.User.Login
+	}
+	return author.Name
 }
 
 func (resp graphqlPeerResponse) splitErrors() (map[string]string, []string) {
