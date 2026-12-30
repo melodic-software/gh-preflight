@@ -17,6 +17,21 @@ type IssueFieldSpec struct {
 	Options     []string `json:"options,omitempty"`
 }
 
+const (
+	RequiredFromFiling = "filing"
+	RequiredFromReady  = "ready"
+	RequiredFromNever  = "never"
+)
+
+type IssueSectionSpec struct {
+	Heading      string   `json:"heading"`
+	Kind         string   `json:"kind,omitempty"`
+	RequiredFrom string   `json:"requiredFrom"`
+	Description  string   `json:"description,omitempty"`
+	Placeholder  string   `json:"placeholder,omitempty"`
+	Options      []string `json:"options,omitempty"`
+}
+
 type IssueTypeSpec struct {
 	Form        string           `json:"form,omitempty"`
 	Name        string           `json:"name,omitempty"`
@@ -24,14 +39,16 @@ type IssueTypeSpec struct {
 	NativeType  string           `json:"nativeType,omitempty"`
 	Labels      []string         `json:"labels,omitempty"`
 	Fields      []IssueFieldSpec `json:"fields,omitempty"`
+	Sections    []string         `json:"sections,omitempty"`
 }
 
 type IssueBodyContract struct {
-	SchemaVersion int                      `json:"schemaVersion"`
-	HeadingLevels []int                    `json:"headingLevels,omitempty"`
-	EmptyAnswer   string                   `json:"emptyAnswer,omitempty"`
-	TitlePolicy   *IssueTitlePolicy        `json:"titlePolicy,omitempty"`
-	Types         map[string]IssueTypeSpec `json:"types"`
+	SchemaVersion int                         `json:"schemaVersion"`
+	HeadingLevels []int                       `json:"headingLevels,omitempty"`
+	EmptyAnswer   string                      `json:"emptyAnswer,omitempty"`
+	TitlePolicy   *IssueTitlePolicy           `json:"titlePolicy,omitempty"`
+	Sections      map[string]IssueSectionSpec `json:"sections,omitempty"`
+	Types         map[string]IssueTypeSpec    `json:"types"`
 }
 
 type OrgIssueFieldOption struct {
