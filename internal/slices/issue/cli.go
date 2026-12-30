@@ -218,125 +218,154 @@ func bindTargetFlags(fs *flag.FlagSet) *targetFlags {
 	return &flags
 }
 
+type createFlags struct {
+	issueType string
+	title     string
+	body      string
+	bodyFile  string
+	parent    int
+	fields    cliflags.StringSlice
+	blockedBy cliflags.StringSlice
+	artifacts cliflags.StringSlice
+	labels    cliflags.StringSlice
+}
+
+func bindCreateFlags(fs *flag.FlagSet) *createFlags {
+	var flags createFlags
+	fs.StringVar(&flags.issueType, "type", "", "")
+	fs.StringVar(&flags.title, "title", "", "")
+	fs.StringVar(&flags.body, "body", "", "")
+	fs.StringVar(&flags.bodyFile, "body-file", "", "")
+	fs.Var(&flags.fields, "field", "")
+	fs.IntVar(&flags.parent, "parent", 0, "")
+	fs.Var(&flags.blockedBy, "blocked-by", "")
+	fs.Var(&flags.artifacts, "artifact", "")
+	fs.Var(&flags.labels, "label", "")
+	return &flags
+}
+
+type createRequest struct {
+	target    *targetFlags
+	issueType string
+	title     string
+	input     createInput
+	parent    int
+	blockedBy []int
+	labels    []string
+	asJSON    bool
+}
+
+func (flags *createFlags) request(set map[string]bool, stdin io.Reader) (createRequest, error) {
+	if err := validateCreateFlags(set, flags.issueType, flags.parent); err != nil {
+		return createRequest{}, err
+	}
+	body, err := readBodySources(bodySourceInput{
+		body:        flags.body,
+		bodySet:     set["body"],
+		bodyFile:    flags.bodyFile,
+		bodyFileSet: set["body-file"],
+	}, stdin)
+	if err != nil {
+		return createRequest{}, err
+	}
+	blockedBy, err := parseIssueNumberList(flags.blockedBy)
+	if err != nil {
+		return createRequest{}, err
+	}
+	fields, err := parseKeyValueFlags("--field", flags.fields)
+	if err != nil {
+		return createRequest{}, err
+	}
+	artifacts, err := parseArtifactFlags(flags.artifacts)
+	if err != nil {
+		return createRequest{}, err
+	}
+	return createRequest{
+		issueType: flags.issueType,
+		title:     flags.title,
+		input:     createInput{body, artifacts, fields},
+		parent:    flags.parent,
+		blockedBy: blockedBy,
+		labels:    flags.labels,
+	}, nil
+}
+
 func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("issue create", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	var (
-		issueType      string
-		title          string
-		body           string
-		bodyFile       string
-		parentNum      int
-		asJSON         bool
-		fieldFlags     cliflags.StringSlice
-		blockedByFlags cliflags.StringSlice
-		artifactFlags  cliflags.StringSlice
-		labelFlags     cliflags.StringSlice
-	)
-
-	flags := bindTargetFlags(fs)
-	fs.StringVar(&issueType, "type", "", "")
-	fs.StringVar(&title, "title", "", "")
-	fs.StringVar(&body, "body", "", "")
-	fs.StringVar(&bodyFile, "body-file", "", "")
-	fs.Var(&fieldFlags, "field", "")
-	fs.IntVar(&parentNum, "parent", 0, "")
-	fs.Var(&blockedByFlags, "blocked-by", "")
-	fs.Var(&artifactFlags, "artifact", "")
-	fs.Var(&labelFlags, "label", "")
+	var asJSON bool
+	target := bindTargetFlags(fs)
+	flags := bindCreateFlags(fs)
 	fs.BoolVar(&asJSON, "json", false, "")
 	if code, done := parseIssueFlags(fs, args, createUsageText, deps); done {
 		return code
 	}
 
-	set := cliflags.NamesSet(fs)
-	if err := validateCreateFlags(set, issueType, parentNum); err != nil {
+	request, err := flags.request(cliflags.NamesSet(fs), deps.Stdin)
+	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
 		return domain.ExitConfigError
 	}
+	request.target = target
+	request.asJSON = asJSON
 
-	resolvedBody, err := readBodySources(bodySourceInput{
-		body:        body,
-		bodySet:     set["body"],
-		bodyFile:    bodyFile,
-		bodyFileSet: set["body-file"],
-	}, deps.Stdin)
+	code, err := createFromRequest(ctx, request, deps)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
 		return domain.ExitConfigError
 	}
+	return code
+}
 
-	blockedByNums, err := parseIssueNumberList(blockedByFlags)
+func createFromRequest(ctx context.Context, request createRequest, deps CommandDeps) (int, error) {
+	target, err := loadIssueTarget(ctx, request.target, deps)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return 0, err
 	}
-	requestedFields, err := parseKeyValueFlags("--field", fieldFlags)
+	canonicalType, typeSpec, err := lookupIssueType(target.contract, request.issueType)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
-	}
-	artifacts, err := parseArtifactFlags(artifactFlags)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
-	}
-
-	target, err := loadIssueTarget(ctx, flags, deps)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
-	}
-
-	canonicalType, typeSpec, err := lookupIssueType(target.contract, issueType)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return 0, err
 	}
 
 	report := domain.IssueCreateReport{
 		SchemaVersion: domain.SchemaVersionOutput,
-		DryRun:        flags.dryRun,
+		DryRun:        request.target.dryRun,
 		Repo:          target.repo,
 		Type:          canonicalType,
 		NativeType:    typeSpec.NativeType,
-		Title:         title,
+		Title:         request.title,
 	}
-	input := createInput{resolvedBody, artifacts, requestedFields}
-	fields, diags, err := validateCreate(ctx, target, report, input, deps.Store)
+	fields, diags, err := validateCreate(ctx, target, report, request.input, deps.Store)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return 0, err
 	}
-
 	if domain.HasBlockingDiagnostics(diags) {
 		report.Diagnostics = diags
 		out := deps.Stderr
-		if asJSON {
+		if request.asJSON {
 			out = deps.Stdout
 		}
-		_ = deps.Renderer.RenderIssueCreate(out, report, asJSON)
-		return domain.ExitFindings
+		_ = deps.Renderer.RenderIssueCreate(out, report, request.asJSON)
+		return domain.ExitFindings, nil
 	}
 
-	report.Parent = parentNum
-	report.BlockedBy = blockedByNums
+	report.Parent = request.parent
+	report.BlockedBy = request.blockedBy
 	report.Fields = fields
-	report.Artifacts = artifacts
-	if !flags.dryRun {
-		if err := createIssue(ctx, &report, resolvedBody, mergeLabels(typeSpec.Labels, labelFlags), deps.Store); err != nil {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-			return domain.ExitConfigError
+	report.Artifacts = request.input.artifacts
+	if !request.target.dryRun {
+		labels := mergeLabels(typeSpec.Labels, request.labels)
+		if err := createIssue(ctx, &report, request.input.body, labels, deps.Store); err != nil {
+			return 0, err
 		}
 	}
 	report.OK = true
 	report.Diagnostics = []domain.Diagnostic{}
-	if err := deps.Renderer.RenderIssueCreate(deps.Stdout, report, asJSON); err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: render output: %v\n", err)
-		return domain.ExitConfigError
+	if err := deps.Renderer.RenderIssueCreate(deps.Stdout, report, request.asJSON); err != nil {
+		return 0, fmt.Errorf("render output: %w", err)
 	}
-	return domain.ExitOK
+	return domain.ExitOK, nil
 }
 
 type issueTarget struct {
@@ -416,9 +445,8 @@ func createIssue(ctx context.Context, report *domain.IssueCreateReport, resolved
 	if store == nil {
 		return errors.New("work item store is not configured")
 	}
-	repoSlug := report.Repo
 	created, err := store.CreateIssue(ctx, domain.CreateIssueRequest{
-		Repo:       repoSlug,
+		Repo:       report.Repo,
 		Title:      report.Title,
 		Body:       resolvedBody,
 		NativeType: report.NativeType,
@@ -427,35 +455,41 @@ func createIssue(ctx context.Context, report *domain.IssueCreateReport, resolved
 	if err != nil {
 		return err
 	}
+	if err := completeCreatedIssue(ctx, report, created, store); err != nil {
+		return fmt.Errorf("created #%d (%s) but failed %w", created.Number, created.URL, err)
+	}
+	report.Number, report.URL = created.Number, created.URL
+	return nil
+}
 
+func completeCreatedIssue(ctx context.Context, report *domain.IssueCreateReport, created domain.CreatedIssue, store domain.WorkItemStore) error {
 	if report.Parent > 0 {
-		if err := store.LinkSubIssue(ctx, repoSlug, report.Parent, created.ID); err != nil {
-			return fmt.Errorf("created #%d (%s) but failed linking parent #%d: %w", created.Number, created.URL, report.Parent, err)
+		if err := store.LinkSubIssue(ctx, report.Repo, report.Parent, created.ID); err != nil {
+			return fmt.Errorf("linking parent #%d: %w", report.Parent, err)
 		}
 	}
 
 	for _, blockerNum := range report.BlockedBy {
-		blocker, err := store.GetIssue(ctx, repoSlug, blockerNum)
+		blocker, err := store.GetIssue(ctx, report.Repo, blockerNum)
 		if err != nil {
-			return fmt.Errorf("created #%d (%s) but failed resolving blocker #%d: %w", created.Number, created.URL, blockerNum, err)
+			return fmt.Errorf("resolving blocker #%d: %w", blockerNum, err)
 		}
-		if err := store.LinkBlockedBy(ctx, repoSlug, created.Number, blocker.ID); err != nil {
-			return fmt.Errorf("created #%d (%s) but failed linking blocked-by #%d: %w", created.Number, created.URL, blockerNum, err)
+		if err := store.LinkBlockedBy(ctx, report.Repo, created.Number, blocker.ID); err != nil {
+			return fmt.Errorf("linking blocked-by #%d: %w", blockerNum, err)
 		}
 	}
 
 	if len(report.Fields) > 0 {
-		if err := store.SetIssueFieldValues(ctx, repoSlug, created.Number, report.Fields); err != nil {
-			return fmt.Errorf("created #%d (%s) but failed setting issue fields: %w", created.Number, created.URL, err)
+		if err := store.SetIssueFieldValues(ctx, report.Repo, created.Number, report.Fields); err != nil {
+			return fmt.Errorf("setting issue fields: %w", err)
 		}
 	}
 
 	for _, art := range report.Artifacts {
-		if err := store.AttachArtifact(ctx, repoSlug, created.Number, art); err != nil {
-			return fmt.Errorf("created #%d (%s) but failed attaching artifact %q: %w", created.Number, created.URL, art.Name, err)
+		if err := store.AttachArtifact(ctx, report.Repo, created.Number, art); err != nil {
+			return fmt.Errorf("attaching artifact %q: %w", art.Name, err)
 		}
 	}
-	report.Number, report.URL = created.Number, created.URL
 	return nil
 }
 

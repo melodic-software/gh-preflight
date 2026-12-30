@@ -161,106 +161,108 @@ func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir str
 	var allDiags []domain.Diagnostic
 	preparedByID := make(map[string]preparedItem, len(plan.Items))
 	for _, id := range validationOrder(plan, ordered) {
-		planned, ok := ordered.Items[id]
-		if !ok {
-			for _, raw := range plan.Items {
-				if strings.TrimSpace(raw.ID) == id {
-					planned = PlannedTreeItem{Item: raw}
-					break
-				}
-			}
+		planned := plannedOrRawItem(plan, ordered, id)
+		canonicalType, typeSpec, err := lookupIssueType(contract, planned.Item.Type)
+		if errors.Is(err, errUnknownIssueType) {
+			allDiags = append(allDiags, domain.Diagnostic{
+				CheckID:     CheckID,
+				Rule:        RuleUnknownIssueType,
+				Severity:    domain.SeverityError,
+				File:        id,
+				Message:     fmt.Sprintf("Item %q has unknown issue type %q (expected one of: %s).", id, planned.Item.Type, strings.Join(sortedIssueTypes(contract), ", ")),
+				Remediation: "Update the item's `type` to match the issue-body contract.",
+			})
+			continue
 		}
-		item := planned.Item
-		canonicalType, typeSpec, typeErr := lookupIssueType(contract, item.Type)
-		if typeErr != nil {
-			if errors.Is(typeErr, errUnknownIssueType) {
-				allDiags = append(allDiags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleUnknownIssueType,
-					Severity:    domain.SeverityError,
-					File:        id,
-					Message:     fmt.Sprintf("Item %q has unknown issue type %q (expected one of: %s).", id, item.Type, strings.Join(sortedIssueTypes(contract), ", ")),
-					Remediation: "Update the item's `type` to match the issue-body contract.",
-				})
-				continue
-			}
-			return nil, nil, fmt.Errorf("item %q: %w", id, typeErr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("item %q: %w", id, err)
 		}
-
-		bodyText := item.Body
-		if strings.TrimSpace(bodyText) == "" && len(item.Sections) > 0 {
-			bodyText = RenderSectionsBody(item.Sections, typeSpec)
+		prepared := newPreparedItem(planned, typeSpec, planBaseDir)
+		diags, err := prepared.resolveFieldsAndValidate(id, canonicalType, contract, fieldDefs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("item %q: %w", id, err)
 		}
-
-		itemDiags, valErr := ValidateIssue(canonicalType, item.Title, true, bodyText, contract)
-		if valErr != nil {
-			return nil, nil, fmt.Errorf("item %q: %w", id, valErr)
-		}
-		for i := range itemDiags {
-			itemDiags[i].File = id
-		}
-		allDiags = append(allDiags, itemDiags...)
-
-		var resolvedFields []domain.IssueFieldValue
-		if len(item.Fields) > 0 {
-			reqKVs := sortedFieldKVs(item.Fields)
-			var fDiags []domain.Diagnostic
-			resolvedFields, fDiags = ResolveFieldValues(reqKVs, fieldDefs)
-			for i := range fDiags {
-				fDiags[i].File = id
-			}
-			allDiags = append(allDiags, fDiags...)
-		}
-
-		artifacts := sortedArtifacts(item.Artifacts, planBaseDir)
-		for _, art := range artifacts {
-			if _, statErr := os.Stat(art.Path); statErr != nil {
-				allDiags = append(allDiags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleArtifactMissing,
-					Severity:    domain.SeverityError,
-					File:        id,
-					Message:     fmt.Sprintf("Item %q artifact %q file %q does not exist.", id, art.Name, art.Path),
-					Remediation: "Ensure every artifact path exists relative to the plan file or as an absolute path.",
-				})
-			}
-		}
-
-		preparedByID[id] = preparedItem{
-			planned:   planned,
-			body:      bodyText,
-			typeSpec:  typeSpec,
-			fields:    resolvedFields,
-			artifacts: artifacts,
-		}
+		allDiags = append(allDiags, diags...)
+		preparedByID[id] = prepared
 	}
 	return preparedByID, allDiags, nil
+}
+
+func plannedOrRawItem(plan domain.IssueTreePlan, ordered OrderedPlan, id string) PlannedTreeItem {
+	if planned, ok := ordered.Items[id]; ok {
+		return planned
+	}
+	for _, raw := range plan.Items {
+		if strings.TrimSpace(raw.ID) == id {
+			return PlannedTreeItem{Item: raw}
+		}
+	}
+	return PlannedTreeItem{}
+}
+
+func newPreparedItem(planned PlannedTreeItem, typeSpec domain.IssueTypeSpec, planBaseDir string) preparedItem {
+	item := planned.Item
+	body := item.Body
+	if strings.TrimSpace(body) == "" && len(item.Sections) > 0 {
+		body = RenderSectionsBody(item.Sections, typeSpec)
+	}
+	return preparedItem{
+		planned:   planned,
+		body:      body,
+		typeSpec:  typeSpec,
+		artifacts: sortedArtifacts(item.Artifacts, planBaseDir),
+	}
+}
+
+func (p *preparedItem) resolveFieldsAndValidate(id, canonicalType string, contract domain.IssueBodyContract, fieldDefs []domain.OrgIssueField) ([]domain.Diagnostic, error) {
+	diags, err := ValidateIssue(canonicalType, p.planned.Item.Title, true, p.body, contract)
+	if err != nil {
+		return nil, err
+	}
+
+	fields, fieldDiags := ResolveFieldValues(sortedFieldKVs(p.planned.Item.Fields), fieldDefs)
+	p.fields = fields
+	diags = append(diags, fieldDiags...)
+
+	for _, art := range p.artifacts {
+		if _, err := os.Stat(art.Path); err != nil {
+			diags = append(diags, domain.Diagnostic{
+				CheckID:     CheckID,
+				Rule:        RuleArtifactMissing,
+				Severity:    domain.SeverityError,
+				Message:     fmt.Sprintf("Item %q artifact %q file %q does not exist.", id, art.Name, art.Path),
+				Remediation: "Ensure every artifact path exists relative to the plan file or as an absolute path.",
+			})
+		}
+	}
+	for i := range diags {
+		diags[i].File = id
+	}
+	return diags, nil
 }
 
 func createTree(ctx context.Context, report *domain.IssueTreeReport, preparedByID map[string]preparedItem, store domain.WorkItemStore) error {
 	if store == nil {
 		return errors.New("work item store is not configured")
 	}
-	repoSlug := report.Repo
 	links := treeLinker{
 		store:       store,
-		repo:        repoSlug,
+		repo:        report.Repo,
 		createdByID: make(map[string]domain.CreatedIssue, len(report.Order)),
 		externalIDs: make(map[int]int64),
 	}
 
 	for _, id := range report.Order {
 		prep := preparedByID[id]
-		labels := mergeLabels(prep.typeSpec.Labels, prep.planned.Item.Labels)
-		created, createErr := store.CreateIssue(ctx, domain.CreateIssueRequest{
-			Repo:       repoSlug,
+		created, err := store.CreateIssue(ctx, domain.CreateIssueRequest{
+			Repo:       report.Repo,
 			Title:      prep.planned.Item.Title,
 			Body:       prep.body,
 			NativeType: prep.typeSpec.NativeType,
-			Labels:     labels,
+			Labels:     mergeLabels(prep.typeSpec.Labels, prep.planned.Item.Labels),
 		})
-		if createErr != nil {
-			return fmt.Errorf("create item %q: %w", id, createErr)
+		if err != nil {
+			return fmt.Errorf("create item %q: %w", id, err)
 		}
 		links.createdByID[id] = created
 		report.Items[id] = domain.IssueTreeNodeResult{
@@ -271,16 +273,23 @@ func createTree(ctx context.Context, report *domain.IssueTreeReport, preparedByI
 		if err := links.linkTreeItem(ctx, id, prep.planned); err != nil {
 			return err
 		}
-		if len(prep.fields) > 0 {
-			if err := store.SetIssueFieldValues(ctx, repoSlug, created.Number, prep.fields); err != nil {
-				return fmt.Errorf("set fields on item %q (#%d): %w", id, created.Number, err)
-			}
+		if err := links.addFieldsAndArtifacts(ctx, id, prep); err != nil {
+			return err
 		}
+	}
+	return nil
+}
 
-		for _, art := range prep.artifacts {
-			if err := store.AttachArtifact(ctx, repoSlug, created.Number, art); err != nil {
-				return fmt.Errorf("attach artifact %q on item %q (#%d): %w", art.Name, id, created.Number, err)
-			}
+func (l *treeLinker) addFieldsAndArtifacts(ctx context.Context, id string, prep preparedItem) error {
+	number := l.createdByID[id].Number
+	if len(prep.fields) > 0 {
+		if err := l.store.SetIssueFieldValues(ctx, l.repo, number, prep.fields); err != nil {
+			return fmt.Errorf("set fields on item %q (#%d): %w", id, number, err)
+		}
+	}
+	for _, art := range prep.artifacts {
+		if err := l.store.AttachArtifact(ctx, l.repo, number, art); err != nil {
+			return fmt.Errorf("attach artifact %q on item %q (#%d): %w", art.Name, id, number, err)
 		}
 	}
 	return nil

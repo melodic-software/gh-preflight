@@ -41,7 +41,6 @@ const (
 
 var (
 	conventionalPrefixRegex = regexp.MustCompile(`(?i)^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|security)(?:\([^)]+\))?!?:(?:\s|$)`)
-	bracketPrefixRegex      = regexp.MustCompile(`^\s*\[[^\]]+\]`)
 	fenceLineRegex          = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 	whitespaceOnlyRegex     = regexp.MustCompile(`^\s*$`)
 	headingLineRegex        = regexp.MustCompile(`^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$`)
@@ -71,18 +70,9 @@ func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 }
 
 func resolveSections(contract *domain.IssueBodyContract) error {
-	for _, id := range slices.Sorted(maps.Keys(contract.Sections)) {
-		section := contract.Sections[id]
-		if strings.TrimSpace(section.Heading) == "" {
-			return fmt.Errorf("section %q has no heading", id)
-		}
-		switch section.RequiredFrom {
-		case domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever:
-		default:
-			return fmt.Errorf("section %q needs \"requiredFrom\" set to %q, %q or %q, not %q", id, domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever, section.RequiredFrom)
-		}
+	if err := checkSharedSections(contract.Sections); err != nil {
+		return err
 	}
-
 	for _, name := range sortedIssueTypes(*contract) {
 		spec := contract.Types[name]
 		if spec.Fields != nil && spec.Sections != nil {
@@ -110,6 +100,21 @@ func resolveSections(contract *domain.IssueBodyContract) error {
 		contract.Types[name] = spec
 	}
 	contract.Sections = nil
+	return nil
+}
+
+func checkSharedSections(sections map[string]domain.IssueSectionSpec) error {
+	for _, id := range slices.Sorted(maps.Keys(sections)) {
+		section := sections[id]
+		if strings.TrimSpace(section.Heading) == "" {
+			return fmt.Errorf("section %q has no heading", id)
+		}
+		switch section.RequiredFrom {
+		case domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever:
+		default:
+			return fmt.Errorf("section %q needs \"requiredFrom\" set to %q, %q or %q, not %q", id, domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever, section.RequiredFrom)
+		}
+	}
 	return nil
 }
 
@@ -228,45 +233,38 @@ func ValidateIssue(
 
 	for _, field := range typeSpec.Fields {
 		content, found := extractIssueSection(parsedLines, field.Heading, headingLevels)
-		if !found || isBlankOrNoResponse(content, emptyAnswer) {
-			if !field.Required {
-				continue
-			}
-			if !found {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleSectionMissing,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf(`Missing required "## %s" section for issue type %q.`, field.Heading, canonicalType),
-					Remediation: fmt.Sprintf(`Add a non-empty "## %s" section.`, field.Heading),
-				})
-			} else {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleSectionEmpty,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf(`Required "## %s" section is empty for issue type %q.`, field.Heading, canonicalType),
-					Remediation: fmt.Sprintf(`Populate "## %s" with concrete content (not %q).`, field.Heading, emptyAnswer),
-				})
-			}
-			continue
-		}
-
-		if strings.EqualFold(field.Kind, "dropdown") && len(field.Options) > 0 {
-			if !containsExactOption(field.Options, content) {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleDropdownInvalidOption,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf(`"## %s" value %q is not one of: %s.`, field.Heading, content, strings.Join(field.Options, ", ")),
-					Remediation: fmt.Sprintf(`Set "## %s" to one of: %s.`, field.Heading, strings.Join(field.Options, ", ")),
-				})
-			}
+		if diag, invalid := validateSection(field, canonicalType, content, found, emptyAnswer); invalid {
+			diags = append(diags, diag)
 		}
 	}
 
 	domain.SortDiagnostics(diags)
 	return diags, nil
+}
+
+func validateSection(field domain.IssueFieldSpec, issueType, content string, found bool, emptyAnswer string) (domain.Diagnostic, bool) {
+	diag := domain.Diagnostic{CheckID: CheckID, Severity: domain.SeverityError}
+	unanswered := !found || isBlankOrNoResponse(content, emptyAnswer)
+	switch {
+	case unanswered && !field.Required:
+		return domain.Diagnostic{}, false
+	case !found:
+		diag.Rule = RuleSectionMissing
+		diag.Message = fmt.Sprintf(`Missing required "## %s" section for issue type %q.`, field.Heading, issueType)
+		diag.Remediation = fmt.Sprintf(`Add a non-empty "## %s" section.`, field.Heading)
+	case unanswered:
+		diag.Rule = RuleSectionEmpty
+		diag.Message = fmt.Sprintf(`Required "## %s" section is empty for issue type %q.`, field.Heading, issueType)
+		diag.Remediation = fmt.Sprintf(`Populate "## %s" with concrete content (not %q).`, field.Heading, emptyAnswer)
+	case strings.EqualFold(field.Kind, "dropdown") && len(field.Options) > 0 && !containsExactOption(field.Options, content):
+		options := strings.Join(field.Options, ", ")
+		diag.Rule = RuleDropdownInvalidOption
+		diag.Message = fmt.Sprintf(`"## %s" value %q is not one of: %s.`, field.Heading, content, options)
+		diag.Remediation = fmt.Sprintf(`Set "## %s" to one of: %s.`, field.Heading, options)
+	default:
+		return domain.Diagnostic{}, false
+	}
+	return diag, true
 }
 
 func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diagnostic, error) {
@@ -282,14 +280,13 @@ func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diag
 			},
 		}, nil
 	}
+	if policy == nil {
+		policy = &domain.IssueTitlePolicy{}
+	}
 
 	var diags []domain.Diagnostic
-
-	forbidConv := true
-	if policy != nil && policy.ForbidConventionalPrefix != nil {
-		forbidConv = *policy.ForbidConventionalPrefix
-	}
-	if forbidConv && conventionalPrefixRegex.MatchString(trimmed) {
+	forbidConventional := policy.ForbidConventionalPrefix == nil || *policy.ForbidConventionalPrefix
+	if forbidConventional && conventionalPrefixRegex.MatchString(trimmed) {
 		diags = append(diags, domain.Diagnostic{
 			CheckID:     CheckID,
 			Rule:        RuleTitleConventionalPrefix,
@@ -298,38 +295,33 @@ func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diag
 			Remediation: "Remove the `<type>:` prefix and start with a plain action verb (e.g. 'Add ...', 'Fix ...').",
 		})
 	}
-
-	if policy != nil {
-		if policy.RequireVerbFirst {
-			firstRune := []rune(trimmed)[0]
-			if bracketPrefixRegex.MatchString(trimmed) || !unicode.IsLetter(firstRune) {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleTitleNotVerbFirst,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Issue title %q must start with a plain verb without bracketed prefixes.", trimmed),
-					Remediation: "Start the title directly with an action verb (e.g. 'Add ...', 'Fix ...', 'Update ...').",
-				})
-			}
-		}
-		diags = append(diags, forbiddenPrefixDiagnostics(trimmed, policy.ForbiddenPrefixes)...)
-		if strings.TrimSpace(policy.Pattern) != "" {
-			re, err := regexp.Compile(policy.Pattern)
-			if err != nil {
-				return nil, fmt.Errorf("invalid issue titlePolicy.pattern %q: %w", policy.Pattern, err)
-			}
-			if !re.MatchString(trimmed) {
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleTitlePatternMismatch,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Issue title %q does not match required pattern %s.", trimmed, policy.Pattern),
-					Remediation: "Update the issue title to satisfy the configured title pattern.",
-				})
-			}
-		}
+	if policy.RequireVerbFirst && !unicode.IsLetter([]rune(trimmed)[0]) {
+		diags = append(diags, domain.Diagnostic{
+			CheckID:     CheckID,
+			Rule:        RuleTitleNotVerbFirst,
+			Severity:    domain.SeverityError,
+			Message:     fmt.Sprintf("Issue title %q must start with a plain verb without bracketed prefixes.", trimmed),
+			Remediation: "Start the title directly with an action verb (e.g. 'Add ...', 'Fix ...', 'Update ...').",
+		})
 	}
+	diags = append(diags, forbiddenPrefixDiagnostics(trimmed, policy.ForbiddenPrefixes)...)
 
+	if strings.TrimSpace(policy.Pattern) == "" {
+		return diags, nil
+	}
+	re, err := regexp.Compile(policy.Pattern)
+	if err != nil {
+		return nil, fmt.Errorf("invalid issue titlePolicy.pattern %q: %w", policy.Pattern, err)
+	}
+	if !re.MatchString(trimmed) {
+		diags = append(diags, domain.Diagnostic{
+			CheckID:     CheckID,
+			Rule:        RuleTitlePatternMismatch,
+			Severity:    domain.SeverityError,
+			Message:     fmt.Sprintf("Issue title %q does not match required pattern %s.", trimmed, policy.Pattern),
+			Remediation: "Update the issue title to satisfy the configured title pattern.",
+		})
+	}
 	return diags, nil
 }
 
@@ -407,69 +399,68 @@ func ResolveFieldValues(requested []fieldKV, defs []domain.OrgIssueField) ([]dom
 
 	resolved := make([]domain.IssueFieldValue, 0, len(requested))
 	var diags []domain.Diagnostic
-
 	for _, kv := range requested {
 		def, exists := byName[strings.ToLower(strings.TrimSpace(kv.Name))]
-		if !exists {
-			if len(defs) > 0 {
-				names := make([]string, 0, len(defs))
-				for _, d := range defs {
-					names = append(names, d.Name)
-				}
-				sort.Strings(names)
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleFieldUnknown,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Unknown org issue field %q (known: %s).", kv.Name, strings.Join(names, ", ")),
-					Remediation: "Use one of the configured organization issue field names.",
-				})
-				continue
-			}
+		option, allowed := matchFieldOption(def.Options, kv.Value)
+		switch {
+		case !exists && len(defs) == 0:
+			resolved = append(resolved, domain.IssueFieldValue{FieldName: kv.Name, Value: kv.Value})
+		case !exists:
+			diags = append(diags, unknownFieldDiagnostic(kv.Name, defs))
+		case !allowed:
+			diags = append(diags, invalidOptionDiagnostic(def, kv.Value))
+		default:
 			resolved = append(resolved, domain.IssueFieldValue{
-				FieldName: kv.Name,
-				Value:     kv.Value,
+				FieldID:   def.ID,
+				FieldName: def.Name,
+				OptionID:  option.ID,
+				Value:     option.Name,
 			})
-			continue
 		}
-
-		val := kv.Value
-		var optionID int64
-		if len(def.Options) > 0 {
-			matched := false
-			for _, opt := range def.Options {
-				if strings.EqualFold(opt.Name, kv.Value) || (opt.ID > 0 && strconv.FormatInt(opt.ID, 10) == kv.Value) {
-					val = opt.Name
-					optionID = opt.ID
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				optNames := make([]string, 0, len(def.Options))
-				for _, opt := range def.Options {
-					optNames = append(optNames, opt.Name)
-				}
-				diags = append(diags, domain.Diagnostic{
-					CheckID:     CheckID,
-					Rule:        RuleFieldInvalidOption,
-					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf("Invalid value %q for issue field %q (allowed: %s).", kv.Value, def.Name, strings.Join(optNames, ", ")),
-					Remediation: fmt.Sprintf("Choose one of: %s.", strings.Join(optNames, ", ")),
-				})
-				continue
-			}
-		}
-
-		resolved = append(resolved, domain.IssueFieldValue{
-			FieldID:   def.ID,
-			FieldName: def.Name,
-			OptionID:  optionID,
-			Value:     val,
-		})
 	}
-
 	return resolved, diags
+}
+
+func matchFieldOption(options []domain.OrgIssueFieldOption, value string) (domain.OrgIssueFieldOption, bool) {
+	if len(options) == 0 {
+		return domain.OrgIssueFieldOption{Name: value}, true
+	}
+	for _, opt := range options {
+		if strings.EqualFold(opt.Name, value) || (opt.ID > 0 && strconv.FormatInt(opt.ID, 10) == value) {
+			return opt, true
+		}
+	}
+	return domain.OrgIssueFieldOption{}, false
+}
+
+func unknownFieldDiagnostic(name string, defs []domain.OrgIssueField) domain.Diagnostic {
+	known := make([]string, 0, len(defs))
+	for _, d := range defs {
+		known = append(known, d.Name)
+	}
+	sort.Strings(known)
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        RuleFieldUnknown,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf("Unknown org issue field %q (known: %s).", name, strings.Join(known, ", ")),
+		Remediation: "Use one of the configured organization issue field names.",
+	}
+}
+
+func invalidOptionDiagnostic(def domain.OrgIssueField, value string) domain.Diagnostic {
+	names := make([]string, 0, len(def.Options))
+	for _, opt := range def.Options {
+		names = append(names, opt.Name)
+	}
+	allowed := strings.Join(names, ", ")
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        RuleFieldInvalidOption,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf("Invalid value %q for issue field %q (allowed: %s).", value, def.Name, allowed),
+		Remediation: fmt.Sprintf("Choose one of: %s.", allowed),
+	}
 }
 
 type fieldKV struct {
@@ -493,6 +484,28 @@ type lineScanState struct {
 	inlineTicks int
 }
 
+func (s *lineScanState) insideSpan() bool {
+	return s.commentOpen || s.inlineTicks != 0
+}
+
+func (s *lineScanState) scanFence(line string) bool {
+	if s.fence != nil {
+		if isFenceClose(line, s.fence) {
+			s.fence = nil
+		}
+		return true
+	}
+	if s.insideSpan() {
+		return false
+	}
+	s.fence = matchFenceOpen(line)
+	return s.fence != nil
+}
+
+func (s *lineScanState) isIndentedCode(line string) bool {
+	return !s.insideSpan() && (strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t"))
+}
+
 func parseIssueLines(text string) []parsedLine {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
@@ -500,28 +513,11 @@ func parseIssueLines(text string) []parsedLine {
 	state := &lineScanState{}
 
 	for lineIdx, line := range lines {
-		if state.fence != nil {
-			parsed = append(parsed, parsedLine{text: line, inFence: true})
-			if isFenceClose(line, state.fence) {
-				state.fence = nil
-			}
-			continue
+		inFence := state.scanFence(line)
+		if !inFence && !state.isIndentedCode(line) {
+			line = stripCommentsFromLine(line, lines, lineIdx, state)
 		}
-		if !state.commentOpen && state.inlineTicks == 0 {
-			if opened := matchFenceOpen(line); opened != nil {
-				state.fence = opened
-				parsed = append(parsed, parsedLine{text: line, inFence: true})
-				continue
-			}
-			if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
-				parsed = append(parsed, parsedLine{text: line, inFence: false})
-				continue
-			}
-		}
-		parsed = append(parsed, parsedLine{
-			text:    stripCommentsFromLine(line, lines, lineIdx, state),
-			inFence: false,
-		})
+		parsed = append(parsed, parsedLine{text: line, inFence: inFence})
 	}
 	return parsed
 }
@@ -545,65 +541,65 @@ func isFenceClose(line string, fence *activeFence) bool {
 func stripCommentsFromLine(line string, lines []string, lineIdx int, state *lineScanState) string {
 	var b strings.Builder
 	for i := 0; i < len(line); {
-		if state.commentOpen {
+		switch {
+		case state.commentOpen:
 			closeIdx := strings.Index(line[i:], "-->")
 			if closeIdx == -1 {
 				return b.String()
 			}
 			state.commentOpen = false
 			i += closeIdx + 3
-			continue
-		}
-		if line[i] == '`' {
-			end := i + 1
-			for end < len(line) && line[end] == '`' {
-				end++
-			}
+		case line[i] == '`':
+			end := tickRunEnd(line, i)
 			ticks := end - i
-			if state.inlineTicks == 0 && hasClosingTickRun(lines, lineIdx, end, ticks) {
-				state.inlineTicks = ticks
-			} else if state.inlineTicks == ticks {
+			if state.inlineTicks == ticks {
 				state.inlineTicks = 0
+			} else if state.inlineTicks == 0 && hasClosingTickRun(lines, lineIdx, end, ticks) {
+				state.inlineTicks = ticks
 			}
 			b.WriteString(line[i:end])
 			i = end
-			continue
-		}
-		if state.inlineTicks == 0 && strings.HasPrefix(line[i:], "<!--") {
+		case state.inlineTicks == 0 && strings.HasPrefix(line[i:], "<!--"):
 			state.commentOpen = true
 			i += 4
-			continue
+		default:
+			b.WriteByte(line[i])
+			i++
 		}
-		b.WriteByte(line[i])
-		i++
 	}
 	return b.String()
 }
 
+func tickRunEnd(line string, start int) int {
+	end := start
+	for end < len(line) && line[end] == '`' {
+		end++
+	}
+	return end
+}
+
 func hasClosingTickRun(lines []string, startLine int, startCol int, ticks int) bool {
-	for li := startLine; li < len(lines); li++ {
-		candidate := lines[li]
-		if li > startLine && strings.TrimSpace(candidate) == "" {
+	if hasTickRun(lines[startLine][startCol:], ticks) {
+		return true
+	}
+	for _, line := range lines[startLine+1:] {
+		if strings.TrimSpace(line) == "" {
 			return false
 		}
-		col := 0
-		if li == startLine {
-			col = startCol
+		if hasTickRun(line, ticks) {
+			return true
 		}
-		for i := col; i < len(candidate); {
-			if candidate[i] != '`' {
-				i++
-				continue
-			}
-			end := i + 1
-			for end < len(candidate) && candidate[end] == '`' {
-				end++
-			}
-			if end-i == ticks {
-				return true
-			}
-			i = end
+	}
+	return false
+}
+
+func hasTickRun(text string, ticks int) bool {
+	for i := 0; i < len(text); {
+		end := tickRunEnd(text, i)
+		if end-i == ticks {
+			return true
 		}
+		i = max(end, i+1)
 	}
 	return false
 }

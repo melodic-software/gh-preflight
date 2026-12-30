@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -62,6 +64,33 @@ func runIssueCLI(workDir string, store domain.WorkItemStore, stdin string, args 
 	return code, stdout.String(), stderr.String()
 }
 
+func requireExit(t *testing.T, code, want int, stdout, stderr string) {
+	t.Helper()
+	if code != want {
+		t.Fatalf("exit=%d, want %d; stdout=%s stderr=%s", code, want, stdout, stderr)
+	}
+}
+
+func requireNothingCreated(t *testing.T, store *fakeWorkItemStore) {
+	t.Helper()
+	if len(store.created) != 0 {
+		t.Fatalf("expected 0 created issues, got %d", len(store.created))
+	}
+}
+
+func hasRule(diags []domain.Diagnostic, rule string) bool {
+	return slices.ContainsFunc(diags, func(d domain.Diagnostic) bool { return d.Rule == rule })
+}
+
+func decodeReport[Report any](t *testing.T, stdout string) Report {
+	t.Helper()
+	var report Report
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("unmarshal report: %v\nraw=%s", err, stdout)
+	}
+	return report
+}
+
 func TestIssueValidateResolvesKeyNameAndNativeTypeCaseInsensitively(t *testing.T) {
 	tmp := t.TempDir()
 	contractPath := writeContractFile(t, tmp, aliasTestContractJSON)
@@ -97,47 +126,39 @@ func TestIssueValidateResolvesKeyNameAndNativeTypeCaseInsensitively(t *testing.T
 				"--body", tc.body,
 				"--json",
 			)
-			if code != domain.ExitOK {
-				t.Fatalf("exit=%d, want ExitOK; stdout=%s stderr=%s", code, stdout, stderr)
-			}
-			var rep domain.IssueValidateReport
-			if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
-				t.Fatalf("unmarshal validate report: %v\nraw=%s", err, stdout)
-			}
+			requireExit(t, code, domain.ExitOK, stdout, stderr)
+			rep := decodeReport[domain.IssueValidateReport](t, stdout)
 			if !rep.OK || rep.Type != tc.wantType {
 				t.Fatalf("report = %+v, want OK=true Type=%q", rep, tc.wantType)
 			}
 		})
 	}
+}
 
-	t.Run("diagnostics report canonical type key for alias", func(t *testing.T) {
-		code, stdout, stderr := runIssueCLI(
-			tmp, nil, "",
-			"validate", "--contract", contractPath,
-			"--type", "DEFECT REPORT",
-			"--title", "Handle missing sections",
-			"--body", "## Steps to reproduce\n\n_No response_\n",
-			"--json",
-		)
-		if code != domain.ExitFindings {
-			t.Fatalf("exit=%d, want ExitFindings; stdout=%s stderr=%s", code, stdout, stderr)
+func TestIssueValidateReportsCanonicalTypeKeyForAlias(t *testing.T) {
+	tmp := t.TempDir()
+	contractPath := writeContractFile(t, tmp, aliasTestContractJSON)
+	code, stdout, stderr := runIssueCLI(
+		tmp, nil, "",
+		"validate", "--contract", contractPath,
+		"--type", "DEFECT REPORT",
+		"--title", "Handle missing sections",
+		"--body", "## Steps to reproduce\n\n_No response_\n",
+		"--json",
+	)
+	requireExit(t, code, domain.ExitFindings, stdout, stderr)
+	rep := decodeReport[domain.IssueValidateReport](t, stdout)
+	if rep.Type != "bug" {
+		t.Fatalf("report.Type = %q, want %q", rep.Type, "bug")
+	}
+	if len(rep.Diagnostics) != 2 {
+		t.Fatalf("diagnostics = %+v, want 2 (empty + missing)", rep.Diagnostics)
+	}
+	for _, diag := range rep.Diagnostics {
+		if !strings.Contains(diag.Message, `for issue type "bug"`) {
+			t.Errorf("diagnostic %q did not normalize type to canonical key \"bug\": %s", diag.Rule, diag.Message)
 		}
-		var rep domain.IssueValidateReport
-		if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
-			t.Fatalf("unmarshal validate report: %v", err)
-		}
-		if rep.Type != "bug" {
-			t.Fatalf("report.Type = %q, want %q", rep.Type, "bug")
-		}
-		if len(rep.Diagnostics) != 2 {
-			t.Fatalf("diagnostics = %+v, want 2 (empty + missing)", rep.Diagnostics)
-		}
-		for _, diag := range rep.Diagnostics {
-			if !strings.Contains(diag.Message, `for issue type "bug"`) {
-				t.Errorf("diagnostic %q did not normalize type to canonical key \"bug\": %s", diag.Rule, diag.Message)
-			}
-		}
-	})
+	}
 }
 
 type createAliasCase struct {
@@ -398,14 +419,12 @@ func TestUnknownIssueTypeListsCanonicalKeysAcrossCommands(t *testing.T) {
 	contractPath := writeContractFile(t, tmp, aliasTestContractJSON)
 
 	t.Run("validate", func(t *testing.T) {
-		code, _, stderr := runIssueCLI(
+		code, stdout, stderr := runIssueCLI(
 			tmp, nil, "",
 			"validate", "--contract", contractPath,
 			"--type", "epic", "--title", "Ship release",
 		)
-		if code != domain.ExitConfigError {
-			t.Fatalf("exit=%d, want ExitConfigError; stderr=%s", code, stderr)
-		}
+		requireExit(t, code, domain.ExitConfigError, stdout, stderr)
 		if !strings.Contains(stderr, `unknown issue type "epic"; expected one of: bug, task`) {
 			t.Fatalf("stderr = %q, want canonical expected list", stderr)
 		}
@@ -416,61 +435,52 @@ func TestUnknownIssueTypeListsCanonicalKeysAcrossCommands(t *testing.T) {
 
 	t.Run("create", func(t *testing.T) {
 		store := newFakeStore()
-		code, _, stderr := runIssueCLI(
+		code, stdout, stderr := runIssueCLI(
 			tmp, store, "",
 			"create", "-R", "acme/widget", "--contract", contractPath,
 			"--type", "epic", "--title", "Ship release", "--body", validTaskBody,
 		)
-		if code != domain.ExitConfigError {
-			t.Fatalf("exit=%d, want ExitConfigError; stderr=%s", code, stderr)
-		}
-		if len(store.created) != 0 {
-			t.Fatalf("expected 0 created issues, got %d", len(store.created))
-		}
+		requireExit(t, code, domain.ExitConfigError, stdout, stderr)
+		requireNothingCreated(t, store)
 		if !strings.Contains(stderr, `unknown issue type "epic"; expected one of: bug, task`) {
 			t.Fatalf("stderr = %q, want canonical expected list", stderr)
 		}
 	})
+}
 
-	t.Run("tree", func(t *testing.T) {
-		planPath := filepath.Join(tmp, "unknown-type.yaml")
-		planYAML := `items:
+func TestIssueTreeReportsUnknownIssueTypeAsFinding(t *testing.T) {
+	tmp := t.TempDir()
+	contractPath := writeContractFile(t, tmp, aliasTestContractJSON)
+	planPath := filepath.Join(tmp, "unknown-type.yaml")
+	planYAML := `items:
   - id: bad-item
     type: epic
     title: Unknown issue type item
     sections:
       context: Context text.
 `
-		if err := os.WriteFile(planPath, []byte(planYAML), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		store := newFakeStore()
-		code, stdout, stderr := runIssueCLI(
-			tmp, store, "",
-			"tree", "-R", "acme/widget", "-f", planPath, "--contract", contractPath, "--json",
-		)
-		if code != domain.ExitFindings {
-			t.Fatalf("exit=%d, want ExitFindings; stdout=%s stderr=%s", code, stdout, stderr)
-		}
-		if len(store.created) != 0 {
-			t.Fatalf("expected 0 created issues, got %d", len(store.created))
-		}
-		var rep domain.IssueTreeReport
-		if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
-			t.Fatalf("unmarshal tree report: %v", err)
-		}
-		if len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != issue.RuleUnknownIssueType {
-			t.Fatalf("diagnostics = %+v, want single %s", rep.Diagnostics, issue.RuleUnknownIssueType)
-		}
-		if !strings.Contains(rep.Diagnostics[0].Message, "expected one of: bug, task") {
-			t.Errorf("diagnostic message = %q, want canonical expected list", rep.Diagnostics[0].Message)
-		}
-	})
+	if err := os.WriteFile(planPath, []byte(planYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newFakeStore()
+	code, stdout, stderr := runIssueCLI(
+		tmp, store, "",
+		"tree", "-R", "acme/widget", "-f", planPath, "--contract", contractPath, "--json",
+	)
+	requireExit(t, code, domain.ExitFindings, stdout, stderr)
+	requireNothingCreated(t, store)
+	rep := decodeReport[domain.IssueTreeReport](t, stdout)
+	if len(rep.Diagnostics) != 1 || rep.Diagnostics[0].Rule != issue.RuleUnknownIssueType {
+		t.Fatalf("diagnostics = %+v, want single %s", rep.Diagnostics, issue.RuleUnknownIssueType)
+	}
+	if !strings.Contains(rep.Diagnostics[0].Message, "expected one of: bug, task") {
+		t.Errorf("diagnostic message = %q, want canonical expected list", rep.Diagnostics[0].Message)
+	}
 }
 
-func TestAmbiguousIssueTypeContractsAreRefused(t *testing.T) {
-	const oneField = `"fields": [{ "id": "ctx", "heading": "Context", "kind": "textarea", "required": true }]`
+const oneField = `"fields": [{ "id": "ctx", "heading": "Context", "kind": "textarea", "required": true }]`
 
+func TestAmbiguousIssueTypeContractsAreRefused(t *testing.T) {
 	refusalCases := map[string]struct {
 		contractJSON string
 		wantContains []string
@@ -544,87 +554,83 @@ func TestAmbiguousIssueTypeContractsAreRefused(t *testing.T) {
 			}
 		})
 	}
+}
 
-	t.Run("positive control allows same type reusing word across key name and nativeType", func(t *testing.T) {
-		contract, err := loadContract(t, []byte(`{ "types": {
-			"task": { "name": "Task", "nativeType": "TASK", `+oneField+` }
-		} }`))
-		if err != nil {
-			t.Fatalf("unexpected load error: %v", err)
+func TestOneTypeMayUseTheSameWordForKeyNameAndNativeType(t *testing.T) {
+	contract, err := loadContract(t, []byte(`{ "types": {
+		"task": { "name": "Task", "nativeType": "TASK", `+oneField+` }
+	} }`))
+	if err != nil {
+		t.Fatalf("unexpected load error: %v", err)
+	}
+	for _, token := range []string{"task", "Task", "TASK"} {
+		diags := mustValidate(t, contract, token, "## Context\n\nFilled.\n")
+		if len(diags) != 0 {
+			t.Errorf("token %q produced unexpected diagnostics: %+v", token, diags)
 		}
-		for _, token := range []string{"task", "Task", "TASK"} {
-			diags := mustValidate(t, contract, token, "## Context\n\nFilled.\n")
-			if len(diags) != 0 {
-				t.Errorf("token %q produced unexpected diagnostics: %+v", token, diags)
+	}
+}
+
+func TestSubcommandsRefuseAmbiguousContract(t *testing.T) {
+	tmp := t.TempDir()
+	ambiguousJSON := `{ "types": {
+		"alpha": { "nativeType": "Shared", ` + oneField + ` },
+		"beta": { "nativeType": "shared", ` + oneField + ` }
+	} }`
+	contractPath := writeContractFile(t, tmp, ambiguousJSON)
+	planPath := filepath.Join(tmp, "plan.yaml")
+	if err := os.WriteFile(planPath, []byte("items:\n  - id: one\n    type: alpha\n    title: Valid title\n    sections:\n      ctx: ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	subcommands := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "validate",
+			args: []string{"validate", "--contract", contractPath, "--type", "alpha", "--title", "Check ambiguity", "--body", "## Context\n\nok\n"},
+		},
+		{
+			name: "create",
+			args: []string{"create", "-R", "acme/widget", "--contract", contractPath, "--type", "alpha", "--title", "Check ambiguity", "--body", "## Context\n\nok\n"},
+		},
+		{
+			name: "tree",
+			args: []string{"tree", "-R", "acme/widget", "-f", planPath, "--contract", contractPath},
+		},
+	}
+
+	for _, sc := range subcommands {
+		t.Run(sc.name, func(t *testing.T) {
+			store := newFakeStore()
+			code, stdout, stderr := runIssueCLI(tmp, store, "", sc.args...)
+			requireExit(t, code, domain.ExitConfigError, stdout, stderr)
+			requireNothingCreated(t, store)
+			if !strings.Contains(stderr, "ambiguous issue type") {
+				t.Errorf("stderr = %q, want ambiguous issue type error", stderr)
 			}
-		}
-	})
+		})
+	}
+}
 
-	t.Run("CLI subcommands exit config error on ambiguous contract", func(t *testing.T) {
-		tmp := t.TempDir()
-		ambiguousJSON := `{ "types": {
-			"alpha": { "nativeType": "Shared", ` + oneField + ` },
-			"beta": { "nativeType": "shared", ` + oneField + ` }
-		} }`
-		contractPath := writeContractFile(t, tmp, ambiguousJSON)
-		planPath := filepath.Join(tmp, "plan.yaml")
-		if err := os.WriteFile(planPath, []byte("items:\n  - id: one\n    type: alpha\n    title: Valid title\n    sections:\n      ctx: ok\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		subcommands := []struct {
-			name string
-			args []string
-		}{
-			{
-				name: "validate",
-				args: []string{"validate", "--contract", contractPath, "--type", "alpha", "--title", "Check ambiguity", "--body", "## Context\n\nok\n"},
+func TestValidateIssueRefusesUncheckedAmbiguousContract(t *testing.T) {
+	unvalidated := domain.IssueBodyContract{
+		Types: map[string]domain.IssueTypeSpec{
+			"bug": {
+				NativeType: "SharedType",
+				Fields:     []domain.IssueFieldSpec{{ID: "ctx", Heading: "Context", Required: true}},
 			},
-			{
-				name: "create",
-				args: []string{"create", "-R", "acme/widget", "--contract", contractPath, "--type", "alpha", "--title", "Check ambiguity", "--body", "## Context\n\nok\n"},
+			"defect": {
+				NativeType: "sharedtype",
+				Fields:     []domain.IssueFieldSpec{{ID: "ctx", Heading: "Context", Required: true}},
 			},
-			{
-				name: "tree",
-				args: []string{"tree", "-R", "acme/widget", "-f", planPath, "--contract", contractPath},
-			},
-		}
-
-		for _, sc := range subcommands {
-			t.Run(sc.name, func(t *testing.T) {
-				store := newFakeStore()
-				code, _, stderr := runIssueCLI(tmp, store, "", sc.args...)
-				if code != domain.ExitConfigError {
-					t.Fatalf("exit=%d, want ExitConfigError; stderr=%s", code, stderr)
-				}
-				if len(store.created) != 0 {
-					t.Fatalf("expected 0 created issues, got %d", len(store.created))
-				}
-				if !strings.Contains(stderr, "ambiguous issue type") {
-					t.Errorf("stderr = %q, want ambiguous issue type error", stderr)
-				}
-			})
-		}
-	})
-
-	t.Run("direct ValidateIssue fails closed on unvalidated ambiguous contract", func(t *testing.T) {
-		unvalidated := domain.IssueBodyContract{
-			Types: map[string]domain.IssueTypeSpec{
-				"bug": {
-					NativeType: "SharedType",
-					Fields:     []domain.IssueFieldSpec{{ID: "ctx", Heading: "Context", Required: true}},
-				},
-				"defect": {
-					NativeType: "sharedtype",
-					Fields:     []domain.IssueFieldSpec{{ID: "ctx", Heading: "Context", Required: true}},
-				},
-			},
-		}
-		_, err := issue.ValidateIssue("bug", "Fix thing", true, "## Context\n\nFilled.\n", unvalidated)
-		if err == nil || !strings.Contains(err.Error(), "ambiguous issue type") {
-			t.Fatalf("err = %v, want ambiguous issue type error", err)
-		}
-	})
+		},
+	}
+	_, err := issue.ValidateIssue("bug", "Fix thing", true, "## Context\n\nFilled.\n", unvalidated)
+	if err == nil || !strings.Contains(err.Error(), "ambiguous issue type") {
+		t.Fatalf("err = %v, want ambiguous issue type error", err)
+	}
 }
 
 type aliasPropertyCase struct {
@@ -776,53 +782,51 @@ func contractHasAmbiguityOrBlankKey(c domain.IssueBodyContract) bool {
 	return false
 }
 
+func (c aliasPropertyCase) checkAliases(contract domain.IssueBodyContract, seen map[string]bool) error {
+	for _, q := range c.queries {
+		body := c.bodyPerType[q.canonicalKey]
+		wantDiags, wantErr := issue.ValidateIssue(q.canonicalKey, "", false, body, contract)
+		gotDiags, gotErr := issue.ValidateIssue(q.rawToken, "", false, body, contract)
+		if wantErr != nil || gotErr != nil {
+			return fmt.Errorf("validate error: canonical=%v alias(%s=%q)=%v", wantErr, q.source, q.rawToken, gotErr)
+		}
+		if !slices.Equal(gotDiags, wantDiags) {
+			return fmt.Errorf("diagnostics mismatch for %s %q -> %q: got=%+v want=%+v", q.source, q.rawToken, q.canonicalKey, gotDiags, wantDiags)
+		}
+		seen[q.source] = true
+	}
+	return nil
+}
+
+func (c aliasPropertyCase) checkUnknownType(contract domain.IssueBodyContract) error {
+	_, err := issue.ValidateIssue(c.unknownTok, "", false, "", contract)
+	wantList := "expected one of: " + strings.Join(slices.Sorted(maps.Keys(contract.Types)), ", ")
+	if err == nil || !strings.Contains(err.Error(), wantList) {
+		return fmt.Errorf("unknown type %q: error %v is missing %q", c.unknownTok, err, wantList)
+	}
+	return nil
+}
+
 func TestIssueTypeAliasLookupProperties(t *testing.T) {
 	seen := map[string]bool{}
 
 	property := func(c aliasPropertyCase) bool {
-		wantAmbiguous := contractHasAmbiguityOrBlankKey(c.contract)
-		loaded, loadErr := loadContract(t, c.rawJSON)
-
-		if wantAmbiguous {
+		loaded, err := loadContract(t, c.rawJSON)
+		if contractHasAmbiguityOrBlankKey(c.contract) {
 			seen["ambiguous"] = true
-			return loadErr != nil
+			return err != nil
 		}
-		if loadErr != nil {
-			t.Logf("unexpected load error for unambiguous contract: %v", loadErr)
-			return false
+		if err == nil {
+			err = c.checkAliases(loaded, seen)
 		}
-
-		for _, q := range c.queries {
-			body := c.bodyPerType[q.canonicalKey]
-			wantDiags, wantErr := issue.ValidateIssue(q.canonicalKey, "", false, body, loaded)
-			gotDiags, gotErr := issue.ValidateIssue(q.rawToken, "", false, body, loaded)
-			if wantErr != nil || gotErr != nil {
-				t.Logf("validate error: canonical=%v alias(%s=%q)=%v", wantErr, q.source, q.rawToken, gotErr)
-				return false
-			}
-			if !slices.Equal(gotDiags, wantDiags) {
-				t.Logf("diagnostics mismatch for %s %q -> %q: got=%+v want=%+v", q.source, q.rawToken, q.canonicalKey, gotDiags, wantDiags)
-				return false
-			}
-			seen[q.source] = true
+		if err == nil {
+			err = c.checkUnknownType(loaded)
+			seen["unknown"] = true
 		}
-
-		_, unkErr := issue.ValidateIssue(c.unknownTok, "", false, "", loaded)
-		if unkErr == nil {
-			return false
+		if err != nil {
+			t.Log(err)
 		}
-		sortedKeys := make([]string, 0, len(loaded.Types))
-		for k := range loaded.Types {
-			sortedKeys = append(sortedKeys, k)
-		}
-		slices.Sort(sortedKeys)
-		wantList := "expected one of: " + strings.Join(sortedKeys, ", ")
-		if !strings.Contains(unkErr.Error(), wantList) {
-			t.Logf("unknown error %q missing %q", unkErr.Error(), wantList)
-			return false
-		}
-		seen["unknown"] = true
-		return true
+		return err == nil
 	}
 
 	if err := quick.Check(property, &quick.Config{MaxCount: 500}); err != nil {

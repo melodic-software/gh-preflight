@@ -191,31 +191,15 @@ func TestIssueValidateTableDriven(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := issue.RunCLI(context.Background(), tc.args, issue.CommandDeps{
-				Describer: staticDescriber{cfg: domain.PreflightConfig{}},
-				Renderer:  renderer.New(),
-				Stdin:     strings.NewReader(tc.stdin),
-				Stdout:    &stdout,
-				Stderr:    &stderr,
-				WorkDir:   tmp,
-			})
-			if code != tc.wantExit {
-				t.Fatalf("exit=%d, want %d; stdout=%s stderr=%s", code, tc.wantExit, stdout.String(), stderr.String())
+			code, stdout, stderr := runIssueCLI(tmp, nil, tc.stdin, tc.args...)
+			requireExit(t, code, tc.wantExit, stdout, stderr)
+			if len(tc.wantRules) == 0 {
+				return
 			}
-			if len(tc.wantRules) > 0 {
-				var rep domain.IssueValidateReport
-				if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-					t.Fatalf("invalid validate JSON: %v\nraw=%s", err, stdout.String())
-				}
-				foundRules := make(map[string]bool)
-				for _, d := range rep.Diagnostics {
-					foundRules[d.Rule] = true
-				}
-				for _, want := range tc.wantRules {
-					if !foundRules[want] {
-						t.Fatalf("missing rule %q in diagnostics: %+v", want, rep.Diagnostics)
-					}
+			rep := decodeReport[domain.IssueValidateReport](t, stdout)
+			for _, want := range tc.wantRules {
+				if !hasRule(rep.Diagnostics, want) {
+					t.Fatalf("missing rule %q in diagnostics: %+v", want, rep.Diagnostics)
 				}
 			}
 		})
