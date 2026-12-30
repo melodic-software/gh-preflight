@@ -102,6 +102,27 @@ func TestChangedFilesNamesEachKindOfWorktreeChange(t *testing.T) {
 	}
 }
 
+func TestChangedFilesOnABranchWithoutACommit(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) { gitdiff.RunTestGit(t, repo, args...) }
+	git("init", "-b", "main")
+	writeRepoFile(t, repo, "of main.txt", "main\n")
+	git("add", ".")
+	git("commit", "-m", "initial")
+	git("switch", "--orphan", "new")
+	writeRepoFile(t, repo, "staged.txt", "staged\n")
+	git("add", "staged.txt")
+	writeRepoFile(t, repo, "untracked.txt", "untracked\n")
+
+	changed, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"staged.txt", "untracked.txt"}; !reflect.DeepEqual(changed, want) {
+		t.Errorf("ChangedFiles() = %q, want %q", changed, want)
+	}
+}
+
 func TestChangedFilesReportsAFailureOfGit(t *testing.T) {
 	if _, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), t.TempDir(), ""); err == nil {
 		t.Error("ChangedFiles() outside a repository gives no error")

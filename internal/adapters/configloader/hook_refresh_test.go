@@ -131,20 +131,59 @@ func TestRefreshWaitsForARunningCheck(t *testing.T) {
 	_, releaseFirst := fixture.checkouts.Hold(t.Context(), fixture.repo)
 	_, releaseSecond := fixture.checkouts.Hold(t.Context(), fixture.repo)
 	fixture.publish(t, "new")
+	releaseFirst()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	if _, err := fixture.checkouts.Refresh(ctx, fixture.repo); err == nil {
-		t.Error("the refresh did not wait for the checks")
+		t.Error("the refresh did not wait for the second of two checks that ran at the same time")
 	}
 	fixture.assertVersion(t, "old")
 
-	releaseFirst()
 	time.AfterFunc(100*time.Millisecond, releaseSecond)
 	if _, err := fixture.checkouts.Refresh(t.Context(), fixture.repo); err != nil {
 		t.Fatal(err)
 	}
 	fixture.assertVersion(t, "new")
+}
+
+func TestCheckWaitsWhileTheRulesAreSwitched(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	fixture := newRulesFixture(t)
+	fixture.publish(t, "new")
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	switching := filepath.Join(bin, "switching")
+	script := fmt.Appendf(nil, "#!/bin/sh\nif [ \"$1\" = reset ]; then : >'%s'; sleep 1; fi\nexec '%s' \"$@\"\n", switching, realGit)
+	if err := os.WriteFile(filepath.Join(bin, "git"), script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := fixture.checkouts.Refresh(t.Context(), fixture.repo)
+		refreshed <- err
+	}()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(switching); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh did not reach the switch to the new rules")
+		}
+	}
+	_, release := fixture.checkouts.Hold(t.Context(), fixture.repo)
+	defer release()
+	fixture.assertVersion(t, "new")
+	if err := <-refreshed; err != nil {
+		t.Error(err)
+	}
 }
 
 func TestRefreshRecoversFromAnAbandonedGitLock(t *testing.T) {

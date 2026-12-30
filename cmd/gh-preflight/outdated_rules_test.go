@@ -164,8 +164,8 @@ func TestCheckFailsOnlyByCurrentRules(t *testing.T) {
 
 func TestPassingCheckRefreshesTheRulesForTheNextOne(t *testing.T) {
 	fixture := newOutdatedRules(t, "passes", "new finding")
-	if code, out, errOut := fixture.check(t); code != domain.ExitOK {
-		t.Fatalf("exit = %d; stdout=%s stderr=%s", code, out, errOut)
+	if code, out, errOut := fixture.check(t); code != domain.ExitOK || errOut != "" {
+		t.Fatalf("exit = %d, want %d without a message; stdout=%s stderr=%s", code, domain.ExitOK, out, errOut)
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
