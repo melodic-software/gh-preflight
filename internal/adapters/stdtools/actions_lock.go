@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -24,7 +25,7 @@ var actionsLockGlobs = []string{
 	".github/actions/**/action.{yml,yaml}",
 }
 
-// ActionsLockProvider verifies GitHub Actions lockfiles via `gh actions-lock --verify --no-onboard`.
+// ActionsLockProvider verifies GitHub Actions lockfiles with the gh-actions-lock extension.
 type ActionsLockProvider struct {
 	Binary string
 }
@@ -38,7 +39,7 @@ func NewActionsLockProvider() *ActionsLockProvider {
 func (p *ActionsLockProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        actionsLockCheckID,
-		Summary:   "Verifies .github/workflows/actions.lock via gh actions-lock --verify --no-onboard",
+		Summary:   "Verifies .github/workflows/actions.lock via gh actions-lock, and asks GitHub about its commits when the file changed",
 		Profiles:  []domain.Profile{domain.ProfileFast, domain.ProfileFull},
 		Commands:  []string{"describe", "check"},
 		Surfaces:  []string{"workflows", "security"},
@@ -98,8 +99,15 @@ type actionsLockFinding struct {
 	Remediation string `json:"remediation"`
 }
 
-// Run executes `gh actions-lock --verify --no-onboard --json=valid,findings`.
-func (p *ActionsLockProvider) Run(ctx context.Context, _ []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
+// Why: the offline mode cannot tell whether a commit in the lockfile is genuine.
+func actionsLockVerification(files []string) []string {
+	if slices.Contains(files, actionsLockRelPath) {
+		return []string{"--verify", "--no-onboard"}
+	}
+	return []string{"--verify-local"}
+}
+
+func (p *ActionsLockProvider) Run(ctx context.Context, files []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
 		return nil, &domain.CapabilityUnavailableError{
@@ -108,7 +116,8 @@ func (p *ActionsLockProvider) Run(ctx context.Context, _ []string, repoCtx domai
 		}
 	}
 
-	out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, "actions-lock", "--verify", "--no-onboard", "--json=valid,findings")
+	args := append([]string{"actions-lock", "--json=valid,findings"}, actionsLockVerification(files)...)
+	out, err := runCommand(ctx, repoCtx.RepoRoot, repoCtx.Env, bin, args...)
 	if err != nil {
 		return nil, &domain.CapabilityUnavailableError{
 			Reason:      domain.CapabilityReasonUnavailable + ": gh actions-lock could not be executed",
@@ -116,10 +125,17 @@ func (p *ActionsLockProvider) Run(ctx context.Context, _ []string, repoCtx domai
 		}
 	}
 
+	if strings.Contains(out.Stderr, "unknown flag") {
+		return nil, &domain.CapabilityUnavailableError{
+			Reason:      domain.CapabilityReasonUnavailable + ": gh actions-lock is too old",
+			Remediation: "Run `gh extension upgrade actions-lock`.",
+		}
+	}
+
 	return ParseActionsLockOutput(out.Stdout, out.Stderr, out.ExitCode), nil
 }
 
-// ParseActionsLockOutput parses JSON or text output from `gh actions-lock --verify --no-onboard`.
+// ParseActionsLockOutput parses JSON or text output from `gh actions-lock`.
 func ParseActionsLockOutput(stdout string, stderr string, exitCode int) []domain.Diagnostic {
 	trimmed := strings.TrimSpace(stdout)
 	if strings.HasPrefix(trimmed, "{") {
@@ -183,7 +199,7 @@ func ParseActionsLockOutput(stdout string, stderr string, exitCode int) []domain
 			CheckID:     actionsLockCheckID,
 			Severity:    domain.SeverityError,
 			File:        actionsLockRelPath,
-			Message:     fmt.Sprintf("gh actions-lock --verify --no-onboard failed (exit %d): %s", exitCode, firstLine(stderr, stdout)),
+			Message:     fmt.Sprintf("gh actions-lock failed (exit %d): %s", exitCode, firstLine(stderr, stdout)),
 			Remediation: "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`.",
 		},
 	}
