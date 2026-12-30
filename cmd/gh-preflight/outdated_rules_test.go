@@ -175,7 +175,7 @@ func TestPassingCheckRefreshesTheRulesForTheNextOne(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the background refresh did not bring the new rules: %s", manifest)
+			t.Fatalf("the background refresh did not finish: manifest=%s (err=%v) FETCH_HEAD=%q (err=%v)", manifest, err, fetchHead, fetchErr)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

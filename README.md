@@ -53,7 +53,7 @@ Run `gh preflight describe` to list built-in and external checks and profiles (a
 
 ### `gh preflight pr create`
 
-Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`). Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`; a finding (exit `1`) or an unverified check (exit `3`) stops it. Adds `--scaffold` (and `--scaffold --editor`), `-C <dir>` / `--repo-dir <dir>`, safe stdin buffering for `-F -`, and remote contract loading (skipping local git diff checks) when `-R`/`--repo` targets a different repository than the current checkout.
+Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`). Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`; a finding (exit `1`) or an unverified check (exit `3`) stops it. Adds `--scaffold` (prints the repository's contract-compliant PR body skeleton and exits `0` without creating a pull request; combine with `--editor` to open an editor pre-populated with it), `-C <dir>` / `--repo-dir <dir>`, `--trust-repo-providers`, safe stdin buffering for `-F -`, and remote contract loading (skipping local git diff checks) when `-R`/`--repo` targets a different repository than the current checkout.
 
 ## Configuration & External Providers (`preflight.provider.v1`)
 
