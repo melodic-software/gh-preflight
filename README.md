@@ -16,7 +16,7 @@ gh extension install melodic-software/gh-preflight --pin <tag>
 
 ## Commands
 
-Run `gh preflight --help` and `gh preflight <command> --help` for flags, defaults, and exit codes. Run `gh preflight describe` to inspect a repository's effective PR contract, `automation.json` readiness, and registered built-in and external check providers without spawning subprocesses.
+Run `gh preflight --help` and `gh preflight <command> --help` for flags and defaults (`gh preflight check --help` lists check exit codes). Run `gh preflight describe` to inspect a repository's effective PR contract, `automation.json` readiness, and registered built-in and external check providers without spawning subprocesses.
 
 ### `gh preflight facts`
 
@@ -44,7 +44,7 @@ A missing or unreadable repository, or a malformed policy, exits non-zero with n
 
 ### `gh preflight check`
 
-Run `gh preflight describe` to list built-in and external checks, profiles, and file globs. Non-obvious built-in behavior:
+Run `gh preflight describe` to list built-in and external checks and profiles (add `--json` for file globs). Non-obvious built-in behavior:
 
 - `shellcheck` and `shfmt` also inspect extensionless files whose first line names `sh`, `bash`, or `dash`.
 - `tombi` reads root configuration files through `stdin` so they cannot exclude themselves.

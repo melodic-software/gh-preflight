@@ -1,6 +1,6 @@
 # Glossary
 
-Repository-local ubiquitous language for `gh-preflight`. Exact flags, config keys, environment variables, and file locations live in the [README](README.md).
+Repository-local ubiquitous language for `gh-preflight`. Exact flags and command environment variables live in `gh preflight <command> --help`; config keys, provider environment variables, and file locations live in the [README](README.md).
 
 ## Capability Probe
 
