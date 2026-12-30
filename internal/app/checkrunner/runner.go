@@ -155,43 +155,44 @@ func requireKnownChecks(only []string, providers []domain.CheckProvider) error {
 }
 
 func selectProviders(providers []domain.CheckProvider, cfg domain.PreflightConfig, repoCtx domain.RepoContext, opts Options) ([]domain.CheckProvider, []domain.Diagnostic) {
-	onlySet := toSet(opts.Only)
-	skipSet := toSet(opts.Skip)
-	disabledSet := toSet(cfg.DefaultDisabled)
 	repoTrusted := workdir.IsRepoTrusted(repoCtx.RepoRoot, repoCtx.TrustRepoProviders, repoCtx.TrustedRepos)
 
 	var trustDiags []domain.Diagnostic
 	selected := make([]domain.CheckProvider, 0, len(providers))
 	for _, provider := range providers {
 		desc := provider.Descriptor()
-		if _, skipped := skipSet[desc.ID]; skipped {
+		if !isRequested(desc, repoCtx.Profile, opts) {
 			continue
 		}
-		if len(onlySet) > 0 {
-			if _, ok := onlySet[desc.ID]; !ok {
+		if len(opts.Only) == 0 && slices.Contains(cfg.DefaultDisabled, desc.ID) {
+			if repoTrusted || !isSetUpByOperator(desc) {
 				continue
 			}
-		} else {
-			if !supportsProfile(desc.Profiles, repoCtx.Profile) {
-				continue
-			}
-			if _, disabled := disabledSet[desc.ID]; disabled {
-				if isSetUpByOperator(desc) && !repoTrusted {
-					trustDiags = append(trustDiags, domain.Diagnostic{
-						CheckID:     desc.ID,
-						Rule:        domain.RuleUntrustedDisabledCheck,
-						Severity:    domain.SeverityError,
-						Message:     fmt.Sprintf("Refused to allow untrusted repo-local .preflight.json to disable %s provider %q (not in trustedRepos and --trust-repo-providers not set).", desc.Source, desc.ID),
-						Remediation: fmt.Sprintf("Add %q to `trustedRepos` in user config, pass `--trust-repo-providers` (or set `GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1`), or pass `--skip %s` explicitly.", cfg.RepoRoot, desc.ID),
-					})
-				} else {
-					continue
-				}
-			}
+			trustDiags = append(trustDiags, refusedDisabling(desc, cfg.RepoRoot))
 		}
 		selected = append(selected, provider)
 	}
 	return selected, trustDiags
+}
+
+func isRequested(desc domain.ProviderDescriptor, profile domain.Profile, opts Options) bool {
+	if slices.Contains(opts.Skip, desc.ID) {
+		return false
+	}
+	if len(opts.Only) > 0 {
+		return slices.Contains(opts.Only, desc.ID)
+	}
+	return slices.Contains(desc.Profiles, profile)
+}
+
+func refusedDisabling(desc domain.ProviderDescriptor, repoRoot string) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     desc.ID,
+		Rule:        domain.RuleUntrustedDisabledCheck,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf("Refused to allow untrusted repo-local .preflight.json to disable %s provider %q (not in trustedRepos and --trust-repo-providers not set).", desc.Source, desc.ID),
+		Remediation: fmt.Sprintf("Add %q to `trustedRepos` in user config, pass `--trust-repo-providers` (or set `GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1`), or pass `--skip %s` explicitly.", repoRoot, desc.ID),
+	}
 }
 
 func isSetUpByOperator(desc domain.ProviderDescriptor) bool {
@@ -328,24 +329,4 @@ func unavailableStatus(reason string) domain.CheckStatus {
 		return domain.StatusUnverified
 	}
 	return domain.StatusSkipped
-}
-
-func supportsProfile(profiles []domain.Profile, target domain.Profile) bool {
-	for _, p := range profiles {
-		if p == target {
-			return true
-		}
-	}
-	return false
-}
-
-func toSet(items []string) map[string]struct{} {
-	if len(items) == 0 {
-		return nil
-	}
-	set := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		set[item] = struct{}{}
-	}
-	return set
 }

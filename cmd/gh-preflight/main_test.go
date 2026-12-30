@@ -12,163 +12,98 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
+type rootRun struct {
+	code           int
+	stdout, stderr string
+}
+
+func runRoot(t *testing.T, workDir string, env map[string]string, args ...string) rootRun {
+	t.Helper()
+	emptyConfigHome := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), args, cliEnv{
+		workDir: workDir,
+		stdin:   strings.NewReader(""),
+		stdout:  &stdout,
+		stderr:  &stderr,
+		envLookup: func(key string) string {
+			if key == "XDG_CONFIG_HOME" {
+				return emptyConfigHome
+			}
+			return env[key]
+		},
+	})
+	return rootRun{code, stdout.String(), stderr.String()}
+}
+
 func TestRootRouterCommands(t *testing.T) {
 	tmp := t.TempDir()
-	isolatedXDG := filepath.Join(tmp, "empty-xdg")
-	isolatedEnv := func(overrides map[string]string) func(string) string {
-		return func(key string) string {
-			if v, ok := overrides[key]; ok {
-				return v
+	for name, tc := range map[string]struct {
+		args     []string
+		wantExit int
+		wantText string
+	}{
+		"help":          {[]string{"--help"}, domain.ExitOK, "gh preflight"},
+		"version":       {[]string{"--version"}, domain.ExitOK, "gh-preflight "},
+		"describe":      {[]string{"describe", "--repo", tmp, "--json"}, domain.ExitOK, `"schemaVersion": "gh-preflight.v1"`},
+		"pr":            {[]string{"pr", "--repo", tmp, "--title", "feat: demo", "--body", "Closes #1"}, domain.ExitOK, ""},
+		"unknown":       {[]string{"unknown-cmd"}, domain.ExitConfigError, ""},
+		"issue help":    {[]string{"issue", "--help"}, domain.ExitOK, "gh preflight issue"},
+		"dispatch help": {[]string{"dispatch", "--help"}, domain.ExitOK, "gh preflight dispatch"},
+		"peers help":    {[]string{"peers", "--help"}, domain.ExitOK, "gh preflight peers"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := runRoot(t, tmp, nil, tc.args...)
+			if got.code != tc.wantExit || !strings.Contains(got.stdout, tc.wantText) {
+				t.Fatalf("got %+v, want exit code %d and %q", got, tc.wantExit, tc.wantText)
 			}
-			if key == "XDG_CONFIG_HOME" {
-				return isolatedXDG
-			}
-			return ""
-		}
-	}
-	runCmd := func(args []string) (int, string, string) {
-		var out, errBuf bytes.Buffer
-		code := run(context.Background(), args, cliEnv{
-			workDir:   tmp,
-			stdin:     strings.NewReader(""),
-			stdout:    &out,
-			stderr:    &errBuf,
-			envLookup: isolatedEnv(nil),
 		})
-		return code, out.String(), errBuf.String()
 	}
-
-	t.Run("help and version", func(t *testing.T) {
-		for _, tc := range []struct{ flag, want string }{
-			{"--help", "gh preflight"},
-			{"--version", "gh-preflight "},
-		} {
-			code, out, _ := runCmd([]string{tc.flag})
-			if code != domain.ExitOK {
-				t.Fatalf("%s exit = %d", tc.flag, code)
-			}
-			if !strings.Contains(out, tc.want) {
-				t.Fatalf("unexpected %s output: %s", tc.flag, out)
-			}
-		}
-	})
-
-	t.Run("describe on clean repo", func(t *testing.T) {
-		code, out, errOut := runCmd([]string{"describe", "--repo", tmp, "--json"})
-		if code != domain.ExitOK {
-			t.Fatalf("describe exit = %d stderr=%s", code, errOut)
-		}
-		if !strings.Contains(out, `"schemaVersion": "gh-preflight.v1"`) {
-			t.Fatalf("unexpected describe output: %s", out)
-		}
-		assertStaticAnalysisProviders(t, out)
-	})
-
-	t.Run("pr validation via root router", func(t *testing.T) {
-		code, out, errOut := runCmd([]string{"pr", "--repo", tmp, "--title", "feat: demo", "--body", "Closes #1"})
-		if code != domain.ExitOK {
-			t.Fatalf("pr exit = %d stdout=%s stderr=%s", code, out, errOut)
-		}
-	})
-
-	t.Run("unknown command exits 2", func(t *testing.T) {
-		code, _, _ := runCmd([]string{"unknown-cmd"})
-		if code != domain.ExitConfigError {
-			t.Fatalf("unknown exit = %d, want %d", code, domain.ExitConfigError)
-		}
-	})
-
-	t.Run("issue and dispatch help via root router", func(t *testing.T) {
-		for _, command := range []string{"issue", "dispatch", "peers"} {
-			code, out, errOut := runCmd([]string{command, "--help"})
-			if code != domain.ExitOK {
-				t.Fatalf("%s --help exit = %d stderr=%s", command, code, errOut)
-			}
-			if !strings.Contains(out, "gh preflight "+command) {
-				t.Fatalf("unexpected %s help: %s", command, out)
-			}
-		}
-	})
-
-	t.Run("root -C flag changes working directory for describe, pr scaffold, and rejects invalid dir", func(t *testing.T) {
-		testRootWorkDir(t, tmp, runCmd)
-	})
-
-	testRootEnvironment(t, tmp, isolatedEnv)
 }
 
-func testRootEnvironment(t *testing.T, tmp string, isolatedEnv func(map[string]string) func(string) string) {
-	t.Helper()
-	t.Run("GH_PREFLIGHT_TRUST_REPO_PROVIDERS env honored consistently in describe", func(t *testing.T) {
-		repoDir := t.TempDir()
-		preflight := `{"schemaVersion":"preflight.provider.v1","providers":[{"id":"repo-demo","command":["true"],"matchGlobs":["**/*"]}]}`
-		if err := os.WriteFile(filepath.Join(repoDir, ".preflight.json"), []byte(preflight), 0o600); err != nil {
-			t.Fatal(err)
+func TestDescribeListsTheStaticAnalysisProviders(t *testing.T) {
+	tmp := t.TempDir()
+	got := runRoot(t, tmp, nil, "describe", "--repo", tmp, "--json")
+	for _, id := range []string{"yamllint", "tombi", "json-syntax", "hadolint"} {
+		if !strings.Contains(got.stdout, `"id": "`+id+`"`) {
+			t.Errorf("describe missing built-in %s", id)
 		}
-
-		var outUntrusted, errUntrusted bytes.Buffer
-		code := run(context.Background(), []string{"describe", "--repo", repoDir, "--json"}, cliEnv{
-			workDir:   repoDir,
-			stdin:     strings.NewReader(""),
-			stdout:    &outUntrusted,
-			stderr:    &errUntrusted,
-			envLookup: isolatedEnv(nil),
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("describe untrusted exit=%d stderr=%s", code, errUntrusted.String())
-		}
-		if !strings.Contains(outUntrusted.String(), `"trusted": false`) {
-			t.Fatalf("expected repo-demo trusted=false without env var:\n%s", outUntrusted.String())
-		}
-
-		var outTrusted, errTrusted bytes.Buffer
-		code = run(context.Background(), []string{"describe", "--repo", repoDir, "--json"}, cliEnv{
-			workDir:   repoDir,
-			stdin:     strings.NewReader(""),
-			stdout:    &outTrusted,
-			stderr:    &errTrusted,
-			envLookup: isolatedEnv(map[string]string{"GH_PREFLIGHT_TRUST_REPO_PROVIDERS": "1"}),
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("describe trusted exit=%d stderr=%s", code, errTrusted.String())
-		}
-		if strings.Contains(outTrusted.String(), `"trusted": false`) {
-			t.Fatalf("expected repo-demo trusted=true with GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1:\n%s", outTrusted.String())
-		}
-	})
-
-	t.Run("GH_PREFLIGHT_JOBS env wired through root router and overridden by --jobs", func(t *testing.T) {
-		var outBad, errBad bytes.Buffer
-		code := run(context.Background(), []string{"check", "--repo", tmp}, cliEnv{
-			workDir:   tmp,
-			stdin:     strings.NewReader(""),
-			stdout:    &outBad,
-			stderr:    &errBad,
-			envLookup: isolatedEnv(map[string]string{"GH_PREFLIGHT_JOBS": "invalid"}),
-		})
-		if code != domain.ExitConfigError {
-			t.Fatalf("check with invalid GH_PREFLIGHT_JOBS exit=%d, want %d; stderr=%s", code, domain.ExitConfigError, errBad.String())
-		}
-		if !strings.Contains(errBad.String(), "GH_PREFLIGHT_JOBS") {
-			t.Fatalf("expected GH_PREFLIGHT_JOBS in stderr, got: %s", errBad.String())
-		}
-
-		var outOverride, errOverride bytes.Buffer
-		code = run(context.Background(), []string{"check", "--repo", tmp, "--jobs", "2"}, cliEnv{
-			workDir:   tmp,
-			stdin:     strings.NewReader(""),
-			stdout:    &outOverride,
-			stderr:    &errOverride,
-			envLookup: isolatedEnv(map[string]string{"GH_PREFLIGHT_JOBS": "invalid"}),
-		})
-		if strings.Contains(errOverride.String(), "GH_PREFLIGHT_JOBS") || strings.Contains(errOverride.String(), "--jobs") {
-			t.Fatalf("expected explicit --jobs 2 to override GH_PREFLIGHT_JOBS, got exit=%d stderr=%s", code, errOverride.String())
-		}
-	})
+	}
 }
 
-func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, string, string)) {
-	t.Helper()
+func TestRepositoryProvidersAreTrustedByEnvironment(t *testing.T) {
+	repoDir := t.TempDir()
+	preflight := `{"schemaVersion":"preflight.provider.v1","providers":[{"id":"repo-demo","command":["true"],"matchGlobs":["**/*"]}]}`
+	if err := os.WriteFile(filepath.Join(repoDir, ".preflight.json"), []byte(preflight), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := runRoot(t, repoDir, nil, "describe", "--repo", repoDir, "--json")
+	if got.code != domain.ExitOK || !strings.Contains(got.stdout, `"trusted": false`) {
+		t.Fatalf("got %+v, want repo-demo with trusted=false", got)
+	}
+	got = runRoot(t, repoDir, map[string]string{"GH_PREFLIGHT_TRUST_REPO_PROVIDERS": "1"}, "describe", "--repo", repoDir, "--json")
+	if got.code != domain.ExitOK || !strings.Contains(got.stdout, "repo-demo") || strings.Contains(got.stdout, `"trusted": false`) {
+		t.Fatalf("got %+v, want repo-demo with trusted=true", got)
+	}
+}
+
+func TestJobsFlagOverridesTheEnvironment(t *testing.T) {
+	tmp := t.TempDir()
+	invalidJobs := map[string]string{"GH_PREFLIGHT_JOBS": "invalid"}
+
+	got := runRoot(t, tmp, invalidJobs, "check", "--repo", tmp)
+	if got.code != domain.ExitConfigError || !strings.Contains(got.stderr, "GH_PREFLIGHT_JOBS") {
+		t.Fatalf("got %+v, want a refusal that names GH_PREFLIGHT_JOBS", got)
+	}
+	got = runRoot(t, tmp, invalidJobs, "check", "--repo", tmp, "--jobs", "2")
+	if strings.Contains(got.stderr, "GH_PREFLIGHT_JOBS") || strings.Contains(got.stderr, "--jobs") {
+		t.Fatalf("got %+v, want --jobs 2 to override GH_PREFLIGHT_JOBS", got)
+	}
+}
+
+func TestRootWorkDirFlag(t *testing.T) {
+	tmp := t.TempDir()
 	wt := filepath.Join(tmp, "nested", "worktree")
 	if err := os.MkdirAll(filepath.Join(wt, ".github"), 0o755); err != nil {
 		t.Fatal(err)
@@ -177,34 +112,17 @@ func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, strin
 		t.Fatal(err)
 	}
 
-	code, out, errOut := runCmd([]string{"-C", "nested", "-C=worktree", "describe", "--json"})
-	if code != domain.ExitOK {
-		t.Fatalf("-C describe exit = %d stderr=%s", code, errOut)
+	got := runRoot(t, tmp, nil, "-C", "nested", "-C=worktree", "describe", "--json")
+	if got.code != domain.ExitOK || !strings.Contains(got.stdout, `"Fix"`) || !strings.Contains(got.stdout, `"Related"`) {
+		t.Fatalf("got %+v, want the sections of the worktree template", got)
 	}
-	if !strings.Contains(out, `"Fix"`) || !strings.Contains(out, `"Related"`) {
-		t.Fatalf("expected worktree template sections in describe output:\n%s", out)
+	got = runRoot(t, tmp, nil, "-C"+wt, "pr", "scaffold")
+	if got.code != domain.ExitOK || !strings.Contains(got.stdout, "## Fix") || !strings.Contains(got.stdout, "## Related") {
+		t.Fatalf("got %+v, want the sections of the worktree template", got)
 	}
-
-	code, out, errOut = runCmd([]string{"-C" + wt, "pr", "scaffold"})
-	if code != domain.ExitOK {
-		t.Fatalf("-C pr scaffold exit = %d stderr=%s", code, errOut)
-	}
-	if !strings.Contains(out, "## Fix") || !strings.Contains(out, "## Related") {
-		t.Fatalf("expected scaffold sections, got:\n%s", out)
-	}
-
-	code, _, errOut = runCmd([]string{"-C", filepath.Join(tmp, "does-not-exist"), "describe"})
-	if code != domain.ExitConfigError {
-		t.Fatalf("invalid -C exit = %d, want %d (stderr=%s)", code, domain.ExitConfigError, errOut)
-	}
-}
-
-func assertStaticAnalysisProviders(t *testing.T, output string) {
-	t.Helper()
-	for _, id := range []string{"yamllint", "tombi", "json-syntax", "hadolint"} {
-		if !strings.Contains(output, `"id": "`+id+`"`) {
-			t.Errorf("describe missing built-in %s", id)
-		}
+	got = runRoot(t, tmp, nil, "-C", filepath.Join(tmp, "does-not-exist"), "describe")
+	if got.code != domain.ExitConfigError {
+		t.Fatalf("got %+v, want exit code %d", got, domain.ExitConfigError)
 	}
 }
 

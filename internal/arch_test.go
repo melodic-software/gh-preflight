@@ -7,8 +7,10 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,64 +38,58 @@ func readModulePath(t *testing.T) string {
 	return ""
 }
 
-func TestHexagonalAndVerticalSliceBoundaries(t *testing.T) {
-	modulePath := readModulePath(t)
-	internalPrefix := modulePath + "/internal/"
+type goFile struct {
+	path   string
+	syntax *ast.File
+}
 
-	fset := token.NewFileSet()
-	seenLayers := map[string]int{
-		"domain":   0,
-		"app":      0,
-		"slices":   0,
-		"adapters": 0,
+func (f goFile) isTest() bool { return strings.HasSuffix(f.path, "_test.go") }
+
+func (f goFile) imports(t *testing.T) []string {
+	t.Helper()
+	imports := make([]string, len(f.syntax.Imports))
+	for i, spec := range f.syntax.Imports {
+		imported, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatalf("unquote import in %s: %v", f.path, err)
+		}
+		imports[i] = imported
 	}
+	return imports
+}
 
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+func parseGoFiles(t *testing.T, fset *token.FileSet, dir string, mode parser.Mode) []goFile {
+	t.Helper()
+	var files []goFile
+	err := filepath.WalkDir(filepath.Join("..", filepath.FromSlash(dir)), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".go" {
+			return err
 		}
-		if d.IsDir() {
-			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-
-		relDir := filepath.ToSlash(filepath.Dir(path))
-		if relDir == "." {
-			return nil
-		}
-		parts := strings.Split(relDir, "/")
-		layer := parts[0]
-		if _, tracked := seenLayers[layer]; tracked {
-			seenLayers[layer]++
-		}
-
-		parsed, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
-		if parseErr != nil {
-			t.Errorf("parse %s: %v", path, parseErr)
-			return nil
-		}
-
-		for _, impSpec := range parsed.Imports {
-			imp, unquoteErr := strconv.Unquote(impSpec.Path.Value)
-			if unquoteErr != nil {
-				t.Errorf("unquote import in %s: %v", path, unquoteErr)
-				continue
-			}
-
-			checkLayerImport(t, internalPrefix, parts, path, imp)
-		}
-
-		return nil
+		syntax, err := parser.ParseFile(fset, path, nil, mode)
+		files = append(files, goFile{strings.TrimPrefix(filepath.ToSlash(path), "../"), syntax})
+		return err
 	})
 	if err != nil {
-		t.Fatalf("walk internal/: %v", err)
+		t.Fatalf("read the Go files of %s: %v", dir, err)
 	}
+	return files
+}
 
-	for layer, count := range seenLayers {
-		if count == 0 {
+func TestHexagonalAndVerticalSliceBoundaries(t *testing.T) {
+	internalPrefix := readModulePath(t) + "/internal/"
+	filesPerLayer := map[string]int{}
+	for _, file := range parseGoFiles(t, token.NewFileSet(), "internal", parser.ImportsOnly) {
+		if file.isTest() {
+			continue
+		}
+		parts := strings.Split(path.Dir(strings.TrimPrefix(file.path, "internal/")), "/")
+		filesPerLayer[parts[0]]++
+		for _, imported := range file.imports(t) {
+			checkLayerImport(t, internalPrefix, parts, file.path, imported)
+		}
+	}
+	for _, layer := range []string{"domain", "app", "slices", "adapters"} {
+		if filesPerLayer[layer] == 0 {
 			t.Errorf("expected at least one production Go file in internal/%s, found 0", layer)
 		}
 	}
@@ -186,54 +182,48 @@ func checkTextForHardcoding(text string, hostingOrg string) (string, string, boo
 }
 
 func findHardcodingViolations(fset *token.FileSet, displayPath string, parsed *ast.File, hostingOrg string) []hardcodingViolation {
-	importPaths := make(map[*ast.BasicLit]struct{}, len(parsed.Imports))
-	for _, imp := range parsed.Imports {
-		importPaths[imp.Path] = struct{}{}
-	}
-
 	var violations []hardcodingViolation
-	add := func(pos token.Pos, tok string, category string) {
-		violations = append(violations, hardcodingViolation{
-			file:     displayPath,
-			line:     fset.Position(pos).Line,
-			token:    tok,
-			category: category,
-		})
+	check := func(pos token.Pos, text string) {
+		if tok, category, bad := checkTextForHardcoding(text, hostingOrg); bad {
+			violations = append(violations, hardcodingViolation{
+				file:     displayPath,
+				line:     fset.Position(pos).Line,
+				token:    tok,
+				category: category,
+			})
+		}
 	}
 
 	ast.Inspect(parsed, func(n ast.Node) bool {
 		switch node := n.(type) {
+		case *ast.ImportSpec:
+			if node.Name != nil {
+				check(node.Pos(), node.Name.Name)
+			}
+			return false
 		case *ast.BasicLit:
-			if node.Kind != token.STRING {
-				return true
-			}
-			if _, isImport := importPaths[node]; isImport {
-				return true
-			}
-			val, err := strconv.Unquote(node.Value)
-			if err != nil {
-				val = node.Value
-			}
-			if tok, cat, bad := checkTextForHardcoding(val, hostingOrg); bad {
-				add(node.Pos(), tok, cat)
-			}
+			check(node.Pos(), literalText(node))
 		case *ast.Ident:
-			if tok, cat, bad := checkTextForHardcoding(node.Name, hostingOrg); bad {
-				add(node.Pos(), tok, cat)
-			}
+			check(node.Pos(), node.Name)
 		}
 		return true
 	})
-
-	for _, cg := range parsed.Comments {
-		for _, c := range cg.List {
-			if tok, cat, bad := checkTextForHardcoding(c.Text, hostingOrg); bad {
-				add(c.Pos(), tok, cat)
-			}
+	for _, group := range parsed.Comments {
+		for _, comment := range group.List {
+			check(comment.Pos(), comment.Text)
 		}
 	}
-
 	return violations
+}
+
+func literalText(literal *ast.BasicLit) string {
+	if literal.Kind != token.STRING {
+		return ""
+	}
+	if text, err := strconv.Unquote(literal.Value); err == nil {
+		return text
+	}
+	return literal.Value
 }
 
 func formatHardcodingViolation(v hardcodingViolation) string {
@@ -251,50 +241,20 @@ func TestNoVendorOrMachineHardcoding(t *testing.T) {
 	}
 
 	fset := token.NewFileSet()
-	roots := []struct {
-		dir    string
-		prefix string
-	}{
-		{dir: filepath.Join("..", "cmd"), prefix: "cmd"},
-		{dir: ".", prefix: "internal"},
-	}
-
-	checkedFiles := 0
-	for _, root := range roots {
-		err := filepath.WalkDir(root.dir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") {
-				return nil
-			}
-			rel, relErr := filepath.Rel(root.dir, path)
-			if relErr != nil {
-				return relErr
-			}
-			displayPath := filepath.ToSlash(filepath.Join(root.prefix, rel))
-			if displayPath == "internal/arch_test.go" {
-				return nil
-			}
-			checkedFiles++
-
-			parsed, parseErr := parser.ParseFile(fset, path, nil, parser.ParseComments)
-			if parseErr != nil {
-				t.Errorf("parse %s: %v", displayPath, parseErr)
-				return nil
-			}
-			for _, v := range findHardcodingViolations(fset, displayPath, parsed, hostingOrg) {
-				t.Error(formatHardcodingViolation(v))
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", root.dir, err)
-		}
-	}
-
-	if checkedFiles == 0 {
+	files := slices.Concat(
+		parseGoFiles(t, fset, "cmd", parser.ParseComments),
+		parseGoFiles(t, fset, "internal", parser.ParseComments),
+	)
+	if len(files) == 0 {
 		t.Fatal("expected to inspect at least one Go file under cmd/ or internal/")
+	}
+	for _, file := range files {
+		if file.path == "internal/arch_test.go" {
+			continue
+		}
+		for _, violation := range findHardcodingViolations(fset, file.path, file.syntax, hostingOrg) {
+			t.Error(formatHardcodingViolation(violation))
+		}
 	}
 }
 
@@ -320,42 +280,18 @@ func TestScanGoFileForHardcodingCatchesViolations(t *testing.T) {
 }
 
 func TestCmdCompositionRootThin(t *testing.T) {
-	forbidden := map[string]bool{
-		"os/exec":       true,
-		"net/http":      true,
-		"encoding/json": true,
-		"path/filepath": true,
-	}
-	fset := token.NewFileSet()
-	cmdDir := filepath.Join("..", "cmd", "gh-preflight")
+	forbidden := []string{"os/exec", "net/http", "encoding/json", "path/filepath"}
 	checked := 0
-	err := filepath.WalkDir(cmdDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
-			return nil
+	for _, file := range parseGoFiles(t, token.NewFileSet(), "cmd/gh-preflight", parser.ImportsOnly) {
+		if file.isTest() {
+			continue
 		}
 		checked++
-		parsed, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
-		if parseErr != nil {
-			t.Errorf("parse %s: %v", path, parseErr)
-			return nil
-		}
-		for _, impSpec := range parsed.Imports {
-			imp, unquoteErr := strconv.Unquote(impSpec.Path.Value)
-			if unquoteErr != nil {
-				t.Errorf("unquote import in %s: %v", path, unquoteErr)
-				continue
-			}
-			if forbidden[imp] {
-				t.Errorf("boundary violation: cmd/gh-preflight/%s must stay a thin composition root and not import %q. Fix: move I/O, process execution, or parsing behind internal/adapters/* or internal/slices/*.", d.Name(), imp)
+		for _, imported := range file.imports(t) {
+			if slices.Contains(forbidden, imported) {
+				t.Errorf("boundary violation: %s must stay a thin composition root and not import %q. Fix: move I/O, process execution, or parsing behind internal/adapters/* or internal/slices/*.", file.path, imported)
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk %s: %v", cmdDir, err)
 	}
 	if checked == 0 {
 		t.Fatal("expected at least one production Go file in cmd/gh-preflight")
