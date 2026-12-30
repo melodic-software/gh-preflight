@@ -11,14 +11,7 @@ workflows:
     '.github/workflows/maintenance-scan-codeql.yml': []
     '.github/workflows/on-ad-hoc-agent.yml': []
     '.github/workflows/on-automation-event.yml': []
-    '.github/workflows/on-command-label.yml': []
-    '.github/workflows/on-gardening-schedule.yml': []
-    '.github/workflows/on-issue-triage.yml': []
     '.github/workflows/on-pull-request-review.yml': []
-    '.github/workflows/on-pull-request-unblock.yml': []
-    '.github/workflows/on-red-main-recovery.yml': []
-    '.github/workflows/on-work-admission.yml': []
-    '.github/workflows/on-work-implement.yml': []
     '.github/workflows/pr-check-contract.yml':
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/pr-require-checks.yml':
@@ -69,6 +62,6 @@ dependencies:
         repo_id: 232539879
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-9f069a38679ddb664fea38ff937600ac95012b0f'
+        commit: 'sha1-293d237330e4512ee56d728da0726a000ae2cc90'
         owner_id: 58273638
         repo_id: 1277198087
