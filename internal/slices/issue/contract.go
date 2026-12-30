@@ -2,6 +2,7 @@ package issue
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -61,6 +62,9 @@ func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 		return domain.IssueBodyContract{}, fmt.Errorf("issue body contract %q is missing a non-empty \"types\" map", path)
 	}
 	if err := resolveSections(&contract); err != nil {
+		return domain.IssueBodyContract{}, fmt.Errorf("issue body contract %q: %w", path, err)
+	}
+	if _, err := buildIssueTypeIndex(contract); err != nil {
 		return domain.IssueBodyContract{}, fmt.Errorf("issue body contract %q: %w", path, err)
 	}
 	return contract, nil
@@ -198,9 +202,9 @@ func ValidateIssue(
 	body string,
 	contract domain.IssueBodyContract,
 ) ([]domain.Diagnostic, error) {
-	typeSpec, ok := lookupIssueType(contract, issueType)
-	if !ok {
-		return nil, fmt.Errorf("unknown issue type %q; expected one of: %s", issueType, strings.Join(sortedIssueTypes(contract), ", "))
+	canonicalType, typeSpec, err := lookupIssueType(contract, issueType)
+	if err != nil {
+		return nil, err
 	}
 
 	var diags []domain.Diagnostic
@@ -233,7 +237,7 @@ func ValidateIssue(
 					CheckID:     CheckID,
 					Rule:        RuleSectionMissing,
 					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf(`Missing required "## %s" section for issue type %q.`, field.Heading, issueType),
+					Message:     fmt.Sprintf(`Missing required "## %s" section for issue type %q.`, field.Heading, canonicalType),
 					Remediation: fmt.Sprintf(`Add a non-empty "## %s" section.`, field.Heading),
 				})
 			} else {
@@ -241,7 +245,7 @@ func ValidateIssue(
 					CheckID:     CheckID,
 					Rule:        RuleSectionEmpty,
 					Severity:    domain.SeverityError,
-					Message:     fmt.Sprintf(`Required "## %s" section is empty for issue type %q.`, field.Heading, issueType),
+					Message:     fmt.Sprintf(`Required "## %s" section is empty for issue type %q.`, field.Heading, canonicalType),
 					Remediation: fmt.Sprintf(`Populate "## %s" with concrete content (not %q).`, field.Heading, emptyAnswer),
 				})
 			}
@@ -667,9 +671,44 @@ func containsExactOption(options []string, value string) bool {
 	return false
 }
 
-func lookupIssueType(contract domain.IssueBodyContract, issueType string) (domain.IssueTypeSpec, bool) {
-	spec, ok := contract.Types[issueType]
-	return spec, ok
+var errUnknownIssueType = errors.New("unknown issue type")
+
+func normalizeIssueTypeToken(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
+func buildIssueTypeIndex(contract domain.IssueBodyContract) (map[string]string, error) {
+	index := make(map[string]string, len(contract.Types)*3)
+	for _, key := range sortedIssueTypes(contract) {
+		if strings.TrimSpace(key) == "" {
+			return nil, errors.New("issue type key must not be empty")
+		}
+		spec := contract.Types[key]
+		for _, candidate := range []string{key, spec.Name, spec.NativeType} {
+			trimmed := strings.TrimSpace(candidate)
+			if trimmed == "" {
+				continue
+			}
+			folded := normalizeIssueTypeToken(trimmed)
+			if existing, exists := index[folded]; exists && existing != key {
+				return nil, fmt.Errorf("ambiguous issue type %q: matches both %q and %q", trimmed, existing, key)
+			}
+			index[folded] = key
+		}
+	}
+	return index, nil
+}
+
+func lookupIssueType(contract domain.IssueBodyContract, issueType string) (string, domain.IssueTypeSpec, error) {
+	index, err := buildIssueTypeIndex(contract)
+	if err != nil {
+		return "", domain.IssueTypeSpec{}, err
+	}
+	canonicalKey, ok := index[normalizeIssueTypeToken(issueType)]
+	if !ok {
+		return "", domain.IssueTypeSpec{}, fmt.Errorf("%w %q; expected one of: %s", errUnknownIssueType, issueType, strings.Join(sortedIssueTypes(contract), ", "))
+	}
+	return canonicalKey, contract.Types[canonicalKey], nil
 }
 
 func sortedIssueTypes(contract domain.IssueBodyContract) []string {
