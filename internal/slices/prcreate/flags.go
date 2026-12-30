@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-// ParsedCreateFlags captures the flags parsed from a `gh pr create` invocation
-// alongside the exact argument list to forward to `gh pr create`.
 type ParsedCreateFlags struct {
 	Title              string
 	TitleSet           bool
@@ -108,8 +106,6 @@ func init() {
 	}
 }
 
-// ParseCreateFlags parses `gh pr create` flags natively without losing any
-// flag ordering or unknown passthrough flags.
 func ParseCreateFlags(args []string) (ParsedCreateFlags, error) {
 	parsed := ParsedCreateFlags{
 		BodyFileArgIndex: -1,
@@ -271,7 +267,6 @@ func parseShortCreateFlags(p *ParsedCreateFlags, args []string, idx int) (int, e
 	return idx, nil
 }
 
-// RewriteBodyFile replaces the body-file argument in ForwardArgs with newPath.
 func (p *ParsedCreateFlags) RewriteBodyFile(newPath string) {
 	if p.BodyFileArgIndex < 0 || p.BodyFileArgIndex >= len(p.ForwardArgs) {
 		return

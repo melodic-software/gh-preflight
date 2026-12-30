@@ -318,7 +318,6 @@ func TestDispatchRemoteTargetWithBindingsDryRunAndLive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// User config binds alias "audit" -> workflow "worker.yml" + capability "task-worker" with zero Go hardcoding.
 	userCfgPath := filepath.Join(userDir, "config.json")
 	userCfg := `{
   "dispatchBindings": {
@@ -380,7 +379,6 @@ func TestDispatchRemoteTargetWithBindingsDryRunAndLive(t *testing.T) {
 		"--json",
 	}
 
-	// Dry run.
 	var stdout, stderr bytes.Buffer
 	code := dispatch.RunCLI(context.Background(), append(append([]string(nil), commonArgs...), "--dry-run"), dispatch.CommandDeps{
 		Describer:       loader,
@@ -400,7 +398,6 @@ func TestDispatchRemoteTargetWithBindingsDryRunAndLive(t *testing.T) {
 		t.Fatalf("dry-run must not call DispatchWorkflow")
 	}
 
-	// Live dispatch.
 	stdout.Reset()
 	stderr.Reset()
 	code = dispatch.RunCLI(context.Background(), commonArgs, dispatch.CommandDeps{
@@ -565,7 +562,6 @@ func TestDispatchExplicitRefWithoutRepoReadsRemotelyAndPreservesHost(t *testing.
 	if err := os.MkdirAll(filepath.Join(localDir, ".github", "workflows"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Local checkout has capability ENABLED, whereas remote ref release/v2 has it DISABLED.
 	localAuto := `{"schemaVersion":1,"capabilities":{"task-worker":{"enabled":true,"allowedEffects":["read-only"]}}}`
 	if err := os.WriteFile(filepath.Join(localDir, "automation.json"), []byte(localAuto), 0o600); err != nil {
 		t.Fatal(err)

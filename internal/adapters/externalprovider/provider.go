@@ -35,14 +35,12 @@ type wireResponse struct {
 	Diagnostics   []domain.Diagnostic `json:"diagnostics"`
 }
 
-// Provider adapts a declarative preflight.provider.v1 command to domain.CheckProvider.
 type Provider struct {
 	spec         domain.ExternalProviderSpec
 	trusted      bool
 	trustMessage string
 }
 
-// New constructs a trust-evaluated external provider adapter for a specific RepoContext.
 func New(spec domain.ExternalProviderSpec, repoCtx domain.RepoContext) *Provider {
 	trusted, reason := evaluateTrust(spec, repoCtx)
 	return &Provider{
@@ -52,7 +50,6 @@ func New(spec domain.ExternalProviderSpec, repoCtx domain.RepoContext) *Provider
 	}
 }
 
-// Descriptor describes this external provider, including its trust state.
 func (p *Provider) Descriptor() domain.ProviderDescriptor {
 	commands := p.spec.Commands
 	if len(commands) == 0 {
@@ -77,7 +74,6 @@ func (p *Provider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters candidate repo-relative paths against the provider's matchGlobs.
 func (p *Provider) MatchFiles(files []string) []string {
 	if len(p.spec.MatchGlobs) == 0 {
 		out := make([]string, len(files))
@@ -87,8 +83,6 @@ func (p *Provider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, p.spec.MatchGlobs)
 }
 
-// Probe verifies command availability for trusted providers; untrusted providers
-// remain runnable so Run emits a fail-closed diagnostic without spawning any command.
 func (p *Provider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if !p.trusted {
 		return domain.CapabilityProbe{Available: true}
@@ -112,7 +106,6 @@ func (p *Provider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.C
 	return domain.CapabilityProbe{Available: true}
 }
 
-// Run executes the external provider if trusted, or fails closed without executing if untrusted.
 func (p *Provider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	if !p.trusted {
 		return []domain.Diagnostic{

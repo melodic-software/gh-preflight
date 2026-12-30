@@ -328,7 +328,6 @@ func TestIssueCreateDryRunAndLiveExecution(t *testing.T) {
 
 	validBody := "## Context\n\nNeed atomic validation.\n\n## Acceptance criteria\n\n- [ ] Unit tests pass\n"
 
-	// Dry-run must not mutate store.
 	var stdout, stderr bytes.Buffer
 	code := issue.RunCLI(context.Background(), []string{
 		"create", "-R", "acme/widget", "--contract", contractPath,
@@ -354,7 +353,6 @@ func TestIssueCreateDryRunAndLiveExecution(t *testing.T) {
 		t.Fatalf("dry-run must not call CreateIssue")
 	}
 
-	// Live create executes all ports in order.
 	stdout.Reset()
 	stderr.Reset()
 	code = issue.RunCLI(context.Background(), []string{
@@ -416,7 +414,6 @@ func TestIssueTreeTopologicalOrderAndExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Intentionally list child BEFORE parent and blocked BEFORE blocker to prove topological sort.
 	planYAML := `items:
   - id: child-b
     type: task
@@ -491,12 +488,10 @@ func TestIssueTreeTopologicalOrderAndExecution(t *testing.T) {
 	if rep.Items["epic-root"].Number != 101 || rep.Items["child-a"].Number != 102 || rep.Items["child-b"].Number != 103 {
 		t.Fatalf("unexpected Items map: %+v", rep.Items)
 	}
-	// Verify sub-issue links: child-a (10002) and child-b (10003) under epic-root (#101).
 	wantSubLinks := [][2]int64{{101, 10002}, {101, 10003}}
 	if !reflect.DeepEqual(store.subIssueLinks, wantSubLinks) {
 		t.Fatalf("subIssueLinks = %v, want %v", store.subIssueLinks, wantSubLinks)
 	}
-	// Verify blocked_by links on child-b (#103): child-a (10002) and external #42 (42000).
 	wantBlocked := [][2]int64{{103, 10002}, {103, 42000}}
 	if !reflect.DeepEqual(store.blockedByLinks, wantBlocked) {
 		t.Fatalf("blockedByLinks = %v, want %v", store.blockedByLinks, wantBlocked)
@@ -623,7 +618,6 @@ func TestIssueCreatePreservesExplicitHostAndPreflightsArtifactSupport(t *testing
 	}
 	validBody := "## Context\n\nDetails.\n\n## Acceptance criteria\n\n- [ ] Works\n"
 
-	// 1. Explicit enterprise host is preserved end-to-end.
 	store := newFakeStore()
 	store.orgFields = []domain.OrgIssueField{
 		{ID: 501, Name: "Priority", Options: []domain.OrgIssueFieldOption{{ID: 601, Name: "High"}}},
@@ -652,7 +646,6 @@ func TestIssueCreatePreservesExplicitHostAndPreflightsArtifactSupport(t *testing
 		t.Fatalf("expected ListOrgIssueFields(ghe.example, team), got (%q, %q)", store.lastOrgHost, store.lastOrgName)
 	}
 
-	// 2. Unsupported `gh issue artifact create` fails fast BEFORE creating any issue.
 	storeFail := newFakeStore()
 	storeFail.artifactSupportErr = errors.New("gh does not support issue artifact create")
 	stdout.Reset()
@@ -680,7 +673,6 @@ func TestIssueCreatePreservesExplicitHostAndPreflightsArtifactSupport(t *testing
 		t.Fatalf("expected %q in output:\n%s", issue.RuleArtifactUnsupported, stdout.String())
 	}
 
-	// 3. Same fail-fast check in `issue tree` prevents partial remote issues.
 	planYAML := `items:
   - id: root
     type: task

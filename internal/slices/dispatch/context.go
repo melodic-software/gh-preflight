@@ -13,7 +13,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// Shared dispatch input contract limits aligned with ci-workflows SSOT.
 const (
 	MaxContextRepos    = 5
 	MaxPrefetchURLs    = 10
@@ -208,7 +207,6 @@ func isVisibilityCompatible(targetMeta domain.RepositoryMetadata, siblingMeta do
 	case "public":
 		return siblingIsPublic
 	default:
-		// Fail closed on unknown caller visibility.
 		return false
 	}
 }

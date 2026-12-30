@@ -106,7 +106,6 @@ func testRootEnvironment(t *testing.T, tmp string, isolatedEnv func(map[string]s
 			t.Fatal(err)
 		}
 
-		// Without env var: repo-demo is untrusted.
 		var outUntrusted, errUntrusted bytes.Buffer
 		code := run(context.Background(), []string{"describe", "--repo", repoDir, "--json"}, cliEnv{
 			workDir:   repoDir,
@@ -122,7 +121,6 @@ func testRootEnvironment(t *testing.T, tmp string, isolatedEnv func(map[string]s
 			t.Fatalf("expected repo-demo trusted=false without env var:\n%s", outUntrusted.String())
 		}
 
-		// With GH_PREFLIGHT_TRUST_REPO_PROVIDERS=1: repo-demo is trusted.
 		var outTrusted, errTrusted bytes.Buffer
 		code = run(context.Background(), []string{"describe", "--repo", repoDir, "--json"}, cliEnv{
 			workDir:   repoDir,
@@ -155,7 +153,6 @@ func testRootEnvironment(t *testing.T, tmp string, isolatedEnv func(map[string]s
 			t.Fatalf("expected GH_PREFLIGHT_JOBS in stderr, got: %s", errBad.String())
 		}
 
-		// Explicit --jobs overrides invalid GH_PREFLIGHT_JOBS (passes flag/env validation).
 		var outOverride, errOverride bytes.Buffer
 		code = run(context.Background(), []string{"check", "--repo", tmp, "--jobs", "2"}, cliEnv{
 			workDir:   tmp,
@@ -180,7 +177,6 @@ func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, strin
 		t.Fatal(err)
 	}
 
-	// Chained -C (matching git -C semantics) with describe.
 	code, out, errOut := runCmd([]string{"-C", "nested", "-C=worktree", "describe", "--json"})
 	if code != domain.ExitOK {
 		t.Fatalf("-C describe exit = %d stderr=%s", code, errOut)
@@ -189,7 +185,6 @@ func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, strin
 		t.Fatalf("expected worktree template sections in describe output:\n%s", out)
 	}
 
-	// Attached -C<dir> with pr scaffold.
 	code, out, errOut = runCmd([]string{"-C" + wt, "pr", "scaffold"})
 	if code != domain.ExitOK {
 		t.Fatalf("-C pr scaffold exit = %d stderr=%s", code, errOut)
@@ -198,7 +193,6 @@ func testRootWorkDir(t *testing.T, tmp string, runCmd func([]string) (int, strin
 		t.Fatalf("expected scaffold sections, got:\n%s", out)
 	}
 
-	// Nonexistent -C directory fails fast with ExitConfigError.
 	code, _, errOut = runCmd([]string{"-C", filepath.Join(tmp, "does-not-exist"), "describe"})
 	if code != domain.ExitConfigError {
 		t.Fatalf("invalid -C exit = %d, want %d (stderr=%s)", code, domain.ExitConfigError, errOut)

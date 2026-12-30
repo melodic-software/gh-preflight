@@ -49,14 +49,12 @@ Validate a declarative YAML/JSON work-item tree (DAG acyclicity + every item's c
 then create issues, parent links, blocked-by edges, org issue fields, and artifacts in topological order.
 `
 
-// Renderer formats issue slice outputs for human or machine consumers.
 type Renderer interface {
 	RenderIssueValidate(w io.Writer, report domain.IssueValidateReport, asJSON bool) error
 	RenderIssueCreate(w io.Writer, report domain.IssueCreateReport, asJSON bool) error
 	RenderIssueTree(w io.Writer, report domain.IssueTreeReport, asJSON bool) error
 }
 
-// CommandDeps bundles the ports required by the `issue` vertical slice.
 type CommandDeps struct {
 	Describer    domain.ContractDescriber
 	SlugResolver domain.RepoSlugResolver
@@ -68,7 +66,6 @@ type CommandDeps struct {
 	WorkDir      string
 }
 
-// RunCLI dispatches `gh preflight issue <validate|create|tree>`.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	if len(args) == 0 {
 		_, _ = io.WriteString(deps.Stdout, issueUsageText)
@@ -373,12 +370,10 @@ type createInput struct {
 }
 
 func validateCreate(ctx context.Context, target issueTarget, report domain.IssueCreateReport, input createInput, store domain.WorkItemStore) ([]domain.IssueFieldValue, []domain.Diagnostic, error) {
-	// 1. Validate title & body against the issue-body contract (fail-fast).
 	diags, err := ValidateIssue(report.Type, report.Title, true, input.body, target.contract)
 	if err != nil {
 		return nil, nil, err
 	}
-	// 2. Validate artifact files exist locally and check gh artifact support before creating anything.
 	for _, art := range input.artifacts {
 		if _, statErr := os.Stat(art.Path); statErr != nil {
 			diags = append(diags, domain.Diagnostic{
@@ -403,7 +398,6 @@ func validateCreate(ctx context.Context, target issueTarget, report domain.Issue
 		}
 	}
 
-	// 3. Load and validate org issue fields if requested.
 	var resolvedFields []domain.IssueFieldValue
 	if len(input.fields) > 0 {
 		fieldDefs, defErr := loadOrgFieldDefs(ctx, target.repo, target.fieldsPath, report.DryRun, store)
@@ -496,7 +490,6 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	// 1. Validate DAG structure & topological order before anything else.
 	ordered, dagDiags := BuildTreePlan(plan)
 	fieldDefs, supportDiags, err := treeRequirements(ctx, plan, target, flags.dryRun, deps.Store)
 	if err != nil {
@@ -504,7 +497,6 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	// 3. Validate EVERY item against the issue-body contract, field schema, and artifact paths before creating anything.
 	preparedByID, itemDiags, err := prepareTree(plan, ordered, planBaseDir, target.contract, fieldDefs)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
@@ -551,7 +543,6 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 
 func treeRequirements(ctx context.Context, plan domain.IssueTreePlan, target issueTarget, dryRun bool, store domain.WorkItemStore) ([]domain.OrgIssueField, []domain.Diagnostic, error) {
 	var allDiags []domain.Diagnostic
-	// 2. Check if any item uses org fields or artifacts; preflight capabilities once up front.
 	anyFields := false
 	anyArtifacts := false
 	for _, item := range plan.Items {
@@ -608,7 +599,6 @@ func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir str
 	for _, id := range validationOrder(plan, ordered) {
 		planned, ok := ordered.Items[id]
 		if !ok {
-			// DAG failed; still validate raw item contract to batch all findings.
 			for _, raw := range plan.Items {
 				if strings.TrimSpace(raw.ID) == id {
 					planned = PlannedTreeItem{Item: raw}
@@ -644,7 +634,6 @@ func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir str
 		}
 		allDiags = append(allDiags, itemDiags...)
 
-		// Validate fields.
 		var resolvedFields []domain.IssueFieldValue
 		if len(item.Fields) > 0 {
 			reqKVs := sortedFieldKVs(item.Fields)
@@ -656,7 +645,6 @@ func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir str
 			allDiags = append(allDiags, fDiags...)
 		}
 
-		// Validate artifacts.
 		artifacts := sortedArtifacts(item.Artifacts, planBaseDir)
 		for _, art := range artifacts {
 			if _, statErr := os.Stat(art.Path); statErr != nil {
@@ -687,7 +675,6 @@ func createTree(ctx context.Context, report *domain.IssueTreeReport, preparedByI
 		return errors.New("work item store is not configured")
 	}
 	repoSlug := report.Repo
-	// 4. Execute creation in topological order.
 	links := treeLinker{
 		store:       store,
 		repo:        repoSlug,
@@ -834,17 +821,14 @@ func loadOrgFieldDefs(ctx context.Context, repoSlug string, fieldsContractPath s
 		}
 	}
 
-	// If dry-run, prefer local contract definitions without touching network.
 	if dryRun {
 		return contractDefs, nil
 	}
 
-	// If contract definitions already carry numeric field IDs for every field, no API lookup needed.
 	if len(contractDefs) > 0 && allHaveFieldIDs(contractDefs) {
 		return contractDefs, nil
 	}
 
-	// Otherwise resolve field IDs from GitHub org issue-fields endpoint.
 	if store != nil && repoSlug != "" {
 		host, org, _, ok := domain.SplitHostOwnerRepo(repoSlug)
 		if ok {

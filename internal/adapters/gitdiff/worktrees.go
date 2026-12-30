@@ -26,10 +26,6 @@ type porcelainWorktree struct {
 	Prunable bool
 }
 
-// InspectLocalWorktrees discovers all local linked worktrees for repoRoot via
-// `git worktree list --porcelain` (natively covering external worktree roots),
-// collects read-only branch/dirty/ahead/behind status for each worktree, and
-// computes local origin/HEAD freshness for repoRoot.
 func (d *GitChangeDetector) InspectLocalWorktrees(ctx context.Context, repoRoot string) ([]domain.WorkspaceEntry, *domain.FreshnessStatus, error) {
 	trimmedRoot := strings.TrimSpace(repoRoot)
 	if trimmedRoot == "" {

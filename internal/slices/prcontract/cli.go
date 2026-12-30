@@ -28,7 +28,6 @@ Flags:
   -h, --help            Show this help message
 `
 
-// CommandDeps bundles the ports required by the `pr` command.
 type CommandDeps struct {
 	Describer domain.ContractDescriber
 	Renderer  domain.DiagnosticRenderer
@@ -38,7 +37,6 @@ type CommandDeps struct {
 	WorkDir   string
 }
 
-// RunCLI executes the `gh preflight pr` vertical slice.
 func RunCLI(args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("pr", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

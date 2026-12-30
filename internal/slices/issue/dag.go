@@ -9,13 +9,11 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// ItemRef represents a reference to either another local plan item or an existing external issue number.
 type ItemRef struct {
 	LocalID        string
 	ExternalNumber int
 }
 
-// PlannedTreeItem holds one normalized plan item with parsed references.
 type PlannedTreeItem struct {
 	Item       domain.IssueTreeItem
 	Parent     *ItemRef
@@ -23,14 +21,11 @@ type PlannedTreeItem struct {
 	InputIndex int
 }
 
-// OrderedPlan is the validated, topologically sorted execution plan for `issue tree`.
 type OrderedPlan struct {
 	Order []string
 	Items map[string]PlannedTreeItem
 }
 
-// BuildTreePlan validates item IDs, parent & blocked_by references, acyclicity, and returns
-// a deterministic topological creation order (parents and blockers precede dependents).
 func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic) {
 	if len(plan.Items) == 0 {
 		return OrderedPlan{}, []domain.Diagnostic{
@@ -50,7 +45,6 @@ func BuildTreePlan(plan domain.IssueTreePlan) (OrderedPlan, []domain.Diagnostic)
 		return OrderedPlan{}, diags
 	}
 
-	// Pass 2: parse parent and blocked_by references and build dependency edges (dep -> dependent).
 	depsOf := make(map[string][]string, len(itemsByID))
 	dependents := make(map[string][]string, len(itemsByID))
 	inDegree := make(map[string]int, len(itemsByID))
@@ -83,7 +77,6 @@ func indexPlanItems(plan domain.IssueTreePlan) (map[string]PlannedTreeItem, []do
 	var diags []domain.Diagnostic
 	itemsByID := make(map[string]PlannedTreeItem, len(plan.Items))
 
-	// Pass 1: validate unique, non-empty IDs.
 	for idx, raw := range plan.Items {
 		id := strings.TrimSpace(raw.ID)
 		if id == "" {
@@ -186,7 +179,6 @@ func resolveDependencies(plan domain.IssueTreePlan, itemsByID map[string]Planned
 }
 
 func orderPlan(itemsByID map[string]PlannedTreeItem, inDegree map[string]int, dependents, depsOf map[string][]string) (OrderedPlan, []domain.Diagnostic) {
-	// Pass 3: deterministic Kahn's topological sort (tie-broken by original plan input order).
 	ready := make([]string, 0, len(itemsByID))
 	for id, deg := range inDegree {
 		if deg == 0 {

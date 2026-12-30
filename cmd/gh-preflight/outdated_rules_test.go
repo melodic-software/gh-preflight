@@ -170,11 +170,12 @@ func TestPassingCheckRefreshesTheRulesForTheNextOne(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		manifest, err := os.ReadFile(filepath.Join(fixture.checkout, "manifest.json"))
-		if err == nil && bytes.Contains(manifest, []byte("new finding")) {
+		fetchHead, fetchErr := os.ReadFile(filepath.Join(fixture.checkout, ".git", "FETCH_HEAD"))
+		if err == nil && bytes.Contains(manifest, []byte("new finding")) && fetchErr == nil && len(bytes.TrimSpace(fetchHead)) > 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the background refresh did not bring the new rules: %s", manifest)
+			t.Fatalf("the background refresh did not finish: manifest=%s (err=%v) FETCH_HEAD=%q (err=%v)", manifest, err, fetchHead, fetchErr)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

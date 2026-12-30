@@ -2,7 +2,6 @@ package domain
 
 import "sort"
 
-// Exit codes used across all CLI subcommands.
 const (
 	ExitOK          = 0
 	ExitFindings    = 1
@@ -10,13 +9,10 @@ const (
 	ExitUnverified  = 3
 )
 
-// SchemaVersionExternalProvider is the wire protocol version for external providers.
 const SchemaVersionExternalProvider = "preflight.provider.v1"
 
-// SchemaVersionOutput is the JSON output schema version for gh-preflight responses.
 const SchemaVersionOutput = "gh-preflight.v1"
 
-// Severity classifies a diagnostic finding.
 type Severity string
 
 const (
@@ -25,7 +21,6 @@ const (
 	SeverityInfo    Severity = "info"
 )
 
-// CheckStatus describes the execution outcome of a single check provider.
 type CheckStatus string
 
 const (
@@ -35,7 +30,6 @@ const (
 	StatusUnverified CheckStatus = "unverified"
 )
 
-// Profile selects the cost/depth tier of checks to run.
 type Profile string
 
 const (
@@ -43,7 +37,6 @@ const (
 	ProfileFull Profile = "full"
 )
 
-// ParseProfile validates and normalizes a profile flag value.
 func ParseProfile(raw string) (Profile, bool) {
 	switch Profile(raw) {
 	case ProfileFast:
@@ -55,17 +48,12 @@ func ParseProfile(raw string) (Profile, bool) {
 	}
 }
 
-// CapabilityReasonUnavailable starts the reason of a check that did not run because its tool is absent.
 const CapabilityReasonUnavailable = "capability-unavailable"
 
-// RuleLatencyBudgetExceeded is emitted as an advisory warning when total check wall time exceeds budget.
 const RuleLatencyBudgetExceeded = "latency-budget-exceeded"
 
-// RuleUntrustedDisabledCheck is emitted when an untrusted repo-local .preflight.json
-// attempts to disable a user-config or env-registered external provider.
 const RuleUntrustedDisabledCheck = "untrusted-disabled-check"
 
-// CapabilityUnavailableError signals during Run that a runtime dependency is absent.
 type CapabilityUnavailableError struct {
 	Reason      string
 	Remediation string
@@ -84,7 +72,6 @@ func (e *UnverifiedError) Error() string {
 	return e.Reason
 }
 
-// Diagnostic is an immutable normalized finding produced by any built-in or external check.
 type Diagnostic struct {
 	CheckID     string   `json:"checkId"`
 	Rule        string   `json:"rule,omitempty"`
@@ -96,16 +83,12 @@ type Diagnostic struct {
 	Remediation string   `json:"remediation,omitempty"`
 }
 
-// CapabilityProbe reports whether a check provider can execute in the current environment.
 type CapabilityProbe struct {
 	Available   bool   `json:"available"`
 	Reason      string `json:"reason,omitempty"`
 	Remediation string `json:"remediation,omitempty"`
 }
 
-// ProviderDescriptor summarizes a registered check provider for `describe` and dispatching.
-// Commands names the CLI subcommands the provider participates in (e.g. "describe", "check");
-// Surfaces names the repository concern areas the provider inspects (e.g. "workflows", "code", "docs").
 type ProviderDescriptor struct {
 	ID         string    `json:"id"`
 	Summary    string    `json:"summary"`
@@ -119,7 +102,6 @@ type ProviderDescriptor struct {
 	TrustError string    `json:"trustError,omitempty"`
 }
 
-// CheckResult captures the outcome of running one CheckProvider.
 type CheckResult struct {
 	CheckID      string       `json:"checkId"`
 	Status       CheckStatus  `json:"status"`
@@ -130,7 +112,6 @@ type CheckResult struct {
 	Diagnostics  []Diagnostic `json:"diagnostics"`
 }
 
-// RunSummary aggregates all check results and diagnostics for a preflight check run.
 type RunSummary struct {
 	SchemaVersion  string        `json:"schemaVersion"`
 	OK             bool          `json:"ok"`
@@ -146,7 +127,6 @@ type RunSummary struct {
 	Diagnostics    []Diagnostic  `json:"diagnostics"`
 }
 
-// SortDiagnostics sorts diagnostics deterministically by severity, file, line, column, checkId, rule, message.
 func SortDiagnostics(diags []Diagnostic) {
 	sort.SliceStable(diags, func(i, j int) bool {
 		if severityRank(diags[i].Severity) != severityRank(diags[j].Severity) {
@@ -171,7 +151,6 @@ func SortDiagnostics(diags []Diagnostic) {
 	})
 }
 
-// HasBlockingDiagnostics reports whether any diagnostic has error severity.
 func HasBlockingDiagnostics(diags []Diagnostic) bool {
 	for _, d := range diags {
 		if d.Severity == SeverityError {

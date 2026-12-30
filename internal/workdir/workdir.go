@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// ValidateDir resolves dirArg relative to baseWorkDir and verifies it exists as a directory.
 func ValidateDir(baseWorkDir string, dirArg string) (string, error) {
 	trimmed := strings.TrimSpace(dirArg)
 	if trimmed == "" {
@@ -31,8 +30,6 @@ func ValidateDir(baseWorkDir string, dirArg string) (string, error) {
 	return abs, nil
 }
 
-// ResolveFlag resolves a subcommand's `-C` or long directory flag (`--repo` / `--repo-dir`)
-// against baseWorkDir. Passing both flags returns a conflict error.
 func ResolveFlag(baseWorkDir string, chDir string, longDir string, longFlagName string) (string, error) {
 	chDir = strings.TrimSpace(chDir)
 	longDir = strings.TrimSpace(longDir)
@@ -51,7 +48,6 @@ func ResolveFlag(baseWorkDir string, chDir string, longDir string, longFlagName 
 	return longDir, nil
 }
 
-// ResolvePath resolves rawPath relative to baseDir when rawPath is not absolute.
 func ResolvePath(baseDir string, rawPath string) string {
 	if rawPath == "" || filepath.IsAbs(rawPath) || baseDir == "" {
 		return rawPath
@@ -59,8 +55,6 @@ func ResolvePath(baseDir string, rawPath string) string {
 	return filepath.Join(baseDir, rawPath)
 }
 
-// CanonicalPath returns an absolute, symlink-resolved, cleaned filesystem path
-// suitable for trust comparisons.
 func CanonicalPath(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -76,8 +70,6 @@ func CanonicalPath(raw string) string {
 	return filepath.Clean(abs)
 }
 
-// IsRepoTrusted reports whether repoRoot is explicitly trusted via trustRepoProviders
-// or via a canonical-path match against trustedRepos.
 func IsRepoTrusted(repoRoot string, trustRepoProviders bool, trustedRepos []string) bool {
 	if trustRepoProviders {
 		return true

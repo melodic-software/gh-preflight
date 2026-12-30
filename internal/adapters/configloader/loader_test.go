@@ -28,13 +28,11 @@ func TestLoaderLayersTemplateAutomationPreflightAndUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// PR Template.
 	template := "## Summary\n\n## Verification\n\n## Related\n"
 	if err := os.WriteFile(filepath.Join(repoDir, ".github", "PULL_REQUEST_TEMPLATE.md"), []byte(template), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// automation.json with checks.prContract.
 	automation := `{
   "checks": {
     "prContract": {
@@ -48,7 +46,6 @@ func TestLoaderLayersTemplateAutomationPreflightAndUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Repo .preflight.json declaring a repo-local provider and disabling one built-in check.
 	preflight := `{
   "schemaVersion": "preflight.provider.v1",
   "disabledChecks": ["zizmor"],
@@ -65,7 +62,6 @@ func TestLoaderLayersTemplateAutomationPreflightAndUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// External manifest loaded from user config.
 	manifestPath := filepath.Join(manifestDir, "manifest.json")
 	manifest := `{
   "schemaVersion": "preflight.provider.v1",
@@ -83,7 +79,6 @@ func TestLoaderLayersTemplateAutomationPreflightAndUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// User config file.
 	userConfigPath := filepath.Join(userDir, "config.json")
 	userConfig := `{
   "trustedRepos": ["` + filepath.ToSlash(repoDir) + `"],
@@ -442,7 +437,6 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 		EnvLookup:      func(string) string { return "" },
 	}
 
-	// Repo without PR template inherits canonical required sections & guidance from policy.json.
 	cfgNoTpl, err := loader.Load(repoWithoutTemplate)
 	if err != nil {
 		t.Fatalf("Load(repoWithoutTemplate) error: %v", err)
@@ -459,7 +453,6 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 		t.Fatalf("BriefingMaxLines = %d, want 40", cfgNoTpl.Contract.Body.BriefingMaxLines)
 	}
 
-	// Repo WITH PR template overrides requiredSections while keeping policy defaults for other fields.
 	cfgWithTpl, err := loader.Load(repoWithTemplate)
 	if err != nil {
 		t.Fatalf("Load(repoWithTemplate) error: %v", err)
@@ -467,7 +460,6 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 	wantOverride := []string{"Summary", "Testing"}
 	assertTemplate(t, cfgWithTpl.Contract.Body, wantOverride, ".github/PULL_REQUEST_TEMPLATE.md")
 
-	// LoadRemote also applies baseline PR policy when remote repo has no PR template.
 	remoteCfg, err := loader.LoadRemote(context.Background(), "acme/no-template", "main", fakeRemoteReader{files: map[string]string{}})
 	if err != nil {
 		t.Fatalf("LoadRemote() error: %v", err)

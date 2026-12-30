@@ -1,6 +1,5 @@
 package domain
 
-// LinkMode controls whether issue linkage is enforced, advisory, or disabled.
 type LinkMode string
 
 const (
@@ -9,7 +8,6 @@ const (
 	LinkModeOff      LinkMode = "off"
 )
 
-// TitleMode controls whether PR title format validation is enforced or disabled.
 type TitleMode string
 
 const (
@@ -17,7 +15,6 @@ const (
 	TitleModeOff     TitleMode = "off"
 )
 
-// DraftPolicy controls whether draft PRs are allowed or refused.
 type DraftPolicy string
 
 const (
@@ -25,7 +22,6 @@ const (
 	DraftPolicyRefuse DraftPolicy = "refuse"
 )
 
-// ExternalProviderSource identifies where an external provider declaration originated.
 type ExternalProviderSource string
 
 const (
@@ -34,7 +30,6 @@ const (
 	ExternalSourceRepo ExternalProviderSource = "repo-config"
 )
 
-// Default PR contract constants.
 const (
 	DefaultNegatedWordWindow = 5
 	DefaultProviderTimeoutS  = 30
@@ -42,7 +37,6 @@ const (
 	DefaultDoNotMergeLabel   = "do-not-merge"
 )
 
-// TitleContract defines pull request title rules.
 type TitleContract struct {
 	Mode          TitleMode `json:"mode"`
 	AllowedTypes  []string  `json:"allowedTypes"`
@@ -52,7 +46,6 @@ type TitleContract struct {
 	Source        string    `json:"source"`
 }
 
-// NegatedCloserContract defines detection parameters for negated closing keywords.
 type NegatedCloserContract struct {
 	TriggerWords       []string `json:"triggerWords"`
 	TriggerSuffixes    []string `json:"triggerSuffixes"`
@@ -60,7 +53,6 @@ type NegatedCloserContract struct {
 	WordWindow         int      `json:"wordWindow"`
 }
 
-// BodyContract defines pull request body rules.
 type BodyContract struct {
 	RequiredSections        []string              `json:"requiredSections"`
 	SectionGuidance         map[string]string     `json:"sectionGuidance,omitempty"`
@@ -77,7 +69,6 @@ type BodyContract struct {
 	TemplateSource          string                `json:"templateSource"`
 }
 
-// LifecycleContract defines repository PR lifecycle conventions.
 type LifecycleContract struct {
 	Draft            DraftPolicy `json:"draft"`
 	HoldLabel        string      `json:"holdLabel"`
@@ -87,14 +78,12 @@ type LifecycleContract struct {
 	ExemptAuthors    []string    `json:"exemptAuthors,omitempty"`
 }
 
-// PullRequestContract is the effective pull request contract resolved for a repository.
 type PullRequestContract struct {
 	Title     TitleContract     `json:"title"`
 	Body      BodyContract      `json:"body"`
 	Lifecycle LifecycleContract `json:"lifecycle"`
 }
 
-// ExternalProviderSpec declares an external preflight.provider.v1 executable.
 type ExternalProviderSpec struct {
 	ID             string                 `json:"id"`
 	Summary        string                 `json:"summary,omitempty"`
@@ -113,7 +102,6 @@ type ExternalProviderSpec struct {
 	ConfiguredDir  string                 `json:"-"`
 }
 
-// EffectiveProfiles returns the normalized list of profiles for an external provider.
 func (s ExternalProviderSpec) EffectiveProfiles() []Profile {
 	if len(s.Profiles) > 0 {
 		out := make([]Profile, len(s.Profiles))
@@ -126,7 +114,6 @@ func (s ExternalProviderSpec) EffectiveProfiles() []Profile {
 	return []Profile{ProfileFast, ProfileFull}
 }
 
-// EffectiveTimeoutSeconds returns the configured timeout or the default.
 func (s ExternalProviderSpec) EffectiveTimeoutSeconds() int {
 	if s.TimeoutSeconds > 0 {
 		return s.TimeoutSeconds
@@ -139,7 +126,6 @@ const (
 	MarkdownlintConfigFile = ".markdownlint-cli2.jsonc"
 )
 
-// PreflightConfig is the complete loaded configuration for a repository and user environment.
 type PreflightConfig struct {
 	RepoRoot                string                     `json:"repoRoot"`
 	ConfigSources           []string                   `json:"configSources,omitempty"`
@@ -160,7 +146,6 @@ type PreflightConfig struct {
 	RunningServiceRules     *RunningServiceRules       `json:"runningServiceRules,omitempty"`
 }
 
-// DescribeReport is the output model for `gh preflight describe`.
 type DescribeReport struct {
 	SchemaVersion       string                     `json:"schemaVersion"`
 	RepoRoot            string                     `json:"repoRoot"`
@@ -176,7 +161,6 @@ type DescribeReport struct {
 	Providers           []ProviderDescriptor       `json:"providers"`
 }
 
-// PullRequestCheckReport is the output model for `gh preflight pr`.
 type PullRequestCheckReport struct {
 	SchemaVersion string        `json:"schemaVersion"`
 	OK            bool          `json:"ok"`
@@ -185,7 +169,6 @@ type PullRequestCheckReport struct {
 	Unverified    []CheckResult `json:"unverified,omitempty"`
 }
 
-// PullRequestScaffoldReport is the output model for `gh preflight pr scaffold`.
 type PullRequestScaffoldReport struct {
 	SchemaVersion    string   `json:"schemaVersion"`
 	RepoRoot         string   `json:"repoRoot,omitempty"`
@@ -195,7 +178,6 @@ type PullRequestScaffoldReport struct {
 	Body             string   `json:"body"`
 }
 
-// DefaultAllowedTitleTypes returns the default Conventional Commits types.
 func DefaultAllowedTitleTypes() []string {
 	return []string{
 		"build",
@@ -213,7 +195,6 @@ func DefaultAllowedTitleTypes() []string {
 	}
 }
 
-// DefaultPullRequestContract returns the org-agnostic baseline PR contract.
 func DefaultPullRequestContract() PullRequestContract {
 	return PullRequestContract{
 		Title: TitleContract{

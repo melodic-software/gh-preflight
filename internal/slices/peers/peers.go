@@ -12,7 +12,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// ExecuteOptions controls one run of the peers preflight capability.
 type ExecuteOptions struct {
 	RepoRoot            string
 	RepoSlug            string
@@ -26,7 +25,6 @@ type ExecuteOptions struct {
 	Config              domain.PreflightConfig
 }
 
-// ExecuteDeps bundles the inverted capability ports for peer discovery.
 type ExecuteDeps struct {
 	LocalInspector domain.LocalWorkspaceInspector
 	BuildProbes    domain.WorkspaceProbeBuilder
@@ -34,8 +32,6 @@ type ExecuteDeps struct {
 	SlugResolver   domain.RepoSlugResolver
 }
 
-// Execute gathers deterministic peer facts across local git worktrees, optional external
-// workspace probes, and one batched GitHub GraphQL query concurrently.
 func Execute(ctx context.Context, opts ExecuteOptions, deps ExecuteDeps) (domain.PeersReport, error) {
 	claimLabel, recentMinutes, repoSlug := resolvePeerOptions(ctx, opts, deps.SlugResolver)
 
@@ -165,7 +161,6 @@ type probeOutcome struct {
 }
 
 func appendProbeResults(report *domain.PeersReport, batchRepos []string, allRepos bool, probeResults []probeOutcome) {
-	// Collect and deduplicate workspaces.
 	allowedSlugs, allowedRepoNames := buildRepoFilterSets(batchRepos)
 	seenLocal := make(map[string]struct{}, len(report.Workspaces))
 	for _, ws := range report.Workspaces {

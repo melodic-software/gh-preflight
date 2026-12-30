@@ -1,9 +1,7 @@
 package domain
 
-// SchemaVersionWorkspaceProbe is the wire protocol version for external workspace-probe providers.
 const SchemaVersionWorkspaceProbe = "preflight.workspace-probe.v1"
 
-// Default peer preflight configuration constants.
 const (
 	DefaultPeerClaimLabel         = "session-owned"
 	DefaultPeerRecentMinutes      = 60
@@ -11,7 +9,6 @@ const (
 	MaxPeerBatchRepos             = 10
 )
 
-// WorkspaceEntry represents a discovered local or remote Git checkout or linked worktree.
 type WorkspaceEntry struct {
 	Host          string `json:"host"`
 	Path          string `json:"path"`
@@ -27,13 +24,11 @@ type WorkspaceEntry struct {
 	Error         string `json:"error,omitempty"`
 }
 
-// ProbeFailure records a degraded or unreachable probe or target for UNVERIFIED reporting.
 type ProbeFailure struct {
 	Source string `json:"source"`
 	Reason string `json:"reason"`
 }
 
-// WorkspaceProbeSpec declares an external preflight.workspace-probe.v1 executable.
 type WorkspaceProbeSpec struct {
 	ID             string                 `json:"id"`
 	Summary        string                 `json:"summary,omitempty"`
@@ -45,7 +40,6 @@ type WorkspaceProbeSpec struct {
 	ManifestPath   string                 `json:"manifestPath,omitempty"`
 }
 
-// EffectiveTimeoutSeconds returns the configured timeout or the default workspace-probe timeout.
 func (s WorkspaceProbeSpec) EffectiveTimeoutSeconds() int {
 	if s.TimeoutSeconds > 0 {
 		return s.TimeoutSeconds
@@ -53,7 +47,6 @@ func (s WorkspaceProbeSpec) EffectiveTimeoutSeconds() int {
 	return DefaultWorkspaceProbeTimeoutS
 }
 
-// WorkspaceProbeRequest carries target metadata into an ExternalWorkspaceProbe.
 type WorkspaceProbeRequest struct {
 	RepoRoot       string
 	RepoSlug       string
@@ -61,13 +54,11 @@ type WorkspaceProbeRequest struct {
 	TimeoutSeconds int
 }
 
-// WorkspaceProbeResult holds workspaces and partial failure notices from one probe.
 type WorkspaceProbeResult struct {
 	Workspaces []WorkspaceEntry `json:"workspaces"`
 	Failures   []ProbeFailure   `json:"failures,omitempty"`
 }
 
-// PeerPR summarizes an open pull request on a target or related repository.
 type PeerPR struct {
 	Repo        string `json:"repo"`
 	Number      int    `json:"number"`
@@ -79,7 +70,6 @@ type PeerPR struct {
 	UpdatedAt   string `json:"updatedAt"`
 }
 
-// PeerIssue summarizes an open claimed issue on a target or related repository.
 type PeerIssue struct {
 	Repo      string `json:"repo"`
 	Number    int    `json:"number"`
@@ -88,7 +78,6 @@ type PeerIssue struct {
 	UpdatedAt string `json:"updatedAt"`
 }
 
-// RecentBranch summarizes a non-default remote branch pushed within the recency window.
 type RecentBranch struct {
 	Repo          string `json:"repo"`
 	Name          string `json:"name"`
@@ -97,14 +86,12 @@ type RecentBranch struct {
 	Author        string `json:"author,omitempty"`
 }
 
-// RateLimitInfo captures GitHub GraphQL cost telemetry returned alongside peer queries.
 type RateLimitInfo struct {
 	Cost      int    `json:"cost"`
 	Remaining int    `json:"remaining"`
 	ResetAt   string `json:"resetAt,omitempty"`
 }
 
-// RepoPeerSnapshot captures GitHub-side peer signals for one repository.
 type RepoPeerSnapshot struct {
 	Repo           string         `json:"repo"`
 	DefaultBranch  string         `json:"defaultBranch,omitempty"`
@@ -115,13 +102,11 @@ type RepoPeerSnapshot struct {
 	Error          string         `json:"error,omitempty"`
 }
 
-// RemotePeerBatch holds the batched GraphQL results for one or more repositories.
 type RemotePeerBatch struct {
 	Repos     []RepoPeerSnapshot `json:"repos"`
 	RateLimit *RateLimitInfo     `json:"rateLimit,omitempty"`
 }
 
-// FreshnessStatus compares local HEAD, local origin/HEAD, and remote default-branch head.
 type FreshnessStatus struct {
 	DefaultBranch    string `json:"defaultBranch,omitempty"`
 	LocalHeadOID     string `json:"localHeadOid,omitempty"`
@@ -132,7 +117,6 @@ type FreshnessStatus struct {
 	StaleOriginRef   bool   `json:"staleOriginRef,omitempty"`
 }
 
-// PeersReport is the canonical output model for `gh preflight peers`.
 type PeersReport struct {
 	SchemaVersion       string           `json:"schemaVersion"`
 	Repo                string           `json:"repo,omitempty"`

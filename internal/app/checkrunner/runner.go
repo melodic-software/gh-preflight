@@ -20,7 +20,6 @@ const (
 	budgetCheckID    = "preflight-budget"
 )
 
-// Options holds normalized parameters for executing preflight checks against a loaded config.
 type Options struct {
 	ChangedOnly        bool
 	BaseRef            string
@@ -34,14 +33,11 @@ type Options struct {
 	EnvLookup          func(string) string
 }
 
-// Deps bundles the ports required to execute checks on an already-loaded PreflightConfig.
 type Deps struct {
 	Detector      domain.ChangeDetector
 	BuildProvider domain.ProviderBuilder
 }
 
-// Execute runs the change-scoped or full parallel check dispatcher using an already-loaded
-// PreflightConfig (never re-loading repository configuration) and returns a deterministic RunSummary.
 func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps Deps) (domain.RunSummary, error) {
 	parallelism, err := ResolveParallelism(opts.Jobs, opts.EnvLookup, runtime.NumCPU())
 	if err != nil {
@@ -179,9 +175,6 @@ func selectProviders(providers []domain.CheckProvider, cfg domain.PreflightConfi
 			}
 			if _, disabled := disabledSet[desc.ID]; disabled {
 				if isSetUpByOperator(desc) && !repoTrusted {
-					// Fail closed: an untrusted repo-local .preflight.json cannot silently
-					// disable user-config or env-registered providers. Keep the provider active
-					// and record a blocking diagnostic.
 					trustDiags = append(trustDiags, domain.Diagnostic{
 						CheckID:     desc.ID,
 						Rule:        domain.RuleUntrustedDisabledCheck,

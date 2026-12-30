@@ -13,7 +13,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// Diagnostic check and rule identifiers for the issue slice.
 const (
 	CheckID = "issue-contract"
 
@@ -47,7 +46,6 @@ var (
 	noResponseRegex         = regexp.MustCompile(`(?i)^_?no response_?$`)
 )
 
-// LoadBodyContract reads and parses an issue-body-contract JSON file.
 func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -63,8 +61,6 @@ func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 	return contract, nil
 }
 
-// LoadFieldsContract reads and parses an org issue-fields JSON contract file.
-// Accepts either a top-level array of fields or an object with a "fields" array.
 func LoadFieldsContract(path string) ([]domain.OrgIssueField, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -87,7 +83,6 @@ type rawOrgField struct {
 	Options  []rawOrgFieldOption `json:"options,omitempty"`
 }
 
-// ParseFieldsContract parses org issue field definitions from JSON bytes.
 func ParseFieldsContract(raw []byte) ([]domain.OrgIssueField, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" {
@@ -148,7 +143,6 @@ func parseFlexibleInt64(raw json.RawMessage) int64 {
 	return n
 }
 
-// ValidateIssue checks an issue title and body against an IssueBodyContract.
 func ValidateIssue(
 	issueType string,
 	title string,
@@ -223,7 +217,6 @@ func ValidateIssue(
 	return diags, nil
 }
 
-// ValidateTitle checks a plain verb-first issue title against optional TitlePolicy rules.
 func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diagnostic, error) {
 	trimmed := strings.TrimSpace(title)
 	if trimmed == "" {
@@ -305,7 +298,6 @@ func forbiddenPrefixDiagnostics(trimmed string, prefixes []string) []domain.Diag
 	return diags
 }
 
-// RenderSectionsBody builds a markdown issue body from a sections map in contract heading order.
 func RenderSectionsBody(sections map[string]string, typeSpec domain.IssueTypeSpec) string {
 	if len(sections) == 0 {
 		return ""
@@ -352,7 +344,6 @@ func RenderSectionsBody(sections map[string]string, typeSpec domain.IssueTypeSpe
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// ResolveFieldValues validates requested field assignments against known org issue field definitions.
 func ResolveFieldValues(requested []fieldKV, defs []domain.OrgIssueField) ([]domain.IssueFieldValue, []domain.Diagnostic) {
 	if len(requested) == 0 {
 		return nil, nil
@@ -383,7 +374,6 @@ func ResolveFieldValues(requested []fieldKV, defs []domain.OrgIssueField) ([]dom
 				})
 				continue
 			}
-			// No schema loaded (e.g. dry-run without fields contract): preserve requested value.
 			resolved = append(resolved, domain.IssueFieldValue{
 				FieldName: kv.Name,
 				Value:     kv.Value,

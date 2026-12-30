@@ -56,7 +56,6 @@ func TestDescribeCLIJSONAndText(t *testing.T) {
 		t.Fatalf("unexpected providers: %+v", report.Providers)
 	}
 
-	// Text mode.
 	stdout.Reset()
 	code = describe.RunCLI([]string{"--repo", repo}, describe.CommandDeps{
 		Describer:     loader,

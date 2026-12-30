@@ -39,7 +39,6 @@ func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *test
 	RunTestGit(t, mainDir, "push", "-u", "origin", "main")
 	RunTestGit(t, mainDir, "remote", "set-head", "origin", "main")
 
-	// Create two linked worktrees in a separate sibling directory (external worktree root).
 	RunTestGit(t, mainDir, "worktree", "add", "--no-track", wtDirty, "-b", "feat/dirty", "origin/main")
 	if err := os.WriteFile(filepath.Join(wtDirty, "uncommitted.txt"), []byte("wip\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -62,7 +61,6 @@ func TestInspectLocalWorktreesDiscoversExternalWorktreeRootsAndFreshness(t *test
 
 	assertFreshMain(t, freshness)
 
-	// Inspecting from the ahead linked worktree reports Ahead=1 vs origin/main.
 	_, wtFreshness, err := detector.InspectLocalWorktrees(context.Background(), wtAhead)
 	if err != nil {
 		t.Fatalf("InspectLocalWorktrees(wtAhead) error: %v", err)

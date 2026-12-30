@@ -180,7 +180,6 @@ func TestPeersOverlapSignalsFailOnOverlapAndUnverifiedDegradation(t *testing.T) 
 		WorkDir:      "/srv/repos/demo",
 	}
 
-	// Default mode: informational exit 0 even when overlap is found.
 	var stdout, stderr bytes.Buffer
 	deps.Stdout = &stdout
 	deps.Stderr = &stderr
@@ -194,7 +193,6 @@ func TestPeersOverlapSignalsFailOnOverlapAndUnverifiedDegradation(t *testing.T) 
 
 	assertOverlapOutput(t, stdout.String())
 
-	// Opt-in --fail-on-overlap exits 1.
 	stdout.Reset()
 	stderr.Reset()
 	code = peers.RunCLI(context.Background(), []string{"--fail-on-overlap", "--json"}, deps)
@@ -260,7 +258,6 @@ func TestPeersNoRemoteSpendsZeroGraphQLCallsAndRemoteFailureStaysFailSoft(t *tes
 		t.Fatalf("expected 0 remote calls with --no-remote, got %d", remote.calls)
 	}
 
-	// With remote enabled and failing: local results preserved and UNVERIFIED reported.
 	stdout.Reset()
 	stderr.Reset()
 	code = peers.RunCLI(context.Background(), nil, peers.CommandDeps{

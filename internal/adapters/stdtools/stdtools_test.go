@@ -14,7 +14,6 @@ import (
 
 func TestCapabilityUnavailableDegradation(t *testing.T) {
 	tmp := t.TempDir()
-	// Create actions.lock and sgconfig.yml so not-applicable is bypassed and binary lookup runs.
 	if err := os.MkdirAll(filepath.Join(tmp, ".github", "workflows"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -123,14 +122,12 @@ func TestNonzeroToolExitWithEmptyStdoutFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Fake tool that handles --version cleanly (for ast-grep probe) and fails on scan/run with empty stdout + stderr message.
 	fakeFailBin := filepath.Join(tmp, "fake-tool")
 	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'ast-grep 0.50.0'; exit 0; fi\necho 'fatal config error' >&2\nexit 2\n"
 	if err := os.WriteFile(fakeFailBin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	// Fake non-ast-grep binary (simulating Linux /usr/bin/sg).
 	fakeOtherSG := filepath.Join(tmp, "fake-shadow-sg")
 	if err := os.WriteFile(fakeOtherSG, []byte("#!/bin/sh\necho 'Usage: sg [-c command]' >&2\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
@@ -229,7 +226,6 @@ func TestRunChecksExclusionsAndDisableToggles(t *testing.T) {
 
 	}
 
-	// Excluded files short-circuit before running the binary, so a failing stub must never be invoked.
 	if runtime.GOOS == "windows" {
 		return
 	}

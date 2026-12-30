@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	// ZizmorCheckID identifies the zizmor check, for example in checkPolicies.
 	ZizmorCheckID     = "zizmor"
 	zizmorRemediation = "Install zizmor to run offline GitHub Actions security audits: mise use -g zizmor"
 )
@@ -36,20 +35,16 @@ var (
 	zizmorLocalConfigCandidates = []string{".github/zizmor-local.yaml"}
 )
 
-// ZizmorProvider runs offline GitHub Actions security audits via `zizmor --offline`.
 type ZizmorProvider struct {
 	presentFiles
 	Binary         string
 	BaselineConfig string
 }
 
-// NewZizmorProvider returns a ZizmorProvider. baselineConfig is the policy file that
-// applies to every repository, or empty for zizmor's own defaults.
 func NewZizmorProvider(baselineConfig string) *ZizmorProvider {
 	return &ZizmorProvider{Binary: "zizmor", BaselineConfig: baselineConfig}
 }
 
-// Descriptor describes the zizmor check (fast and full profiles; zero cost when no workflows changed).
 func (p *ZizmorProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        ZizmorCheckID,
@@ -64,12 +59,10 @@ func (p *ZizmorProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters workflow, action, and dependabot YAML files.
 func (p *ZizmorProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, zizmorGlobs)
 }
 
-// Probe checks whether `zizmor` is installed on PATH.
 func (p *ZizmorProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
 	if _, ok := lookupBinary(p.binaryName()); !ok {
 		return capabilityUnavailable("zizmor", zizmorRemediation)
@@ -102,7 +95,6 @@ type zizmorFinding struct {
 	} `json:"locations"`
 }
 
-// Run executes `zizmor --offline` on matched workflow/action files.
 func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -151,7 +143,6 @@ func (p *ZizmorProvider) Run(ctx context.Context, matchedFiles []string, repoCtx
 	})
 }
 
-// ParseZizmorJSON parses JSON output from `zizmor --format json`.
 func ParseZizmorJSON(stdout string) ([]domain.Diagnostic, bool) {
 	trimmed := strings.TrimSpace(stdout)
 	if trimmed == "" {
@@ -199,10 +190,6 @@ func firstExistingFile(repoRoot string, candidates []string) string {
 	return ""
 }
 
-// prepareZizmorConfig returns the config file for `zizmor --config`: the repository's own
-// config on top of the baseline. It writes a temporary file only when the two have to be
-// joined, or when `#<selector>` entries inside `rules.<rule>.ignore` (for example
-// `workflow.yml#job.step`) have to be cut to the form zizmor accepts (`workflow.yml`).
 func prepareZizmorConfig(baselinePath string, repoPaths ...string) (string, func(), error) {
 	noop := func() {}
 	baselinePath = strings.TrimSpace(baselinePath)
@@ -247,8 +234,6 @@ func prepareSingleZizmorConfig(configPath string) (string, func(), error) {
 	return writeZizmorConfig(&root)
 }
 
-// readZizmorConfig returns the config with its YAML aliases resolved, and an empty one for
-// an empty path or file.
 func readZizmorConfig(configPath string) (map[string]any, error) {
 	if configPath == "" {
 		return map[string]any{}, nil
@@ -288,8 +273,6 @@ func writeZizmorConfig(root *yaml.Node) (string, func(), error) {
 	return tmpPath, func() { _ = os.Remove(tmpPath) }, nil
 }
 
-// joinZizmorConfigs lays own over baseline: mappings are joined key by key, `ignore` lists
-// add up, and for everything else own wins.
 func joinZizmorConfigs(baseline map[string]any, own map[string]any) map[string]any {
 	joined := maps.Clone(baseline)
 	for key, value := range own {

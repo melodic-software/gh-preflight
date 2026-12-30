@@ -155,7 +155,6 @@ func TestCheckParallelDispatchAndCapabilityDegradation(t *testing.T) {
 		}
 	}
 
-	// Verify --only bypasses profile filter and runs full-only-check.
 	stdout.Reset()
 	code = check.RunCLI(
 		context.Background(),

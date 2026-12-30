@@ -472,7 +472,6 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 			t.Fatalf("expected 4000-char cap error, got: %s", stderr.String())
 		}
 
-		// Also enforced via raw --input task_instructions=...
 		stdout.Reset()
 		stderr.Reset()
 		code = dispatch.RunCLI(context.Background(), []string{
@@ -554,7 +553,6 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 			}
 		}
 
-		// Raw --input prefetch_urls is validated and normalized to clean \n.
 		stdout.Reset()
 		stderr.Reset()
 		code = dispatch.RunCLI(context.Background(), []string{
@@ -580,7 +578,6 @@ func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
 			t.Fatalf("normalized raw prefetch_urls = %q, want %q", rawRep.Inputs["prefetch_urls"], want)
 		}
 
-		// Raw --input JSON array prefetch_urls is decoded, validated, and normalized to \n.
 		stdout.Reset()
 		stderr.Reset()
 		code = dispatch.RunCLI(context.Background(), []string{

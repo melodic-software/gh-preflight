@@ -1,6 +1,6 @@
 # gh-preflight
 
-Fast, vendor-agnostic [GitHub CLI](https://cli.github.com/) extension for repository and pull request preflight checks.
+Fast, vendor-agnostic [GitHub CLI](https://cli.github.com/) extension for repository, issue, workflow dispatch, and pull request preflight checks.
 
 ## Install
 
@@ -11,34 +11,16 @@ gh extension install melodic-software/gh-preflight
 To pin a specific release:
 
 ```bash
-gh extension install melodic-software/gh-preflight --pin v0.1.0
+gh extension install melodic-software/gh-preflight --pin <tag>
 ```
 
 ## Commands
 
-All commands accept a leading `-C <path>` flag (matching `git -C`) as well as subcommand-level `-C <path>` so scripts and worktree workflows can target a checkout in a single invocation without `cd`:
-
-```bash
-gh preflight -C /path/to/worktree describe
-gh preflight -C /path/to/worktree check --changed
-gh preflight -C /path/to/worktree pr create --title "..." --body-file ...
-```
-
-### `gh preflight describe`
-
-Project the effective PR contract, `automation.json` capability/stage/admission/tracking readiness, issue contracts, dispatch bindings, and registered built-in/external check providers without spawning subprocesses:
-
-```bash
-gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--json]
-```
+Run `gh preflight --help` and `gh preflight <command> --help` for flags and defaults (`gh preflight check --help` lists check exit codes). Run `gh preflight describe` to inspect a repository's effective PR contract, `automation.json` readiness, and registered built-in and external check providers without spawning subprocesses.
 
 ### `gh preflight facts`
 
-Print what automated work a remote repository allows, so other tools can decide without knowing where each answer comes from:
-
-```bash
-gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
-```
+Emits `repository-facts.v1` JSON for a remote repository:
 
 ```json
 {
@@ -51,115 +33,27 @@ gh preflight facts -R [HOST/]OWNER/REPO [--capability <name>]
 }
 ```
 
-- `crossRepositoryRead`: whether automated runs may read other repositories. `false` when undeclared.
-- `usageAllowance`: whether included usage is left for automated runs.
+- `crossRepositoryRead`: whether automated runs may read other repositories (`false` when undeclared).
+- `usageAllowance`: whether included usage is left for automated runs:
   - `available`: the repository is public, or the organization variable named by `usageAllowanceSignal` in user config holds its `availableValue`.
   - `exhausted`: that variable holds any other value.
-  - `unknown`: the signal is not configured, not shared with the repository, or not readable. The reason goes to stderr and the exit code stays `0`.
-- `changesAllowed`: whether the repository's policy lets the `--capability` push a branch and open a pull request.
-  - `true`: the capability is enabled, and its `allowedEffects` include both.
-  - `false`: the capability is disabled, or its `allowedEffects` leave either out.
-  - `null`: the automation's own default decides, because no `--capability` was given, or the policy does not say whether it is enabled or which `allowedEffects` it has.
-  - Stage and activity switches are not considered, so the automation can still refuse.
+  - `unknown`: the signal is not configured, not shared with the repository, or not readable (reason goes to `stderr`, exit `0`).
+- `changesAllowed`: whether the repository's policy lets `--capability` push a branch and open a pull request (`true` when enabled and `allowedEffects` includes both; `false` when disabled or either effect is omitted; `null` when `--capability` is omitted or the policy leaves either undeclared). Stage and activity switches are not considered, so the automation can still refuse.
 
 A missing or unreadable repository, or a malformed policy, exits non-zero with no output.
 
-### `gh preflight pr` & `gh preflight pr scaffold`
-
-Validate a PR title and body locally against the repository PR contract, or generate a contract-compliant Markdown body skeleton:
-
-```bash
-gh preflight pr (--title <title> | --title-file <path>) [--body <body> | --body-file <path> | --stdin] [-C <dir>] [--repo <dir>] [--json]
-gh preflight pr scaffold [-C <dir>] [--repo <dir>] [--json]
-```
-
-Checks include:
-
-- Conventional Commits title format (configurable allowed types, optional/required scope, breaking `!`, and `Revert "..."`).
-- Required level-2 (`##`) Markdown sections inferred from the repository PR template (or configured explicitly), with fenced code blocks, indented code blocks, inline backticks, and HTML comments masked in a single pass.
-- Issue linkage (`Closes`/`Fixes`/`Resolves` and inflections, non-closing `Refs:`/`Relates to:` markers, or `No linked issue`/`No related issue` escape) plus a clause-bounded negated-closer guard (catches `does not close #12` while allowing `not only closes #12`).
-
 ### `gh preflight check`
 
-Run change-scoped or full repository checks in parallel:
+Run `gh preflight describe` to list built-in and external checks and profiles (add `--json` for file globs). Non-obvious built-in behavior:
 
-```bash
-gh preflight check [--changed] [--base <ref>] [--repo <dir>] [--profile fast|full] [--only <ids>] [--skip <ids>] [--jobs <n>] [--trust-repo-providers] [--json]
-```
-
-Built-in capability-probed checks ([`unverified`](#gh-preflight-check) when a file needs one whose tool is not on `PATH`):
-
-- `line-endings`: Verifies LF line endings via `git ls-files --eol` (respecting `.gitattributes`).
-- `actions-lock`: Verifies `.github/workflows/actions.lock` (when it exists) offline via `gh actions-lock --verify-local`. When the change contains the lockfile, `--verify --no-onboard` also asks GitHub whether its commits are genuine.
-- `actionlint`: Lints `.github/workflows/*.{yml,yaml}` with `actionlint`.
-- `zizmor`: Runs `zizmor --offline` security audits on GitHub Actions workflow/action/dependabot files.
-- `ast-grep`: Runs `ast-grep`/`sg` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
-- `powershell-analyzer`: Runs `pwsh` + `PSScriptAnalyzer` on `*.ps1`/`*.psm1`/`*.psd1` (`full` profile or `--only powershell-analyzer`, because it is too slow for local hooks).
-- `typos`: Spell-checks changed files with `typos`, skipping binary files and what the `typos` config excludes.
-- `shellcheck`: Lints changed shell scripts with `shellcheck`: `*.sh`, `*.bash`, and files without an extension whose first line names `sh`, `bash` or `dash`.
-- `shfmt`: Checks the formatting of the same shell scripts in read-only diff mode with `shfmt` (respecting `.editorconfig`).
-- `yamllint` checks `*.yaml` and `*.yml` against [shared rules](#configuration--external-providers-preflightproviderv1).
-- `tombi` lints `*.toml` offline. It reads root configuration files through stdin so they cannot exclude themselves.
-- `json-syntax` checks that each `*.json` file holds exactly one strict JSON value in valid UTF-8. It needs no external tool.
-- `hadolint` checks `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` and `*.dockerfile` against [shared rules](#configuration--external-providers-preflightproviderv1).
-- `markdownlint`: Lints changed `*.md` files with `markdownlint-cli2`.
-- `editorconfig`: Verifies changed files against `.editorconfig` via `editorconfig-checker`.
-- `running-service-rules`: Validates a configuration file with the rules that the service reading it uses now. It is off until `runningServiceRules` is set in the [user config](#configuration--external-providers-preflightproviderv1).
-
-For `yamllint`, `tombi` and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode` and `exclude` (entries with `glob`, `reason` and an optional `rule`). Braces in `glob` are literal. An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. To turn `json-syntax` off, pass `--skip json-syntax` or add it to `disabledChecks` in the repository's `.preflight.json`. `checks.staticAnalysis.mode` sets the default mode for all four checks. Advisory findings are warnings. Other findings block locally. CI handles comparisons with the base branch.
-
-Pass `--jobs <n>` (or set `GH_PREFLIGHT_JOBS`) to configure maximum concurrent checks (precedence: `--jobs` > `GH_PREFLIGHT_JOBS` > bounded default `min(CPU, 6)`, minimum `1`).
-
-Pass `--budget-ms <ms>` (or set `GH_PREFLIGHT_BUDGET_MS`, e.g. `3000` for 3 seconds) to emit an advisory latency diagnostic naming the slowest providers whenever wall-clock runtime exceeds the target budget.
-
-Exit codes: `0` nothing blocks, `1` at least one blocking finding, `2` usage or configuration error, `3` no blocking finding, but a check did not run.
-
-A check is `unverified` when a changed file needs it and its tool is missing, or when an external provider exceeds its `timeoutSeconds`: neither a pass nor a finding. A missing tool that no changed file needs changes nothing. In `--json` output, `ok` is `false`, and that check's entry in `results` has `"status": "unverified"`, a `reason` and a `remediation`. The built-in `running-service-rules` check is different: without an answer it [warns and passes](#configuration--external-providers-preflightproviderv1).
+- `shellcheck` and `shfmt` also inspect extensionless files whose first line names `sh`, `bash`, or `dash`.
+- `tombi` reads root configuration files through `stdin` so they cannot exclude themselves.
+- For `yamllint`, `tombi`, and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode`, and `exclude` (entries with `glob`, `reason`, and optional `rule`; braces in `glob` are literal). An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. `checks.staticAnalysis.mode` sets the default mode for those checks and `json-syntax` (disable `json-syntax` via `--skip json-syntax` or `disabledChecks` in `.preflight.json`). Advisory findings warn; other findings block locally.
+- A check is [`unverified`](GLOSSARY.md#unverified) (exit `3`) when a changed file needs it and its tool is missing, or when an external provider exceeds `timeoutSeconds`. A missing tool that no changed file needs changes nothing. In `--json` output, `ok` is `false` and the check entry has `"status": "unverified"`, `reason`, and `remediation`. `running-service-rules` warns and passes instead when it gets no answer.
 
 ### `gh preflight pr create`
 
-Drop-in wrapper around `gh pr create`:
-
-```bash
-gh preflight pr create [-C <dir>] [--scaffold] [gh pr create flags...]
-```
-
-Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`. A finding (exit `1`) or an unverified check (exit `3`) stops it. Pass `--scaffold` to emit the repository's contract-compliant PR body skeleton (or combine `--scaffold --editor` to open an interactive editor pre-populated with the scaffold). When `-R`/`--repo` targets a different repository than the current checkout, local git diff checks are skipped and the target repository's contract is loaded remotely instead of applying the current directory's contract. Supports all `gh pr create` flags including `-F -` (buffers stdin safely to a temporary file before forwarding), `-C <dir>`, `--repo-dir <dir>`, and `--help` passthrough.
-
-### `gh preflight issue`
-
-Validate and create contract-compliant GitHub issues and declarative dependency trees:
-
-```bash
-gh preflight issue validate [--contract <path>] --type <type> [--title <title>] [--body <text> | --body-file <path|->] [--json]
-gh preflight issue create [-R owner/repo] [--contract <path>] --type <type> --title <title> [--body <text> | --body-file <path|->] [--field Name=Value ...] [--parent <number>] [--blocked-by <n1,n2>] [--artifact <name=path> ...] [--dry-run] [--json]
-gh preflight issue tree [-R owner/repo] -f <plan.yaml|plan.json> [--contract <path>] [--dry-run] [--json]
-```
-
-- Validates plain verb-first titles, required/optional headings, empty answers, and dropdown options against the configured `issueBodyContract` JSON before creating anything.
-- `issue create` and `issue tree` create issues with native GitHub Issue Types, link parent sub-issues and `blocked_by` edges, assign organization issue fields, and attach native GitHub Issue Artifacts.
-- `issue tree` verifies acyclic `parent` and `blocked_by` DAGs (topological order) and validates every item atomically before creating any issue.
-
-### `gh preflight dispatch`
-
-Validate repository capability/stage policies (`automation.json`) and target `workflow_dispatch` input schemas before invoking `gh workflow run`:
-
-```bash
-gh preflight dispatch [-R owner/repo] [--workflow <file>] [--capability <cap>] [--mode readonly|draft-pr|pr] [--hold] [--instructions <text> | --instructions-file <path>] [--issue-artifact <ref>] [--context-repo <owner/repo> ...] [--prefetch-url <url> ...] [--exclude-paths <globs>] [--base-branch <branch>] [--watch] [--watch-timeout <duration>] [--dry-run] [--json]
-```
-
-Fails fast locally if the capability or stage is disabled, the listed `allowedEffects` leave out a required one (`branch-push`, `pull-request-write`, or `label` for `--hold`), or requested inputs are unsupported by the target workflow.
-
-### `gh preflight peers`
-
-Inspect local linked worktrees (including external worktree roots), optional configured external workspace probes (`preflight.workspace-probe.v1`), and GitHub peer activity (open PRs, claimed issues, recent non-default branches, and `origin/HEAD` freshness) concurrently:
-
-```bash
-gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--claim-label <label>] [--recent-minutes <n>] [--no-remote] [--no-providers] [--all-repos] [--fail-on-overlap] [--json]
-```
-
-- Batches the target repository and up to 9 `--related` (or configured `relatedRepos`) repositories into **one** aliased GitHub GraphQL call (55 connection nodes/repo, no nested label connections; pass `--no-remote` for 0 API points).
-- Emits a canonical one-line `Peer overlap: none|FOUND (...)` summary (with `UNVERIFIED: ...` on partial/unreachable probes) and exits `0` by default (pass `--fail-on-overlap` to exit `1` on overlap).
+Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`). Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`; a finding (exit `1`) or an unverified check (exit `3`) stops it. Adds `--scaffold` (prints the repository's contract-compliant PR body skeleton and exits `0` without creating a pull request; combine with `--editor` to open an editor pre-populated with it), `-C <dir>` / `--repo-dir <dir>`, `--trust-repo-providers`, safe stdin buffering for `-F -`, and remote contract loading (skipping local git diff checks) when `-R`/`--repo` targets a different repository than the current checkout.
 
 ## Configuration & External Providers (`preflight.provider.v1`)
 
@@ -174,6 +68,7 @@ gh preflight [-C <dir>] peers [-R owner/repo] [--related owner/repo,...] [--clai
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "peerClaimLabel": "session-owned",
+  "watchInterval": "90s",
   "usageAllowanceSignal": { "variable": "BUILD_BUDGET", "availableValue": "within-plan" },
   "runningServiceRules": {
     "address": "https://service.example/token",

@@ -45,7 +45,6 @@ Exit codes:
 `
 )
 
-// Options holds normalized parameters for executing preflight checks.
 type Options struct {
 	RepoDir            string
 	ChangedOnly        bool
@@ -59,7 +58,6 @@ type Options struct {
 	Env                []string
 }
 
-// CommandDeps bundles the ports required by the `check` vertical slice.
 type CommandDeps struct {
 	Describer          domain.ContractDescriber
 	Rules              domain.RulesCheckout
@@ -73,7 +71,6 @@ type CommandDeps struct {
 	EnvLookup          func(string) string
 }
 
-// RunCLI executes the `gh preflight check` CLI command.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -185,7 +182,6 @@ func resolveJobs(fs *flag.FlagSet, jobsRaw string, lookup func(string) string) (
 	return checkrunner.ResolveParallelism(0, lookup, runtime.NumCPU())
 }
 
-// Execute loads repository configuration and runs the parallel check dispatcher.
 func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSummary, error) {
 	cfg, err := deps.Describer.Load(opts.RepoDir)
 	if err != nil {

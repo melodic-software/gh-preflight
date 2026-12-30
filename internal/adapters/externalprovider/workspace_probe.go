@@ -23,9 +23,6 @@ type workspaceProbeWireResponse struct {
 	Failures      []domain.ProbeFailure   `json:"failures"`
 }
 
-// WorkspaceProbe adapts a declarative preflight.workspace-probe.v1 command to
-// domain.ExternalWorkspaceProbe, enforcing the same trust boundary as Provider
-// and failing soft into ProbeFailure entries so peer discovery stays resilient.
 type WorkspaceProbe struct {
 	spec         domain.WorkspaceProbeSpec
 	trusted      bool
@@ -33,7 +30,6 @@ type WorkspaceProbe struct {
 	env          []string
 }
 
-// NewWorkspaceProbe constructs a trust-evaluated workspace-probe adapter.
 func NewWorkspaceProbe(spec domain.WorkspaceProbeSpec, repoCtx domain.RepoContext) *WorkspaceProbe {
 	trusted, reason := evaluateWorkspaceProbeTrust(spec, repoCtx)
 	return &WorkspaceProbe{
@@ -44,13 +40,10 @@ func NewWorkspaceProbe(spec domain.WorkspaceProbeSpec, repoCtx domain.RepoContex
 	}
 }
 
-// ID returns the configured workspace probe identifier.
 func (p *WorkspaceProbe) ID() string {
 	return p.spec.ID
 }
 
-// ProbeWorkspaces runs the external workspace-probe provider if trusted, or records
-// an UNVERIFIED failure without executing when untrusted, missing, timed out, or malformed.
 func (p *WorkspaceProbe) ProbeWorkspaces(ctx context.Context, req domain.WorkspaceProbeRequest) (domain.WorkspaceProbeResult, error) {
 	if !p.trusted {
 		return domain.WorkspaceProbeResult{

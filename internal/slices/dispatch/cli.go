@@ -49,12 +49,10 @@ Flags:
   -h, --help                     Show this help message
 `
 
-// Renderer formats dispatch slice outputs.
 type Renderer interface {
 	RenderDispatch(w io.Writer, report domain.DispatchReport, asJSON bool) error
 }
 
-// CommandDeps bundles the ports required by the `dispatch` vertical slice.
 type CommandDeps struct {
 	Describer       domain.ContractDescriber
 	RemoteDescriber domain.RemoteContractDescriber
@@ -68,7 +66,6 @@ type CommandDeps struct {
 	Now             func() time.Time
 }
 
-// RunCLI executes the `gh preflight dispatch` vertical slice.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("dispatch", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -218,7 +215,6 @@ func (f dispatchFlags) prepare(ctx context.Context, set map[string]bool, deps Co
 		return watchExecution{}, err
 	}
 
-	// Load local config first to obtain user-configured dispatchBindings (and local automation.json if local target).
 	localCfg, err := deps.Describer.Load(localDir)
 	if err != nil {
 		return watchExecution{}, err
@@ -256,7 +252,6 @@ func (f dispatchFlags) parseInputs(set map[string]bool, localDir string, stdin i
 			return inputBuildArgs{}, err
 		}
 	}
-	// Normalize and validate prompt instructions, context repos, and prefetch URLs early (fail-fast).
 	if instructionsSet || instructionsFileSet {
 		if err := validateInstructionsLength(f.instructions); err != nil {
 			return inputBuildArgs{}, err
@@ -307,8 +302,6 @@ func readInstructions(stdin io.Reader, localDir, file string) (string, error) {
 }
 
 func (f dispatchFlags) prepareReport(ctx context.Context, deps CommandDeps, localCfg domain.PreflightConfig, inputs inputBuildArgs) (domain.DispatchReport, error) {
-	// Resolve dispatch binding from user config when capability matches, or fall back
-	// to the configured "default" binding when neither --workflow nor --capability is set.
 	bindingKey := inputs.capability
 	if bindingKey == "" && strings.TrimSpace(f.workflowFlag) == "" {
 		bindingKey = defaultDispatchBindingKey
@@ -333,7 +326,6 @@ func (f dispatchFlags) prepareReport(ctx context.Context, deps CommandDeps, loca
 		return domain.DispatchReport{}, err
 	}
 
-	// Read workflow YAML locally or remotely.
 	wfBytes, wfFound, err := readWorkflowBytes(ctx, workflowSource{
 		targetRepo:      targetRepo,
 		repoRoot:        targetCfg.RepoRoot,
@@ -362,8 +354,6 @@ func (f dispatchFlags) prepareReport(ctx context.Context, deps CommandDeps, loca
 		return domain.DispatchReport{}, err
 	}
 
-	// Derive effective policy mode, hold, and capability from the FINAL mapped dispatch inputs
-	// so dispatchBindings.defaultInputs and --input overrides can never bypass effect/capability checks.
 	effectiveMode, effectiveHold, effectiveCapInput := resolveEffectivePolicyInputs(
 		binding, wfSchema, requestedInputs, f.modeFlag, f.holdFlag,
 	)
@@ -405,7 +395,6 @@ func (a *inputBuildArgs) resolveContext(ctx context.Context, contextRepos []stri
 		return err
 	}
 
-	// Reject conflicting CLI flags vs raw --input overrides, and forbid manual context_repo_ids spoofing.
 	ctxRepoKey := a.key("context_repos")
 	ctxRepoIDsKey := a.key("context_repo_ids")
 	prefetchKey := a.key("prefetch_urls")
@@ -423,7 +412,6 @@ func (a *inputBuildArgs) resolveContext(ctx context.Context, contextRepos []stri
 		}
 	}
 
-	// If caller passed raw --input context_repos=..., still resolve metadata and enforce visibility parity.
 	if len(normalizedContextRepos) == 0 {
 		if rawCtx, hasRaw := a.extraInputs[ctxRepoKey]; hasRaw && strings.TrimSpace(rawCtx) != "" {
 			normalizedContextRepos, err = normalizeContextRepos([]string{rawCtx}, targetRepo)
@@ -434,7 +422,6 @@ func (a *inputBuildArgs) resolveContext(ctx context.Context, contextRepos []stri
 		}
 	}
 
-	// Resolve numeric IDs and enforce fail-closed cross-repo visibility parity whenever context repos are requested.
 	contextResolution, err := resolveContextRepoMetadata(ctx, targetRepo, normalizedContextRepos, dispatcher)
 	if err != nil {
 		return err
@@ -447,10 +434,8 @@ func (a *inputBuildArgs) resolveContext(ctx context.Context, contextRepos []stri
 }
 
 func (a inputBuildArgs) requestedInputs() (map[string]string, error) {
-	// Build final workflow_dispatch input map from binding defaults + mapped CLI flags + explicit --input.
 	requestedInputs := buildInputs(a)
 	prefetchKey := a.key("prefetch_urls")
-	// Validate and normalize raw --input prefetch_urls if supplied directly.
 	if rawPrefetch, ok := a.extraInputs[prefetchKey]; ok && strings.TrimSpace(rawPrefetch) != "" {
 		normRaw, normErr := normalizePrefetchURLs([]string{rawPrefetch})
 		if normErr != nil {
@@ -459,7 +444,6 @@ func (a inputBuildArgs) requestedInputs() (map[string]string, error) {
 		requestedInputs[prefetchKey] = strings.Join(normRaw, "\n")
 	}
 
-	// Enforce prompt length cap even when supplied via explicit --input task_instructions=... / defaultInputs.
 	instrKey := a.key("instructions", "task_instructions", "instructions")
 	if finalInstr, ok := requestedInputs[instrKey]; ok && finalInstr != "" {
 		if err := validateInstructionsLength(finalInstr); err != nil {
@@ -471,8 +455,6 @@ func (a inputBuildArgs) requestedInputs() (map[string]string, error) {
 
 func (a inputBuildArgs) validatePolicies(in ValidationInput, effectiveCapInput string, bindings map[string]domain.DispatchBinding) []domain.Diagnostic {
 	diags := ValidateDispatch(in)
-	// If an explicit --input override targeted a different capability key that is separately
-	// configured or disabled in automation.json, validate that capability too.
 	capKey := a.key("capability")
 	if _, explicit := a.extraInputs[capKey]; !explicit || effectiveCapInput == "" || effectiveCapInput == in.PolicyCapability {
 		return diags
@@ -522,7 +504,6 @@ func resolveDispatchTarget(
 		return domain.PreflightConfig{}, "", false, fmt.Errorf("invalid -R/--repo %q (expected [HOST/]OWNER/REPO)", trimmedOverride)
 	}
 
-	// If local checkout explicitly matches -R and no explicit remote ref override is requested, use local files.
 	matchesLocal := localSlug != "" && domain.RepoSlugsMatch(localSlug, trimmedOverride)
 	if matchesLocal && trimmedRef == "" {
 		return lookup.localCfg, normalized, false, nil
@@ -554,7 +535,6 @@ func resolveLocalSlug(ctx context.Context, resolver domain.RepoSlugResolver, roo
 }
 
 func resolveRemoteRef(ctx context.Context, localSlug, trimmedRef string, deps CommandDeps) (domain.PreflightConfig, string, bool, error) {
-	// --ref explicitly supplied without -R: read automation.json and workflow remotely at that ref.
 	if localSlug == "" {
 		return domain.PreflightConfig{}, "", false, fmt.Errorf("--ref %q requires a target repository: pass -R [HOST/]OWNER/REPO or run inside a git repository with an origin remote", trimmedRef)
 	}
@@ -617,7 +597,6 @@ type inputBuildArgs struct {
 func buildInputs(a inputBuildArgs) map[string]string {
 	out := make(map[string]string)
 
-	// 1. Apply binding defaults first.
 	for k, v := range a.binding.DefaultInputs {
 		out[k] = v
 	}
@@ -655,8 +634,6 @@ func buildInputs(a inputBuildArgs) map[string]string {
 
 func (a inputBuildArgs) applyPolicyInputs(out map[string]string) {
 	if a.capabilitySet && a.capability != "" {
-		// Only inject capability input if not already set by binding.DefaultInputs, and
-		// if explicitly mapped or declared in the workflow schema.
 		key := a.key("capability")
 		if _, alreadyDefault := a.binding.DefaultInputs[key]; !alreadyDefault {
 			if _, inMap := a.binding.InputMap["capability"]; inMap || hasSchemaInput(a.schema, key) {
@@ -676,7 +653,6 @@ func (a inputBuildArgs) applyPolicyInputs(out map[string]string) {
 }
 
 func (a inputBuildArgs) applyContextInputs(out map[string]string) {
-	// Ensure resolved context_repos and context_repo_ids always reflect validated metadata.
 	if len(a.contextRepos) > 0 {
 		out[a.key("context_repos")] = strings.Join(a.contextRepos, ",")
 		idKey := a.key("context_repo_ids")
@@ -688,7 +664,6 @@ func (a inputBuildArgs) applyContextInputs(out map[string]string) {
 			delete(out, idKey)
 		}
 	} else if a.rawContextSupplied {
-		// Raw context_repos only contained self-references (deduped to empty); clear both fields so names/IDs stay aligned.
 		delete(out, a.key("context_repos"))
 		delete(out, a.key("context_repo_ids"))
 	}

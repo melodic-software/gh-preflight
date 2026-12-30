@@ -34,18 +34,15 @@ var (
 	markdownlintLineRe = regexp.MustCompile(`^(.+?):(\d+)(?::\d+)?\s+(?:error\s+)?([A-Z]+\d+(?:/[A-Za-z0-9-]+)?)\s+(.+)$`)
 )
 
-// MarkdownlintProvider lints Markdown files via `markdownlint-cli2`.
 type MarkdownlintProvider struct {
 	BaselineConfig string
 	Binary         string
 }
 
-// NewMarkdownlintProvider applies an optional base configuration beneath repository settings.
 func NewMarkdownlintProvider(baselineConfig string) *MarkdownlintProvider {
 	return &MarkdownlintProvider{Binary: markdownlintDefaultBin, BaselineConfig: baselineConfig}
 }
 
-// Descriptor describes the markdownlint check.
 func (p *MarkdownlintProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        domain.MarkdownlintCheckID,
@@ -60,12 +57,10 @@ func (p *MarkdownlintProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters Markdown files.
 func (p *MarkdownlintProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, markdownlintGlobs)
 }
 
-// Probe checks whether the repo configures markdownlint and `markdownlint-cli2` is installed.
 func (p *MarkdownlintProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Markdown) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
@@ -99,7 +94,6 @@ func (p *MarkdownlintProvider) WithoutExcluded(matchedFiles []string, repoCtx do
 	return existing
 }
 
-// Run executes `markdownlint-cli2` on matched Markdown files.
 func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -132,7 +126,6 @@ func (p *MarkdownlintProvider) Run(ctx context.Context, matchedFiles []string, r
 	})
 }
 
-// ParseMarkdownlintOutput parses finding lines emitted by `markdownlint-cli2`.
 func ParseMarkdownlintOutput(output string) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	for _, rawLine := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {

@@ -53,7 +53,6 @@ func TestValidatePRTitle(t *testing.T) {
 
 	testRevertDisabled(t, base)
 
-	// Scope required mode.
 	scoped := base
 	scoped.RequireScope = true
 	if diags, _ := domain.ValidatePRTitle("feat: no scope", scoped); len(diags) != 1 {
@@ -63,7 +62,6 @@ func TestValidatePRTitle(t *testing.T) {
 		t.Fatalf("expected scoped title to pass, got %+v", diags)
 	}
 
-	// Custom regex pattern.
 	custom := base
 	custom.CustomPattern = `^JIRA-\d+: .+$`
 	if diags, _ := domain.ValidatePRTitle("JIRA-42: ship feature", custom); len(diags) != 0 {
@@ -73,7 +71,6 @@ func TestValidatePRTitle(t *testing.T) {
 		t.Fatalf("expected custom pattern fail, got %+v", diags)
 	}
 
-	// Title mode off.
 	off := base
 	off.Mode = domain.TitleModeOff
 	if diags, _ := domain.ValidatePRTitle("", off); len(diags) != 0 {
@@ -83,7 +80,6 @@ func TestValidatePRTitle(t *testing.T) {
 
 func testRevertDisabled(t *testing.T, base domain.TitleContract) {
 	t.Helper()
-	// AcceptsRevert=false must reject Revert "..." titles and omit Revert hint from message.
 	noRevert := base
 	noRevert.AcceptsRevert = false
 	diags, err := domain.ValidatePRTitle(`Revert "feat: add preflight command"`, noRevert)
@@ -120,7 +116,6 @@ func TestValidatePRSections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidatePRBody unexpected error: %v", err)
 	}
-	// Expect: Summary missing, Verification empty, Follow-ups empty.
 	if len(diags) != 3 {
 		t.Fatalf("expected 3 section diagnostics, got %d: %+v", len(diags), diags)
 	}
@@ -133,10 +128,6 @@ type expectedLinkage struct {
 	negated    string
 }
 
-// TestLinkageLockstepMatrix verifies complete behavioral parity with the
-// PR linkage specification: closing keywords & inflections, non-closing markers,
-// no-issue escapes, 5-word clause-bounded negated closers, affirmative phrases,
-// curly apostrophes, and all Markdown/HTML masking forms.
 func TestLinkageLockstepMatrix(t *testing.T) {
 	contract := domain.DefaultPullRequestContract()
 	contract.Body.RequiredSections = []string{"Summary", "Fix", "Verification", "Related"}
@@ -383,7 +374,6 @@ func TestScaffoldPRBodyRendersSectionsAndGuidanceAndFailsUnfilledValidation(t *t
 		}
 	}
 
-	// An unfilled scaffold must fail empty-section & missing-linkage validation because comments are masked.
 	diags, err := domain.ValidatePRBody(body, contract.Body)
 	if err != nil {
 		t.Fatalf("ValidatePRBody() error: %v", err)
