@@ -614,10 +614,9 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 
 	boolVal := func(v bool) *bool { return &v }
 	cases := []struct {
-		name      string
-		raw       string
-		want      *domain.AutomationRunChecksPolicy
-		wantError bool
+		name string
+		raw  string
+		want *domain.AutomationRunChecksPolicy
 	}{
 		{
 			name: "boolean toggles and exclusions",
@@ -667,48 +666,12 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 				Shfmt:        boolVal(false),
 			},
 		},
-		{
-			name: "object missing enabled fails closed",
-			raw: `{
-  "checks": {
-    "runChecks": {
-      "shellcheck": { "reason": "missing enabled" }
-    }
-  }
-}`,
-			wantError: true,
-		},
-		{
-			name: "invalid switch type fails closed",
-			raw: `{
-  "checks": {
-    "runChecks": {
-      "shellcheck": "off"
-    }
-  }
-}`,
-			wantError: true,
-		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "automation.json"), []byte(tc.raw), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			loader := &configloader.Loader{
-				UserConfigPath: filepath.Join(dir, "nonexistent-user-config.json"),
-				EnvLookup:      func(string) string { return "" },
-			}
-			cfg, err := loader.Load(dir)
-			if tc.wantError {
-				if err == nil {
-					t.Fatalf("expected parse error, got nil (config=%+v)", cfg.Automation.Checks)
-				}
-				return
-			}
+			cfg, err := loadAutomation(t, tc.raw)
 			if err != nil {
 				t.Fatalf("Load returned unexpected error: %v", err)
 			}
@@ -720,6 +683,35 @@ func TestLoadAutomationRunChecksSwitchForms(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadAutomationRefusesInvalidRunChecksSwitches(t *testing.T) {
+	t.Parallel()
+
+	for name, raw := range map[string]string{
+		"object without enabled": `{"checks": {"runChecks": {"shellcheck": {"reason": "missing enabled"}}}}`,
+		"text":                   `{"checks": {"runChecks": {"shellcheck": "off"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if cfg, err := loadAutomation(t, raw); err == nil {
+				t.Fatalf("expected parse error, got nil (config=%+v)", cfg.Automation.Checks)
+			}
+		})
+	}
+}
+
+func loadAutomation(t *testing.T, automation string) (domain.PreflightConfig, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "automation.json"), []byte(automation), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := &configloader.Loader{
+		UserConfigPath: filepath.Join(dir, "nonexistent-user-config.json"),
+		EnvLookup:      func(string) string { return "" },
+	}
+	return loader.Load(dir)
 }
 
 func TestLoaderDiscoversMarkdownlintInSharedPolicyCheckout(t *testing.T) {
@@ -746,20 +738,21 @@ func TestLoaderDiscoversMarkdownlintInSharedPolicyCheckout(t *testing.T) {
 		}
 	}
 	loader := &configloader.Loader{UserConfigPath: user, EnvLookup: func(string) string { return "" }}
-	for _, tc := range []struct{ config, want string }{
-		{`{}`, ""},
-		{`{"prContractPolicy":"policies/pr.json"}`, base},
-		{`{"prContractPolicy":"policies/pr.json","checkPolicies":{"markdownlint":"explicit.jsonc"}}`, filepath.Join(shared, "explicit.jsonc")},
+	for _, tc := range []struct{ root, config, want string }{
+		{repo, `{}`, ""},
+		{repo, `{"prContractPolicy":"policies/pr.json"}`, base},
+		{shared, `{"prContractPolicy":"policies/pr.json"}`, ""},
+		{repo, `{"prContractPolicy":"policies/pr.json","checkPolicies":{"markdownlint":"explicit.jsonc"}}`, filepath.Join(shared, "explicit.jsonc")},
 	} {
 		if err := os.WriteFile(user, []byte(tc.config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := loader.Load(repo)
+		cfg, err := loader.Load(tc.root)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := cfg.CheckPolicies["markdownlint"]; got != tc.want {
-			t.Errorf("config %s: markdownlint = %q, want %q", tc.config, got, tc.want)
+			t.Errorf("repository %s, config %s: markdownlint = %q, want %q", tc.root, tc.config, got, tc.want)
 		}
 	}
 }

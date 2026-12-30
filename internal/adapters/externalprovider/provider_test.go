@@ -163,53 +163,50 @@ func TestRepoProviderTrustedViaTrustedReposAndFlag(t *testing.T) {
 	}
 }
 
-func TestExternalProviderFailureModesAreFailClosed(t *testing.T) {
+func runProviderScript(t *testing.T, unixBody, windowsBody string, timeoutSeconds int) ([]domain.Diagnostic, error) {
+	t.Helper()
 	dir := t.TempDir()
+	repo := domain.RepoContext{RepoRoot: dir}
+	provider := externalprovider.New(domain.ExternalProviderSpec{
+		ID:             "script",
+		Command:        writeExecutableScript(t, dir, "script", unixBody, windowsBody),
+		TimeoutSeconds: timeoutSeconds,
+		Source:         domain.ExternalSourceUser,
+		ProviderDir:    dir,
+	}, repo)
+	return provider.Run(context.Background(), []string{"a.txt"}, repo)
+}
 
-	t.Run("invalid JSON fails closed", func(t *testing.T) {
-		cmd := writeExecutableScript(t, dir, "badjson", "echo not-json\n", "@echo not-json\r\n")
-		spec := domain.ExternalProviderSpec{ID: "badjson", Command: cmd, Source: domain.ExternalSourceUser, ProviderDir: dir}
-		p := externalprovider.New(spec, domain.RepoContext{RepoRoot: dir})
-		diags, err := p.Run(context.Background(), []string{"a.txt"}, domain.RepoContext{RepoRoot: dir})
-		if err != nil || len(diags) != 1 || diags[0].Rule != "provider-protocol-error" {
-			t.Fatalf("expected provider-protocol-error, got diags=%+v err=%v", diags, err)
-		}
-	})
-
-	t.Run("wrong schemaVersion fails closed", func(t *testing.T) {
-		cmd := writeExecutableScript(t, dir, "badver", `echo '{"schemaVersion":"wrong.v0","diagnostics":[]}'`, `@echo {"schemaVersion":"wrong.v0","diagnostics":[]}`)
-		spec := domain.ExternalProviderSpec{ID: "badver", Command: cmd, Source: domain.ExternalSourceUser, ProviderDir: dir}
-		p := externalprovider.New(spec, domain.RepoContext{RepoRoot: dir})
-		diags, err := p.Run(context.Background(), []string{"a.txt"}, domain.RepoContext{RepoRoot: dir})
-		if err != nil || len(diags) != 1 || diags[0].Rule != "provider-protocol-error" {
-			t.Fatalf("expected provider-protocol-error, got diags=%+v err=%v", diags, err)
-		}
-	})
-
-	t.Run("exit 2 fails closed", func(t *testing.T) {
-		cmd := writeExecutableScript(t, dir, "exit2", "echo boom >&2; exit 2\n", "@echo boom 1>&2\r\n@exit /b 2\r\n")
-		spec := domain.ExternalProviderSpec{ID: "exit2", Command: cmd, Source: domain.ExternalSourceUser, ProviderDir: dir}
-		p := externalprovider.New(spec, domain.RepoContext{RepoRoot: dir})
-		diags, err := p.Run(context.Background(), []string{"a.txt"}, domain.RepoContext{RepoRoot: dir})
-		if err != nil || len(diags) != 1 || diags[0].Rule != "provider-execution-error" {
-			t.Fatalf("expected provider-execution-error, got diags=%+v err=%v", diags, err)
-		}
-	})
-
-	if runtime.GOOS != "windows" {
-		t.Run("timeout is unverified, not a finding", func(t *testing.T) {
-			cmd := writeExecutableScript(t, dir, "slow", "sleep 3\n", "")
-			spec := domain.ExternalProviderSpec{ID: "slow", Command: cmd, TimeoutSeconds: 1, Source: domain.ExternalSourceUser, ProviderDir: dir}
-			p := externalprovider.New(spec, domain.RepoContext{RepoRoot: dir})
-			diags, err := p.Run(context.Background(), []string{"a.txt"}, domain.RepoContext{RepoRoot: dir})
-			var unverified *domain.UnverifiedError
-			if !errors.As(err, &unverified) || len(diags) != 0 {
-				t.Fatalf("expected UnverifiedError and no findings, got diags=%+v err=%v", diags, err)
-			}
-			if unverified.Reason != "timed out after 1s, not checked" || unverified.Remediation == "" {
-				t.Fatalf("unexpected timeout details: %+v", unverified)
+func TestExternalProviderFailureModesAreFailClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		unixBody    string
+		windowsBody string
+		wantRule    string
+	}{
+		"invalid JSON":        {"echo not-json\n", "@echo not-json\r\n", "provider-protocol-error"},
+		"wrong schemaVersion": {`echo '{"schemaVersion":"wrong.v0","diagnostics":[]}'`, `@echo {"schemaVersion":"wrong.v0","diagnostics":[]}`, "provider-protocol-error"},
+		"exit 2":              {"echo boom >&2; exit 2\n", "@echo boom 1>&2\r\n@exit /b 2\r\n", "provider-execution-error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			diags, err := runProviderScript(t, tc.unixBody, tc.windowsBody, 0)
+			if err != nil || len(diags) != 1 || diags[0].Rule != tc.wantRule {
+				t.Fatalf("expected %s, got diags=%+v err=%v", tc.wantRule, diags, err)
 			}
 		})
+	}
+}
+
+func TestExternalProviderTimeoutIsUnverifiedAndNoFinding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture test runs on POSIX")
+	}
+	diags, err := runProviderScript(t, "sleep 3\n", "", 1)
+	var unverified *domain.UnverifiedError
+	if !errors.As(err, &unverified) || len(diags) != 0 {
+		t.Fatalf("expected UnverifiedError and no findings, got diags=%+v err=%v", diags, err)
+	}
+	if unverified.Reason != "timed out after 1s, not checked" || unverified.Remediation == "" {
+		t.Fatalf("unexpected timeout details: %+v", unverified)
 	}
 }
 

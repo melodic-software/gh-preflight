@@ -2,6 +2,7 @@ package githubcli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -218,57 +219,30 @@ func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (
 	}
 
 	stdout, stderr, err := d.runWithEnv(ctx, args, nil, extraEnv)
-	combined := combineOutputs(stdout, stderr)
-	parsedConclusion := parseWatchConclusion(combined)
+	result := domain.WatchRunResult{RunID: runID, RunURL: req.RunURL, Output: combineOutputs(stdout, stderr)}
+	parsedConclusion := parseWatchConclusion(result.Output)
 
 	if err == nil {
-		conclusion := parsedConclusion
-		if conclusion == "" {
-			conclusion = "success"
-		}
-		return domain.WatchRunResult{
-			RunID:      runID,
-			RunURL:     req.RunURL,
-			Status:     "completed",
-			Conclusion: conclusion,
-			ExitCode:   0,
-			Output:     combined,
-		}, nil
+		result.Status, result.Conclusion = "completed", cmp.Or(parsedConclusion, "success")
+		return result, nil
 	}
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return domain.WatchRunResult{
-			RunID:      runID,
-			RunURL:     req.RunURL,
-			Status:     "timed_out",
-			Conclusion: "timed_out",
-			ExitCode:   extractExitCode(err, 124),
-			Output:     combined,
-		}, ctxErr
+		result.Status, result.Conclusion = "timed_out", "timed_out"
+		result.ExitCode = extractExitCode(err, 124)
+		return result, ctxErr
 	}
 
 	if exitCode, isExit := extractProcessExitCode(err, parsedConclusion != ""); isExit {
-		if viewStatus, viewConclusion, completed := d.inspectCompletedRun(ctx, runID, repoRef, extraEnv); completed {
-			conclusion := viewConclusion
-			if conclusion == "" {
-				conclusion = parsedConclusion
-			}
-			if conclusion == "" {
-				conclusion = "failure"
-			}
-			return domain.WatchRunResult{
-				RunID:      runID,
-				RunURL:     req.RunURL,
-				Status:     viewStatus,
-				Conclusion: conclusion,
-				ExitCode:   exitCode,
-				Output:     combined,
-			}, nil
+		if status, conclusion, completed := d.inspectCompletedRun(ctx, runID, repoRef, extraEnv); completed {
+			result.Status, result.Conclusion = status, cmp.Or(conclusion, parsedConclusion, "failure")
+			result.ExitCode = exitCode
+			return result, nil
 		}
 	}
 
-	if combined != "" {
-		return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w: %s", runID, err, combined)
+	if result.Output != "" {
+		return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w: %s", runID, err, result.Output)
 	}
 	return domain.WatchRunResult{}, fmt.Errorf("gh run watch %s: %w", runID, err)
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,50 +37,39 @@ func (d *GitChangeDetector) InspectLocalWorktrees(ctx context.Context, repoRoot 
 	if err != nil {
 		return nil, nil, fmt.Errorf("git worktree list --porcelain: %w", err)
 	}
+	worktrees := slices.DeleteFunc(parseWorktreePorcelain(out), func(wt porcelainWorktree) bool {
+		return wt.Bare || wt.Prunable || strings.TrimSpace(wt.Path) == ""
+	})
 
-	rawWorktrees := parseWorktreePorcelain(out)
 	repoSlug, _ := d.ResolveSlug(ctx, trimmedRoot)
-	targetCanon := canonicalFSPath(trimmedRoot)
-
-	var nonBare []porcelainWorktree
-	for _, wt := range rawWorktrees {
-		if wt.Bare || wt.Prunable || strings.TrimSpace(wt.Path) == "" {
-			continue
-		}
-		nonBare = append(nonBare, wt)
-	}
-
-	entries := make([]domain.WorkspaceEntry, len(nonBare))
-	workerCount := min(localWorktreeConcurrency, len(nonBare))
-	if workerCount > 0 {
-		jobs := make(chan int, len(nonBare))
-		for i := range nonBare {
-			jobs <- i
-		}
-		close(jobs)
-
-		var wg sync.WaitGroup
-		wg.Add(workerCount)
-		for range workerCount {
-			go func() {
-				defer wg.Done()
-				for idx := range jobs {
-					entries[idx] = inspectOneWorktree(ctx, nonBare[idx], repoSlug, targetCanon)
-				}
-			}()
-		}
-		wg.Wait()
-	}
-
+	entries := inspectWorktrees(ctx, worktrees, repoSlug, canonicalFSPath(trimmedRoot))
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].CurrentTarget != entries[j].CurrentTarget {
 			return entries[i].CurrentTarget
 		}
 		return entries[i].Path < entries[j].Path
 	})
+	return entries, inspectLocalFreshness(ctx, trimmedRoot), nil
+}
 
-	freshness := inspectLocalFreshness(ctx, trimmedRoot)
-	return entries, freshness, nil
+func inspectWorktrees(ctx context.Context, worktrees []porcelainWorktree, repoSlug, targetCanon string) []domain.WorkspaceEntry {
+	jobs := make(chan int, len(worktrees))
+	for i := range worktrees {
+		jobs <- i
+	}
+	close(jobs)
+
+	entries := make([]domain.WorkspaceEntry, len(worktrees))
+	var wg sync.WaitGroup
+	for range min(localWorktreeConcurrency, len(worktrees)) {
+		wg.Go(func() {
+			for i := range jobs {
+				entries[i] = inspectOneWorktree(ctx, worktrees[i], repoSlug, targetCanon)
+			}
+		})
+	}
+	wg.Wait()
+	return entries
 }
 
 func inspectOneWorktree(ctx context.Context, wt porcelainWorktree, repoSlug string, targetCanon string) domain.WorkspaceEntry {
@@ -203,34 +193,24 @@ func parseWorktreePorcelain(out string) []porcelainWorktree {
 }
 
 func applyPorcelainV2Status(entry *domain.WorkspaceEntry, out string) {
-	for _, rawLine := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
-		if rawLine == "" {
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
+		if line == "" {
 			continue
 		}
-		switch {
-		case strings.HasPrefix(rawLine, "# branch.head "):
-			head := strings.TrimSpace(strings.TrimPrefix(rawLine, "# branch.head "))
-			if head != "" {
-				entry.Branch = head
-				entry.IsDetached = head == "(detached)"
-			}
-		case strings.HasPrefix(rawLine, "# branch.upstream "):
-			entry.Upstream = strings.TrimSpace(strings.TrimPrefix(rawLine, "# branch.upstream "))
-		case strings.HasPrefix(rawLine, "# branch.ab "):
-			fields := strings.Fields(strings.TrimPrefix(rawLine, "# branch.ab "))
-			for _, f := range fields {
-				if strings.HasPrefix(f, "+") {
-					if n, err := strconv.Atoi(strings.TrimPrefix(f, "+")); err == nil {
-						entry.Ahead = n
-					}
-				} else if strings.HasPrefix(f, "-") {
-					if n, err := strconv.Atoi(strings.TrimPrefix(f, "-")); err == nil {
-						entry.Behind = n
-					}
-				}
-			}
-		case !strings.HasPrefix(rawLine, "#"):
+		header, isHeader := strings.CutPrefix(line, "#")
+		if !isHeader {
 			entry.DirtyCount++
+			continue
+		}
+		name, value, _ := strings.Cut(strings.TrimSpace(header), " ")
+		switch name {
+		case "branch.head":
+			entry.Branch = value
+			entry.IsDetached = value == "(detached)"
+		case "branch.upstream":
+			entry.Upstream = value
+		case "branch.ab":
+			_, _ = fmt.Sscanf(value, "+%d -%d", &entry.Ahead, &entry.Behind)
 		}
 	}
 }
