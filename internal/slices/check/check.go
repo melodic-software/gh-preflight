@@ -29,7 +29,7 @@ Flags:
   --changed                Scope checks to changed, staged, unstaged, and untracked files
   --base <ref>             Base git ref for --changed diff (default: auto-detected origin/HEAD or main)
   --profile fast|full      Check profile tier (default: fast)
-  --only <id1,id2>         Comma-separated allowlist of check IDs to run
+  --only <id1,id2>         Comma-separated allowlist of check IDs to run (an unknown ID is an error)
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip
   --jobs <n>               Maximum concurrent checks (or GH_PREFLIGHT_JOBS; default: min(CPU, 6))
   --budget-ms <ms>         Advisory latency budget in milliseconds (or GH_PREFLIGHT_BUDGET_MS)

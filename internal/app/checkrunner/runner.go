@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,6 +83,10 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 		providers = deps.BuildProvider(cfg, repoCtx)
 	}
 
+	if err := requireKnownChecks(opts.Only, providers); err != nil {
+		return domain.RunSummary{}, err
+	}
+
 	selected, trustDiags := selectProviders(providers, cfg, repoCtx, opts)
 
 	runStarted := time.Now()
@@ -135,6 +140,20 @@ func Execute(ctx context.Context, cfg domain.PreflightConfig, opts Options, deps
 		Results:        results,
 		Diagnostics:    allDiags,
 	}, nil
+}
+
+func requireKnownChecks(only []string, providers []domain.CheckProvider) error {
+	known := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		known = append(known, provider.Descriptor().ID)
+	}
+	for _, id := range only {
+		if !slices.Contains(known, id) {
+			sort.Strings(known)
+			return fmt.Errorf("--only names the unknown check %q; known checks: %s", id, strings.Join(known, ", "))
+		}
+	}
+	return nil
 }
 
 func selectProviders(providers []domain.CheckProvider, cfg domain.PreflightConfig, repoCtx domain.RepoContext, opts Options) ([]domain.CheckProvider, []domain.Diagnostic) {

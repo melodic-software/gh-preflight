@@ -167,6 +167,30 @@ func assertUntrustedDisableErrors(t *testing.T, diags []domain.Diagnostic) {
 	}
 }
 
+func TestOnlyRefusesAnUnknownCheck(t *testing.T) {
+	known := &spyProvider{desc: domain.ProviderDescriptor{ID: "known", Profiles: []domain.Profile{domain.ProfileFast}}}
+	run := func(only ...string) error {
+		known.ran = false
+		_, err := checkrunner.Execute(context.Background(), domain.PreflightConfig{RepoRoot: t.TempDir()}, checkrunner.Options{
+			ChangedOnly: true,
+			Only:        only,
+		}, checkrunner.Deps{
+			Detector: stubDetector{changed: []string{"main.go"}, resolvedBase: "origin/main"},
+			BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+				return []domain.CheckProvider{known}
+			},
+		})
+		return err
+	}
+
+	if err := run("known"); err != nil || !known.ran {
+		t.Fatalf("a known check: ran=%t, err=%v", known.ran, err)
+	}
+	if err := run("known", "retired"); err == nil || known.ran || !strings.Contains(err.Error(), "\"retired\"") {
+		t.Fatalf("an unknown check must stop the run before any check starts: ran=%t, err=%v", known.ran, err)
+	}
+}
+
 func TestDefaultParallelism(t *testing.T) {
 	tests := []struct {
 		name   string
