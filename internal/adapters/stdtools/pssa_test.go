@@ -21,6 +21,19 @@ func runPSSAStub(t *testing.T, root, policy string) (string, []domain.Diagnostic
 	return filepath.Join(root, capture), diags
 }
 
+func readPSSASettingsPath(t *testing.T, capture string) any {
+	t.Helper()
+	raw, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	return payload["settingsPath"]
+}
+
 func TestPowerShellAnalyzerSettingsPath(t *testing.T) {
 	policy := writeFixture(t, t.TempDir(), "shared.psd1", "@{}\n")
 	for _, tc := range []struct {
@@ -42,15 +55,7 @@ func TestPowerShellAnalyzerSettingsPath(t *testing.T) {
 			if len(diags) != 0 {
 				t.Fatalf("unexpected diagnostics: %+v", diags)
 			}
-			raw, err := os.ReadFile(capture)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var payload map[string]any
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				t.Fatal(err)
-			}
-			if got := payload["settingsPath"]; got != want {
+			if got := readPSSASettingsPath(t, capture); got != want {
 				t.Fatalf("settingsPath = %q, want %q", got, want)
 			}
 		})
