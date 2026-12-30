@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -58,9 +59,9 @@ func TestPowerShellAnalyzerSettingsPath(t *testing.T) {
 
 func TestPowerShellAnalyzerInvalidPolicy(t *testing.T) {
 	dir := t.TempDir()
-	for _, tc := range []struct{ name, policy string }{
-		{"missing", filepath.Join(dir, "missing.psd1")},
-		{"directory", dir},
+	for _, tc := range []struct{ name, policy, cause string }{
+		{"missing", filepath.Join(dir, "missing.psd1"), "no such file"},
+		{"directory", dir, "is a directory"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			capture, diags := runPSSAStub(t, t.TempDir(), tc.policy)
@@ -69,6 +70,9 @@ func TestPowerShellAnalyzerInvalidPolicy(t *testing.T) {
 			}
 			if len(diags) != 1 || diags[0].CheckID != PowerShellAnalyzerCheckID || diags[0].Severity != domain.SeverityError {
 				t.Fatalf("expected one PowerShell analyzer error, got %+v", diags)
+			}
+			if got := diags[0].Message; !strings.Contains(got, tc.policy) || !strings.Contains(got, tc.cause) {
+				t.Errorf("message %q does not name the path %q and the cause %q", got, tc.policy, tc.cause)
 			}
 		})
 	}
