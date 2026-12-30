@@ -17,13 +17,11 @@ type IssueFieldSpec struct {
 	Options     []string `json:"options,omitempty"`
 }
 
-// Values of a section's requiredFrom: the stage from which an issue needs it.
 const (
 	RequiredFromFiling = "filing"
 	RequiredFromReady  = "ready"
 )
 
-// IssueSectionSpec is a section defined once and listed by id in each type that uses it.
 type IssueSectionSpec struct {
 	Heading      string   `json:"heading"`
 	Kind         string   `json:"kind,omitempty"`
@@ -40,8 +38,7 @@ type IssueTypeSpec struct {
 	NativeType  string           `json:"nativeType,omitempty"`
 	Labels      []string         `json:"labels,omitempty"`
 	Fields      []IssueFieldSpec `json:"fields,omitempty"`
-	// Sections is input only: loading a contract resolves it into Fields.
-	Sections []string `json:"sections,omitempty"`
+	Sections    []string         `json:"sections,omitempty"`
 }
 
 type IssueBodyContract struct {

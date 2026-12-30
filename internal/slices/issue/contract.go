@@ -66,8 +66,6 @@ func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 	return contract, nil
 }
 
-// resolveSections turns each type's section ids into its field list, so that
-// readers of a loaded contract see one resolved list per type.
 func resolveSections(contract *domain.IssueBodyContract) error {
 	for _, id := range slices.Sorted(maps.Keys(contract.Sections)) {
 		from := contract.Sections[id].RequiredFrom

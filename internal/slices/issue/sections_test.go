@@ -112,8 +112,6 @@ func TestSectionHoldingOnlyACommentIsEmpty(t *testing.T) {
 	}
 }
 
-// structureCase is one random contract written in both structures, with an
-// issue text for each of its types.
 type structureCase struct {
 	shared, inline []byte
 	bodies         map[string]string
