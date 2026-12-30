@@ -9,7 +9,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// Diagnostic check and rule identifiers for the dispatch slice.
 const (
 	CheckID = "dispatch-preflight"
 
@@ -28,14 +27,12 @@ const (
 	RuleWatchRunFailed           = "watch-run-failed"
 )
 
-// Supported dispatch execution modes.
 const (
 	ModeReadonly = "readonly"
 	ModeDraftPR  = "draft-pr"
 	ModePR       = "pr"
 )
 
-// ValidationInput bundles all policy and workflow schema inputs for dispatch preflight validation.
 type ValidationInput struct {
 	Automation       domain.AutomationConfig
 	PolicyCapability string
@@ -48,7 +45,6 @@ type ValidationInput struct {
 	RequestedInputs  map[string]string
 }
 
-// RequiredEffects returns the automation.json allowedEffects required for mode and hold.
 func RequiredEffects(mode string, hold bool) []string {
 	var effects []string
 	switch mode {
@@ -63,11 +59,9 @@ func RequiredEffects(mode string, hold bool) []string {
 	return effects
 }
 
-// ValidateDispatch checks automation.json capability/stage/effect policies and workflow_dispatch input schema.
 func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 
-	// 1. Check automation.json stage policy if a stage name is targeted or matches PolicyStage.
 	if in.Automation.Present && in.PolicyStage != "" {
 		if st, exists := in.Automation.Stages[in.PolicyStage]; exists && st.IsDisabled() {
 			diags = append(diags, domain.Diagnostic{
@@ -84,7 +78,6 @@ func ValidateDispatch(in ValidationInput) []domain.Diagnostic {
 	if in.Automation.Present && in.PolicyCapability != "" {
 		diags = append(diags, validateCapability(in)...)
 	}
-	// 3. Validate workflow existence, dispatchability, and input schema.
 	if !in.WorkflowFound {
 		diags = append(diags, domain.Diagnostic{
 			CheckID:     CheckID,

@@ -23,7 +23,6 @@ var (
 	exitStatusPattern      = regexp.MustCompile(`exit status (\d+)`)
 )
 
-// EnvCommandRunner executes a CLI invocation with optional additional environment variables.
 type EnvCommandRunner func(ctx context.Context, bin string, args []string, stdin []byte, extraEnv []string) (stdout []byte, stderr []byte, err error)
 
 func defaultEnvCommandRunner(ctx context.Context, bin string, args []string, stdin []byte, extraEnv []string) ([]byte, []byte, error) {
@@ -48,14 +47,12 @@ func defaultEnvCommandRunner(ctx context.Context, bin string, args []string, std
 	return outBuf.Bytes(), errBuf.Bytes(), runErr
 }
 
-// Dispatcher implements domain.CapabilityDispatcher and domain.RemoteFileReader via `gh`.
 type Dispatcher struct {
 	Binary    string
 	Runner    CommandRunner
 	EnvRunner EnvCommandRunner
 }
 
-// NewDispatcher returns a Dispatcher invoking `gh` from PATH.
 func NewDispatcher() *Dispatcher {
 	return &Dispatcher{
 		Binary:    ghBinary,
@@ -94,8 +91,6 @@ func repositoryEndpoint(repoSlug string) (host string, endpoint string, err erro
 	return host, fmt.Sprintf("repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo)), nil
 }
 
-// ReadRepoFile reads a file from a remote GitHub repository via the Contents API.
-// Returns found=false, err=nil when GitHub responds with 404 Not Found.
 func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath string, ref string) ([]byte, bool, error) {
 	host, repoEndpoint, err := repositoryEndpoint(repoSlug)
 	if err != nil {
@@ -129,7 +124,6 @@ func (d *Dispatcher) ReadRepoFile(ctx context.Context, repoSlug string, filePath
 	return stdout, true, nil
 }
 
-// GetRepositoryMetadata fetches numeric repository ID and visibility metadata via `gh api repos/<owner>/<repo>`.
 func (d *Dispatcher) GetRepositoryMetadata(ctx context.Context, repoSlug string) (domain.RepositoryMetadata, error) {
 	host, endpoint, err := repositoryEndpoint(repoSlug)
 	if err != nil {
@@ -166,7 +160,6 @@ func (d *Dispatcher) GetRepositoryMetadata(ctx context.Context, repoSlug string)
 	}, nil
 }
 
-// DispatchWorkflow triggers a workflow_dispatch event via `gh workflow run`.
 func (d *Dispatcher) DispatchWorkflow(ctx context.Context, req domain.WorkflowDispatchRequest) (domain.WorkflowDispatchResult, error) {
 	if strings.TrimSpace(req.Workflow) == "" {
 		return domain.WorkflowDispatchResult{}, fmt.Errorf("workflow name or file is required")
@@ -211,8 +204,6 @@ func (d *Dispatcher) DispatchWorkflow(ctx context.Context, req domain.WorkflowDi
 	}, nil
 }
 
-// WatchRun watches a workflow run to completion via `gh run watch <runID> --exit-status`,
-// bounded by ctx and propagating GH_HOST for non-default GitHub hosts.
 func (d *Dispatcher) WatchRun(ctx context.Context, req domain.WatchRunRequest) (domain.WatchRunResult, error) {
 	runID := strings.TrimSpace(req.RunID)
 	if runID == "" {

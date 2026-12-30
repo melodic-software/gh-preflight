@@ -60,14 +60,12 @@ const peerRepoFieldsFragment = `fragment PeerRepoFields on Repository {
   }
 }`
 
-// PeerClient implements domain.RemotePeerReader via a single batched `gh api graphql` call.
 type PeerClient struct {
 	Binary string
 	Runner CommandRunner
 	Now    func() time.Time
 }
 
-// NewPeerClient returns a PeerClient invoking `gh` from PATH.
 func NewPeerClient() *PeerClient {
 	return &PeerClient{
 		Binary: ghBinary,
@@ -104,9 +102,6 @@ type parsedRepoTarget struct {
 	aliasKey string
 }
 
-// ReadPeerSnapshots fetches open PRs, claimed issues, default-branch OID, and recent non-default
-// branches across up to domain.MaxPeerBatchRepos repositories in one aliased GraphQL HTTP call
-// per GitHub host (55 connection nodes per repo; zero nested label connections).
 func (c *PeerClient) ReadPeerSnapshots(ctx context.Context, repos []string, claimLabel string, recentWindowMinutes int) (domain.RemotePeerBatch, error) {
 	if len(repos) == 0 {
 		return domain.RemotePeerBatch{}, nil

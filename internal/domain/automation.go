@@ -17,13 +17,11 @@ func ChangeEffects() []string {
 	return []string{effectBranchPush, effectPullRequestWrite}
 }
 
-// StagePolicy represents the parsed policy for a named automation stage.
 type StagePolicy struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 	Mode    string `json:"mode,omitempty"`
 }
 
-// IsDisabled reports whether the stage is explicitly disabled or set to mode "off".
 func (s StagePolicy) IsDisabled() bool {
 	if s.Enabled != nil && !*s.Enabled {
 		return true
@@ -31,7 +29,6 @@ func (s StagePolicy) IsDisabled() bool {
 	return strings.EqualFold(strings.TrimSpace(s.Mode), "off")
 }
 
-// IsEnabled reports whether the stage is enabled.
 func (s StagePolicy) IsEnabled() bool {
 	if s.IsDisabled() {
 		return false
@@ -42,20 +39,17 @@ func (s StagePolicy) IsEnabled() bool {
 	return strings.TrimSpace(s.Mode) != ""
 }
 
-// CapabilityActivityPolicy represents an optional activity-level effect entry inside a capability.
 type CapabilityActivityPolicy struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 	Effect  string `json:"effect,omitempty"`
 }
 
-// CapabilityPolicy represents a named capability entry in automation.json.
 type CapabilityPolicy struct {
 	Enabled        *bool                               `json:"enabled,omitempty"`
 	AllowedEffects []string                            `json:"allowedEffects,omitempty"`
 	Activities     map[string]CapabilityActivityPolicy `json:"activities,omitempty"`
 }
 
-// IsEnabled reports whether the capability is explicitly enabled (fail-closed when omitted).
 func (c CapabilityPolicy) IsEnabled() bool {
 	return c.Enabled != nil && *c.Enabled
 }
@@ -80,7 +74,6 @@ func (c CapabilityPolicy) AllowsChanges() *bool {
 	return c.Enabled
 }
 
-// WorkAdmissionPolicy represents workAdmission settings in automation.json.
 type WorkAdmissionPolicy struct {
 	Enabled    *bool    `json:"enabled,omitempty"`
 	LowWater   *int     `json:"lowWater,omitempty"`
@@ -96,14 +89,12 @@ type DiscoveryPolicy struct {
 	CrossRepoRead bool `json:"crossRepoRead"`
 }
 
-// WorkTrackingPolicy represents workTracking settings in automation.json.
 type WorkTrackingPolicy struct {
 	Provider    string `json:"provider,omitempty"`
 	StatusField string `json:"statusField,omitempty"`
 	Project     string `json:"project,omitempty"`
 }
 
-// AutomationRunChecksPolicy captures per-check toggles and exclusion patterns from automation.json.
 type AutomationRunChecksPolicy struct {
 	Markdown            *bool  `json:"markdown,omitempty"`
 	MarkdownExtraGlobs  string `json:"markdownExtraGlobs,omitempty"`
@@ -147,7 +138,6 @@ type StaticAnalysisPolicy struct {
 	Tools map[string]StaticAnalysisToolPolicy `json:"tools,omitempty"`
 }
 
-// AutomationChecksPolicy captures local repo-parity check metadata from automation.json.
 type AutomationChecksPolicy struct {
 	Languages           []string                   `json:"languages,omitempty"`
 	PrePrCommand        string                     `json:"prePrCommand,omitempty"`
@@ -182,7 +172,6 @@ func (c *AutomationChecksPolicy) StaticAnalysisTool(id string) StaticAnalysisToo
 	return tool
 }
 
-// AutomationConfig captures capability readiness and workflow policies parsed from automation.json.
 type AutomationConfig struct {
 	Present       bool                        `json:"present,omitempty"`
 	Source        string                      `json:"source,omitempty"`
@@ -194,8 +183,6 @@ type AutomationConfig struct {
 	Capabilities  map[string]CapabilityPolicy `json:"capabilities,omitempty"`
 }
 
-// DispatchBinding maps a capability or alias in user config to a workflow dispatch target
-// and input translation rules so zero org or workflow names are hardcoded.
 type DispatchBinding struct {
 	Provider      string            `json:"provider,omitempty"`
 	Workflow      string            `json:"workflow"`

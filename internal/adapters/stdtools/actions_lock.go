@@ -25,17 +25,14 @@ var actionsLockGlobs = []string{
 	".github/actions/**/action.{yml,yaml}",
 }
 
-// ActionsLockProvider verifies GitHub Actions lockfiles with the gh-actions-lock extension.
 type ActionsLockProvider struct {
 	Binary string
 }
 
-// NewActionsLockProvider returns a new ActionsLockProvider.
 func NewActionsLockProvider() *ActionsLockProvider {
 	return &ActionsLockProvider{Binary: "gh"}
 }
 
-// Descriptor describes the actions-lock check.
 func (p *ActionsLockProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        actionsLockCheckID,
@@ -50,12 +47,10 @@ func (p *ActionsLockProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters workflow, composite action, and actions.lock paths.
 func (p *ActionsLockProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, actionsLockGlobs)
 }
 
-// Probe checks whether the repo uses actions.lock and `gh actions-lock` is installed.
 func (p *ActionsLockProvider) Probe(ctx context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if repoCtx.RepoRoot != "" {
 		if _, err := os.Stat(filepath.Join(repoCtx.RepoRoot, filepath.FromSlash(actionsLockRelPath))); err != nil {
@@ -135,7 +130,6 @@ func (p *ActionsLockProvider) Run(ctx context.Context, files []string, repoCtx d
 	return ParseActionsLockOutput(out.Stdout, out.Stderr, out.ExitCode), nil
 }
 
-// ParseActionsLockOutput parses JSON or text output from `gh actions-lock`.
 func ParseActionsLockOutput(stdout string, stderr string, exitCode int) []domain.Diagnostic {
 	trimmed := strings.TrimSpace(stdout)
 	if strings.HasPrefix(trimmed, "{") {

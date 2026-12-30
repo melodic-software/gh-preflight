@@ -21,7 +21,6 @@ func isRunCheckDisabled(toggle *bool) bool {
 	return toggle != nil && !*toggle
 }
 
-// FilterExcludedGlobs removes repo-relative file paths matching any exclusion glob pattern.
 func FilterExcludedGlobs(files []string, patterns []string) []string {
 	if len(files) == 0 || len(patterns) == 0 {
 		return files

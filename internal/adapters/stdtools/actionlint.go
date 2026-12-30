@@ -27,7 +27,6 @@ var (
 	}
 )
 
-// ActionlintProvider lints GitHub Actions workflow YAML files via `actionlint`.
 type ActionlintProvider struct {
 	presentFiles
 	Binary     string
@@ -38,7 +37,6 @@ func NewActionlintProvider(policyPath string) *ActionlintProvider {
 	return &ActionlintProvider{Binary: "actionlint", PolicyPath: policyPath}
 }
 
-// Descriptor describes the actionlint check.
 func (p *ActionlintProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        ActionlintCheckID,
@@ -53,12 +51,10 @@ func (p *ActionlintProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters `.github/workflows/*.{yml,yaml}` paths.
 func (p *ActionlintProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, actionlintGlobs)
 }
 
-// Probe checks whether `actionlint` is available on PATH.
 func (p *ActionlintProvider) Probe(_ context.Context, _ domain.RepoContext) domain.CapabilityProbe {
 	if _, ok := lookupBinary(p.binaryName()); !ok {
 		return capabilityUnavailable("actionlint", actionlintRemediation)
@@ -74,7 +70,6 @@ type actionlintEntry struct {
 	Kind     string `json:"kind"`
 }
 
-// Run executes `actionlint -format '{{json .}}'` on existing matched workflow files.
 func (p *ActionlintProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -108,7 +103,6 @@ func (p *ActionlintProvider) Run(ctx context.Context, matchedFiles []string, rep
 	})
 }
 
-// ParseActionlintJSON parses `actionlint -format '{{json .}}'` JSON output.
 func ParseActionlintJSON(stdout string) ([]domain.Diagnostic, bool) {
 	trimmed := strings.TrimSpace(stdout)
 	if trimmed == "" {

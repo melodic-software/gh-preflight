@@ -33,12 +33,10 @@ Flags:
   -h, --help                     Show this help message
 `
 
-// Renderer formats peers slice outputs.
 type Renderer interface {
 	RenderPeers(w io.Writer, report domain.PeersReport, asJSON bool) error
 }
 
-// CommandDeps bundles the ports required by the `peers` vertical slice.
 type CommandDeps struct {
 	Describer          domain.ContractDescriber
 	LocalInspector     domain.LocalWorkspaceInspector
@@ -52,7 +50,6 @@ type CommandDeps struct {
 	TrustRepoProviders bool
 }
 
-// RunCLI executes the `gh preflight peers` vertical slice.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("peers", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -165,7 +162,6 @@ func matchingRepoRoot(ctx context.Context, root, repoOverride string, resolver d
 	if strings.TrimSpace(repoOverride) != "" && root != "" && resolver != nil {
 		if localSlug, slugErr := resolver.ResolveSlug(ctx, root); slugErr == nil {
 			if !strings.EqualFold(normalizeSlug(localSlug), normalizeSlug(repoOverride)) {
-				// Targeting a different repository via -R: do not mix cwd's local worktrees into the remote target.
 				return ""
 			}
 		}

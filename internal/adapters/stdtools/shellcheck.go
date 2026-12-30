@@ -20,7 +20,6 @@ const (
 
 var shellcheckConfigCandidates = []string{".shellcheckrc", "shellcheckrc"}
 
-// ShellCheckProvider lints shell scripts via `shellcheck --format=json1`.
 type ShellCheckProvider struct {
 	presentFiles
 	Binary     string
@@ -32,7 +31,6 @@ func NewShellCheckProvider(repoRoot string, policyPath string) *ShellCheckProvid
 	return &ShellCheckProvider{Binary: shellcheckDefaultBin, PolicyPath: policyPath, RepoRoot: repoRoot}
 }
 
-// Descriptor describes the shellcheck provider.
 func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        ShellCheckCheckID,
@@ -47,12 +45,10 @@ func (p *ShellCheckProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters shell script files.
 func (p *ShellCheckProvider) MatchFiles(files []string) []string {
 	return matchShellFiles(p.RepoRoot, files)
 }
 
-// Probe checks whether `shellcheck` is installed on PATH.
 func (p *ShellCheckProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Shellcheck) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
@@ -73,7 +69,6 @@ type shellcheckReport struct {
 	} `json:"comments"`
 }
 
-// Run executes `shellcheck --format=json1` on matched shell files and resolves the files they source.
 func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -108,7 +103,6 @@ func (p *ShellCheckProvider) Run(ctx context.Context, matchedFiles []string, rep
 	})
 }
 
-// ParseShellCheckJSON1 parses JSON output from `shellcheck --format=json1`.
 func ParseShellCheckJSON1(stdout string) ([]domain.Diagnostic, bool) {
 	trimmed := strings.TrimSpace(stdout)
 	if trimmed == "" {

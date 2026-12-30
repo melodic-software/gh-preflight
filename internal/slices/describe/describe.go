@@ -24,7 +24,6 @@ Flags:
   -h, --help               Show this help message
 `
 
-// CommandDeps bundles the ports required by the `describe` command.
 type CommandDeps struct {
 	Describer          domain.ContractDescriber
 	BuildProvider      domain.ProviderBuilder
@@ -35,7 +34,6 @@ type CommandDeps struct {
 	TrustRepoProviders bool
 }
 
-// RunCLI executes the `gh preflight describe` vertical slice.
 func RunCLI(args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("describe", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

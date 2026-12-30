@@ -43,14 +43,11 @@ var (
 	}
 )
 
-// Loader implements domain.ContractDescriber by layering repository files,
-// templates, optional automation.json, user config, and env provider manifests.
 type Loader struct {
 	UserConfigPath string
 	EnvLookup      func(string) string
 }
 
-// NewLoader creates a Loader using standard OS environment and XDG user config paths.
 func NewLoader() *Loader {
 	return &Loader{
 		EnvLookup: os.Getenv,
@@ -151,8 +148,6 @@ type loadedEnvironment struct {
 	RunningServiceRules     *domain.RunningServiceRules
 }
 
-// Load resolves the effective PreflightConfig for repoRoot, walking upward to the
-// enclosing git repository root when invoked from a subdirectory.
 func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 	resolvedRoot := ""
 	if strings.TrimSpace(repoRoot) != "" {
@@ -195,13 +190,11 @@ func (l *Loader) Load(repoRoot string) (domain.PreflightConfig, error) {
 }
 
 func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightConfig) error {
-	// 1. Optional docs/conventions/source-control.yaml title pattern.
 	if yamlPattern := readSourceControlYAMLPattern(repoRoot); yamlPattern != "" {
 		applyTitlePattern(&cfg.Contract.Title, yamlPattern, sourceControlYAMLPath)
 		cfg.ConfigSources = append(cfg.ConfigSources, sourceControlYAMLPath)
 	}
 
-	// 2. Optional automation.json or .github/automation.json.
 	for _, candidate := range automationCandidates {
 		fullPath := filepath.Join(repoRoot, candidate)
 		raw, err := os.ReadFile(fullPath)
@@ -217,7 +210,6 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 		break
 	}
 
-	// 3. Standard GitHub PR template locations.
 	for _, candidate := range templateCandidates {
 		fullPath := filepath.Join(repoRoot, candidate)
 		raw, err := os.ReadFile(fullPath)
@@ -244,7 +236,6 @@ func applyTemplate(raw []byte, candidate string, cfg *domain.PreflightConfig) {
 }
 
 func layerRepoPreflight(repoRoot string, cfg *domain.PreflightConfig) error {
-	// 4. Optional repository .preflight.json (highest repo-level precedence).
 	preflightPath := filepath.Join(repoRoot, repoPreflightFilename)
 	raw, err := os.ReadFile(preflightPath)
 	if err != nil {
@@ -517,7 +508,6 @@ func (l *Loader) readEnvProviders(envCfg *loadedEnvironment) error {
 	return nil
 }
 
-// resolveCheckPolicies resolves the policy file of each check ID against baseDir.
 func resolveCheckPolicies(baseDir string, policies map[string]string) map[string]string {
 	resolved := make(map[string]string, len(policies))
 	for checkID, policyPath := range policies {
@@ -528,7 +518,6 @@ func resolveCheckPolicies(baseDir string, policies map[string]string) map[string
 	return resolved
 }
 
-// layerCheckPolicies returns lower with every entry of higher on top.
 func layerCheckPolicies(lower map[string]string, higher map[string]string) map[string]string {
 	if len(lower) == 0 && len(higher) == 0 {
 		return nil
@@ -794,7 +783,6 @@ func resolveEnclosingRepoRoot(startDir string) (string, error) {
 	}
 }
 
-// ParseAutomationJSON parses raw automation.json bytes into a domain.AutomationConfig.
 func ParseAutomationJSON(raw []byte, source string) (domain.AutomationConfig, error) {
 	var auto automationFile
 	if err := json.Unmarshal(raw, &auto); err != nil {

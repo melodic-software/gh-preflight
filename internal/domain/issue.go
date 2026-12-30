@@ -1,6 +1,5 @@
 package domain
 
-// IssueTitlePolicy controls optional title validation rules in an issue-body contract.
 type IssueTitlePolicy struct {
 	ForbidConventionalPrefix *bool    `json:"forbidConventionalPrefix,omitempty"`
 	RequireVerbFirst         bool     `json:"requireVerbFirst,omitempty"`
@@ -8,7 +7,6 @@ type IssueTitlePolicy struct {
 	Pattern                  string   `json:"pattern,omitempty"`
 }
 
-// IssueFieldSpec describes a single markdown section field in an issue-body contract.
 type IssueFieldSpec struct {
 	ID          string   `json:"id"`
 	Heading     string   `json:"heading"`
@@ -19,7 +17,6 @@ type IssueFieldSpec struct {
 	Options     []string `json:"options,omitempty"`
 }
 
-// IssueTypeSpec describes one issue type in an issue-body contract.
 type IssueTypeSpec struct {
 	Form        string           `json:"form,omitempty"`
 	Name        string           `json:"name,omitempty"`
@@ -29,7 +26,6 @@ type IssueTypeSpec struct {
 	Fields      []IssueFieldSpec `json:"fields,omitempty"`
 }
 
-// IssueBodyContract is the pure domain representation of an issue-body-contract JSON file.
 type IssueBodyContract struct {
 	SchemaVersion int                      `json:"schemaVersion"`
 	HeadingLevels []int                    `json:"headingLevels,omitempty"`
@@ -38,13 +34,11 @@ type IssueBodyContract struct {
 	Types         map[string]IssueTypeSpec `json:"types"`
 }
 
-// OrgIssueFieldOption represents one selectable option of an org-level single-select issue field.
 type OrgIssueFieldOption struct {
 	ID   int64  `json:"id,omitempty"`
 	Name string `json:"name"`
 }
 
-// OrgIssueField represents an org-level issue field definition (from REST API or contract JSON).
 type OrgIssueField struct {
 	ID       int64                 `json:"id,omitempty"`
 	Name     string                `json:"name"`
@@ -52,7 +46,6 @@ type OrgIssueField struct {
 	Options  []OrgIssueFieldOption `json:"options,omitempty"`
 }
 
-// IssueFieldValue represents a resolved org issue field assignment.
 type IssueFieldValue struct {
 	FieldID   int64  `json:"fieldId,omitempty"`
 	FieldName string `json:"fieldName"`
@@ -60,13 +53,11 @@ type IssueFieldValue struct {
 	Value     string `json:"value"`
 }
 
-// IssueArtifactSpec represents a native GitHub Issue Artifact to attach to an issue.
 type IssueArtifactSpec struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 }
 
-// CreateIssueRequest carries validated parameters for creating a GitHub issue.
 type CreateIssueRequest struct {
 	Repo       string
 	Title      string
@@ -75,14 +66,12 @@ type CreateIssueRequest struct {
 	Labels     []string
 }
 
-// CreatedIssue holds the identity of a created or fetched GitHub issue.
 type CreatedIssue struct {
 	ID     int64  `json:"id,omitempty"`
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 }
 
-// IssueValidateReport is the output model for `gh preflight issue validate`.
 type IssueValidateReport struct {
 	SchemaVersion string       `json:"schemaVersion"`
 	OK            bool         `json:"ok"`
@@ -91,7 +80,6 @@ type IssueValidateReport struct {
 	Diagnostics   []Diagnostic `json:"diagnostics"`
 }
 
-// IssueCreateReport is the output model for `gh preflight issue create`.
 type IssueCreateReport struct {
 	SchemaVersion string              `json:"schemaVersion"`
 	OK            bool                `json:"ok"`
@@ -109,7 +97,6 @@ type IssueCreateReport struct {
 	Diagnostics   []Diagnostic        `json:"diagnostics"`
 }
 
-// IssueTreeItem represents one declarative work item in a YAML/JSON plan file.
 type IssueTreeItem struct {
 	ID        string            `json:"id" yaml:"id"`
 	Type      string            `json:"type" yaml:"type"`
@@ -123,18 +110,15 @@ type IssueTreeItem struct {
 	Labels    []string          `json:"labels,omitempty" yaml:"labels,omitempty"`
 }
 
-// IssueTreePlan represents a declarative work-item tree plan file.
 type IssueTreePlan struct {
 	Items []IssueTreeItem `json:"items" yaml:"items"`
 }
 
-// IssueTreeNodeResult maps one plan item ID to its created (or planned) issue identity.
 type IssueTreeNodeResult struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 }
 
-// IssueTreeReport is the output model for `gh preflight issue tree`.
 type IssueTreeReport struct {
 	SchemaVersion string                         `json:"schemaVersion"`
 	OK            bool                           `json:"ok"`

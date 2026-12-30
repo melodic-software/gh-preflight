@@ -28,7 +28,6 @@ var (
 	editorconfigPlainRe          = regexp.MustCompile(`^(.+?):\s*(.+)$`)
 )
 
-// EditorConfigProvider checks changed files against repository .editorconfig rules.
 type EditorConfigProvider struct {
 	Binary     string
 	PolicyPath string
@@ -38,7 +37,6 @@ func NewEditorConfigProvider(policyPath string) *EditorConfigProvider {
 	return &EditorConfigProvider{PolicyPath: policyPath}
 }
 
-// Descriptor describes the editorconfig check.
 func (p *EditorConfigProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        EditorConfigCheckID,
@@ -53,12 +51,10 @@ func (p *EditorConfigProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles matches all changed files when .editorconfig is present.
 func (p *EditorConfigProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, editorconfigGlobs)
 }
 
-// Probe checks whether the repo defines .editorconfig, a checker config or policy exists, and editorconfig-checker is installed.
 func (p *EditorConfigProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Editorconfig) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
@@ -93,7 +89,6 @@ func (p *EditorConfigProvider) WithoutExcluded(matchedFiles []string, repoCtx do
 	return existing
 }
 
-// Run executes `editorconfig-checker -format gcc` on matched files.
 func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := p.resolveBinary()
 	if !ok {
@@ -134,7 +129,6 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 	})
 }
 
-// ParseEditorConfigGCC parses GCC-format output from `editorconfig-checker -format gcc`.
 func ParseEditorConfigGCC(output string) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	for _, rawLine := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {

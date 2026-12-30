@@ -11,17 +11,14 @@ import (
 
 const ghBinary = "gh"
 
-// Gateway implements domain.PullRequestGateway by delegating to `gh pr create`.
 type Gateway struct {
 	Binary string
 }
 
-// NewGateway returns a Gateway invoking `gh` from PATH.
 func NewGateway() *Gateway {
 	return &Gateway{Binary: ghBinary}
 }
 
-// Create invokes `gh pr create` with the given arguments and returns its exit code.
 func (g *Gateway) Create(ctx context.Context, req domain.PullRequestCreateRequest) (int, error) {
 	bin := g.Binary
 	if bin == "" {

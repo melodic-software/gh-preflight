@@ -16,8 +16,6 @@ import (
 
 const issueFieldsAPIVersion = "2026-03-10"
 
-// CommandRunner executes a CLI invocation and returns stdout, stderr, and error.
-// Overridable in tests so adapter logic is verified with zero subprocess/network calls.
 type CommandRunner func(ctx context.Context, bin string, args []string, stdin []byte) (stdout []byte, stderr []byte, err error)
 
 func defaultCommandRunner(ctx context.Context, bin string, args []string, stdin []byte) ([]byte, []byte, error) {
@@ -39,13 +37,11 @@ func defaultCommandRunner(ctx context.Context, bin string, args []string, stdin 
 	return outBuf.Bytes(), errBuf.Bytes(), runErr
 }
 
-// WorkItemClient implements domain.WorkItemStore via the `gh` CLI.
 type WorkItemClient struct {
 	Binary string
 	Runner CommandRunner
 }
 
-// NewWorkItemClient returns a WorkItemClient invoking `gh` from PATH.
 func NewWorkItemClient() *WorkItemClient {
 	return &WorkItemClient{
 		Binary: ghBinary,
@@ -65,7 +61,6 @@ func (c *WorkItemClient) run(ctx context.Context, args []string, stdin []byte) (
 	return runner(ctx, bin, args, stdin)
 }
 
-// CreateIssue creates an issue via POST /repos/{owner}/{repo}/issues with optional native type and labels.
 func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssueRequest) (domain.CreatedIssue, error) {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(req.Repo)
 	if !ok {
@@ -97,7 +92,6 @@ func (c *WorkItemClient) CreateIssue(ctx context.Context, req domain.CreateIssue
 	return parseIssueResponse(stdout)
 }
 
-// GetIssue fetches an issue by number via GET /repos/{owner}/{repo}/issues/{number}.
 func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number int) (domain.CreatedIssue, error) {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
@@ -112,7 +106,6 @@ func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number i
 	return parseIssueResponse(stdout)
 }
 
-// LinkSubIssue links a child issue (by database ID) under parentNumber via POST /repos/{o}/{r}/issues/{parent}/sub_issues.
 func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, parentNumber int, subIssueID int64) error {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
@@ -133,7 +126,6 @@ func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, pare
 	return nil
 }
 
-// LinkBlockedBy links a blocking dependency via POST /repos/{o}/{r}/issues/{n}/dependencies/blocked_by.
 func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, issueNumber int, blockerIssueID int64) error {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
@@ -154,7 +146,6 @@ func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, iss
 	return nil
 }
 
-// ListOrgIssueFields reads org-level issue field definitions via GET /orgs/{org}/issue-fields.
 func (c *WorkItemClient) ListOrgIssueFields(ctx context.Context, host string, org string) ([]domain.OrgIssueField, error) {
 	trimmedOrg := strings.TrimSpace(org)
 	if trimmedOrg == "" {
@@ -199,7 +190,6 @@ func (c *WorkItemClient) ListOrgIssueFields(ctx context.Context, host string, or
 	return fields, nil
 }
 
-// SetIssueFieldValues assigns org issue field values via POST /repos/{o}/{r}/issues/{n}/issue-field-values.
 func (c *WorkItemClient) SetIssueFieldValues(ctx context.Context, repoSlug string, issueNumber int, values []domain.IssueFieldValue) error {
 	if len(values) == 0 {
 		return nil
@@ -239,7 +229,6 @@ func (c *WorkItemClient) SetIssueFieldValues(ctx context.Context, repoSlug strin
 	return nil
 }
 
-// CheckArtifactSupport verifies locally that the installed `gh` CLI supports `gh issue artifact create`.
 func (c *WorkItemClient) CheckArtifactSupport(ctx context.Context) error {
 	_, stderr, err := c.run(ctx, []string{"issue", "artifact", "create", "--help"}, nil)
 	if err != nil {
@@ -252,7 +241,6 @@ func (c *WorkItemClient) CheckArtifactSupport(ctx context.Context) error {
 	return nil
 }
 
-// AttachArtifact attaches a native GitHub Issue Artifact via `gh issue artifact create`.
 func (c *WorkItemClient) AttachArtifact(ctx context.Context, repoSlug string, issueNumber int, artifact domain.IssueArtifactSpec) error {
 	args := []string{
 		"issue", "artifact", "create",

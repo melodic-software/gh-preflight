@@ -140,7 +140,6 @@ func TestRepoProviderTrustedViaTrustedReposAndFlag(t *testing.T) {
 		ManifestPath: filepath.Join(repoDir, ".preflight.json"),
 	}
 
-	// Trusted via TrustedRepos.
 	ctxTrustedList := domain.RepoContext{
 		RepoRoot:     repoDir,
 		TrustedRepos: []string{repoDir},
@@ -154,7 +153,6 @@ func TestRepoProviderTrustedViaTrustedReposAndFlag(t *testing.T) {
 		t.Fatalf("expected clean pass, got diags=%+v err=%v", diags, err)
 	}
 
-	// Trusted via --trust-repo-providers.
 	ctxFlag := domain.RepoContext{
 		RepoRoot:           repoDir,
 		TrustRepoProviders: true,
@@ -238,8 +236,6 @@ printf '{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"rel-
 		t.Fatal(err)
 	}
 
-	// Change process working directory into a nested subdirectory so Probe and Run must
-	// resolve relative Command[0] against repoCtx.RepoRoot rather than process CWD.
 	t.Chdir(subDir)
 
 	spec := domain.ExternalProviderSpec{

@@ -7,10 +7,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-// extractRootWorkDir parses one or more leading `git -C`-style flags
-// (`-C <dir>`, `-C=<dir>`, `-C<dir>`) before the subcommand name.
-// Each path is resolved sequentially relative to the previous directory and
-// verified to exist as a directory.
 func extractRootWorkDir(baseWorkDir string, args []string) (string, []string, error) {
 	current := baseWorkDir
 	i := 0

@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// Diagnostic check and rule identifiers for PR contract validation.
 const (
 	PRContractCheckID = "pr-contract"
 
@@ -30,13 +29,11 @@ var (
 	htmlCommentBlockRegex = regexp.MustCompile(`(?s)<!--.*?-->`)
 )
 
-// NegatedCloserMatch captures a closing keyword negated in the same clause.
 type NegatedCloserMatch struct {
 	Reference string
 	Trigger   string
 }
 
-// LinkageAnalysis summarizes issue linkage signals found in a rendered PR body.
 type LinkageAnalysis struct {
 	HasClosing     bool
 	HasNonClosing  bool
@@ -44,13 +41,11 @@ type LinkageAnalysis struct {
 	NegatedMatches []NegatedCloserMatch
 }
 
-// PullRequestInput holds the PR title and body to validate.
 type PullRequestInput struct {
 	Title string
 	Body  string
 }
 
-// ValidatePullRequest checks PR title and body against the effective PullRequestContract.
 func ValidatePullRequest(input PullRequestInput, contract PullRequestContract) ([]Diagnostic, error) {
 	titleDiags, err := ValidatePRTitle(input.Title, contract.Title)
 	if err != nil {
@@ -67,7 +62,6 @@ func ValidatePullRequest(input PullRequestInput, contract PullRequestContract) (
 	return all, nil
 }
 
-// ValidatePRTitle validates a PR title against TitleContract.
 func ValidatePRTitle(title string, contract TitleContract) ([]Diagnostic, error) {
 	if contract.Mode == TitleModeOff {
 		return nil, nil
@@ -121,7 +115,6 @@ func ValidatePRTitle(title string, contract TitleContract) ([]Diagnostic, error)
 	}, nil
 }
 
-// ValidatePRBody validates PR body sections, issue linkage, and negated closing keywords.
 func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
 	rendered := MaskNonRendered(body)
 	var diags []Diagnostic
@@ -175,7 +168,6 @@ func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
 	return diags, nil
 }
 
-// AnalyzeRenderedBodyLinkage inspects already-masked PR body text for linkage signals.
 func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (LinkageAnalysis, error) {
 	issueRef := defaultIssueRefPattern
 	if strings.TrimSpace(contract.IssueRefPattern) != "" {
@@ -238,9 +230,6 @@ func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (Linkage
 	return result, nil
 }
 
-// ScaffoldPRBody builds a contract-compliant Markdown PR body skeleton from BodyContract.
-// Guidance comments are rendered as HTML comments so an unfilled scaffold still fails
-// empty-section validation until concrete content is added.
 func ScaffoldPRBody(contract BodyContract) string {
 	var b strings.Builder
 
@@ -445,8 +434,6 @@ func extractSection(rendered string, rawBody string, heading string) (string, bo
 	if renderedContent != "" {
 		return renderedContent, true
 	}
-	// Preserve visible code blocks or inline code as non-empty section content while
-	// still treating HTML-comment-only sections as empty.
 	if end <= len(rawLines) {
 		rawSlice := strings.Join(rawLines[start+1:end], "\n")
 		withoutComments := htmlCommentBlockRegex.ReplaceAllString(rawSlice, "")

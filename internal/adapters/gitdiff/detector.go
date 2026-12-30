@@ -30,16 +30,12 @@ var defaultBaseCandidates = []string{
 	"HEAD",
 }
 
-// GitChangeDetector implements domain.ChangeDetector using git CLI commands.
 type GitChangeDetector struct{}
 
-// NewGitChangeDetector returns a new GitChangeDetector.
 func NewGitChangeDetector() *GitChangeDetector {
 	return &GitChangeDetector{}
 }
 
-// ChangedFiles returns sorted, deduplicated repo-relative forward-slash paths
-// covering <base>...HEAD, staged changes, unstaged changes, and untracked files.
 func (d *GitChangeDetector) ChangedFiles(ctx context.Context, repoRoot string, baseRef string) ([]string, string, error) {
 	resolvedBase := strings.TrimSpace(baseRef)
 	if resolvedBase == "" {
@@ -100,7 +96,6 @@ func readWorktreeChanges(ctx context.Context, repoRoot string) ([]string, error)
 	return files, nil
 }
 
-// AllTrackedFiles returns all git-tracked files in repoRoot.
 func (d *GitChangeDetector) AllTrackedFiles(ctx context.Context, repoRoot string) ([]string, error) {
 	files, err := gitNullList(ctx, repoRoot, "ls-files", "-z")
 	if err != nil {
@@ -115,7 +110,6 @@ func (d *GitChangeDetector) AllTrackedFiles(ctx context.Context, repoRoot string
 	return sortedKeys(seen), nil
 }
 
-// ResolveSlug returns the canonical owner/repo slug for repoRoot's origin remote.
 func (d *GitChangeDetector) ResolveSlug(ctx context.Context, repoRoot string) (string, error) {
 	out, err := runGit(ctx, repoRoot, "remote", "get-url", "origin")
 	if err != nil {

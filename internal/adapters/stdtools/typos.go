@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	// TyposCheckID identifies the typos check, for example in checkPolicies.
 	TyposCheckID     = "typos"
 	typosDefaultBin  = "typos"
 	typosRuleTypo    = "spelling"
@@ -23,19 +22,15 @@ const (
 
 var typosGlobs = []string{"**/*"}
 
-// TyposProvider runs spell-checking on changed files via `typos --format json`.
 type TyposProvider struct {
 	Binary         string
 	BaselineConfig string
 }
 
-// NewTyposProvider returns a TyposProvider. baselineConfig is the policy file that applies
-// to every repository, or empty for the repository's own config alone.
 func NewTyposProvider(baselineConfig string) *TyposProvider {
 	return &TyposProvider{Binary: typosDefaultBin, BaselineConfig: baselineConfig}
 }
 
-// Descriptor describes the typos check.
 func (p *TyposProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        TyposCheckID,
@@ -50,12 +45,10 @@ func (p *TyposProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters all files for typos (typos applies repository _typos.toml ignores natively).
 func (p *TyposProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, typosGlobs)
 }
 
-// Probe checks whether `typos` is available on PATH.
 func (p *TyposProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Typos) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
@@ -82,7 +75,6 @@ func (p *TyposProvider) WithoutExcluded(matchedFiles []string, repoCtx domain.Re
 	return existing
 }
 
-// Run executes `typos --format json` on existing matched files.
 func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -120,7 +112,6 @@ func (p *TyposProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 	})
 }
 
-// ParseTyposJSON parses newline-delimited JSON records from `typos --format json`.
 func ParseTyposJSON(stdout string) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	for _, rawLine := range strings.Split(strings.ReplaceAll(stdout, "\r\n", "\n"), "\n") {

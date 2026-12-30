@@ -10,8 +10,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// ParseWorkflowSchema extracts the workflow_dispatch trigger and declared inputs
-// from a GitHub Actions workflow YAML document.
 func ParseWorkflowSchema(raw []byte, workflowFile string) (domain.WorkflowSchema, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(raw, &root); err != nil {
@@ -75,8 +73,6 @@ func parseDispatchTrigger(onNode *yaml.Node, inputs map[string]domain.WorkflowIn
 	return false
 }
 
-// NormalizeWorkflowPath returns the workflow filename (for `gh workflow run`)
-// and the repo-relative workflow path (`.github/workflows/<file>`).
 func NormalizeWorkflowPath(raw string) (workflowName string, repoRelPath string) {
 	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
 	trimmed = strings.TrimPrefix(trimmed, "./")

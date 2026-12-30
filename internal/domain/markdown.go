@@ -16,9 +16,6 @@ type activeFence struct {
 	length int
 }
 
-// MaskNonRendered strips fenced code blocks, 4-space/tab indented code blocks,
-// inline backtick code spans, and HTML comments from Markdown in a single pass
-// while preserving line count and structure.
 func MaskNonRendered(text string) string {
 	lines := splitLines(text)
 	output := make([]string, 0, len(lines))
@@ -107,7 +104,6 @@ func (m *markdownMask) maskCodeBlock(line string) bool {
 	return strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")
 }
 
-// ExtractTemplateSections parses rendered level-2 (`##`) Markdown headings in document order.
 func ExtractTemplateSections(markdown string) []string {
 	rendered := MaskNonRendered(markdown)
 	seen := make(map[string]struct{})

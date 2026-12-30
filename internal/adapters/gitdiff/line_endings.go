@@ -23,15 +23,12 @@ var (
 	allowsCRLFRegex  = regexp.MustCompile(`(?:^|\s)(?:eol=crlf|-text|binary)(?:\s|$)`)
 )
 
-// LineEndingsProvider checks git index and worktree line endings using `git ls-files --eol`.
 type LineEndingsProvider struct{}
 
-// NewLineEndingsProvider constructs the built-in line-endings check provider.
 func NewLineEndingsProvider() *LineEndingsProvider {
 	return &LineEndingsProvider{}
 }
 
-// Descriptor describes the line-endings check.
 func (p *LineEndingsProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        lineEndingsCheckID,
@@ -46,14 +43,12 @@ func (p *LineEndingsProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles matches all candidate files.
 func (p *LineEndingsProvider) MatchFiles(files []string) []string {
 	out := make([]string, len(files))
 	copy(out, files)
 	return out
 }
 
-// Probe verifies that git is on PATH and repoRoot is a git checkout or worktree.
 func (p *LineEndingsProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if _, err := exec.LookPath(gitBinary); err != nil {
 		return domain.CapabilityProbe{
@@ -74,7 +69,6 @@ func (p *LineEndingsProvider) Probe(_ context.Context, repoCtx domain.RepoContex
 	return domain.CapabilityProbe{Available: true}
 }
 
-// Run checks line endings for existing matched files.
 func (p *LineEndingsProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	existing := make([]string, 0, len(matchedFiles))
 	for _, f := range matchedFiles {
@@ -113,7 +107,6 @@ func (p *LineEndingsProvider) Run(ctx context.Context, matchedFiles []string, re
 	return diags, nil
 }
 
-// ParseGitEOLOutput parses `git ls-files --eol -z` output into normalized diagnostics.
 func ParseGitEOLOutput(stdout string) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	for _, record := range strings.Split(stdout, "\x00") {

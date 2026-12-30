@@ -26,18 +26,15 @@ var (
 	}
 )
 
-// AstGrepProvider runs `ast-grep scan` when the repository defines `sgconfig.yml` or `sgconfig.yaml`.
 type AstGrepProvider struct {
 	presentFiles
 	Binaries []string
 }
 
-// NewAstGrepProvider returns a new AstGrepProvider probing `ast-grep` then `sg`.
 func NewAstGrepProvider() *AstGrepProvider {
 	return &AstGrepProvider{Binaries: []string{"ast-grep", "sg"}}
 }
 
-// Descriptor describes the ast-grep check.
 func (p *AstGrepProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        astGrepCheckID,
@@ -52,12 +49,10 @@ func (p *AstGrepProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters supported source code files.
 func (p *AstGrepProvider) MatchFiles(files []string) []string {
 	return domain.MatchGlobs(files, astGrepGlobs)
 }
 
-// Probe verifies repository sgconfig presence and ast-grep/sg binary availability.
 func (p *AstGrepProvider) Probe(ctx context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if repoCtx.RepoRoot != "" && resolveSGConfig(repoCtx.RepoRoot) == "" {
 		return domain.CapabilityProbe{
@@ -83,7 +78,6 @@ type astGrepMatch struct {
 	} `json:"range"`
 }
 
-// Run executes `ast-grep scan --config <sgconfig> --json=compact` on matched files.
 func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	configPath := resolveSGConfig(repoCtx.RepoRoot)
 	if configPath == "" {
@@ -134,7 +128,6 @@ func (p *AstGrepProvider) findVerifiedBinary(ctx context.Context, env []string) 
 	return "", false
 }
 
-// ParseAstGrepJSON parses compact JSON array output from `ast-grep scan --json=compact`.
 func ParseAstGrepJSON(stdout string) ([]domain.Diagnostic, bool) {
 	trimmed := strings.TrimSpace(stdout)
 	if trimmed == "" {

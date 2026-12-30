@@ -14,7 +14,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-// CommandDeps bundles the ports required by the `pr create` vertical slice.
 type CommandDeps struct {
 	Describer          domain.ContractDescriber
 	Rules              domain.RulesCheckout
@@ -41,7 +40,6 @@ type targetResolution struct {
 	mismatchNote  string
 }
 
-// RunCLI validates fast change-scoped checks and the PR contract before invoking `gh pr create`.
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	parsed, err := ParseCreateFlags(args)
 	if err != nil {
@@ -229,7 +227,6 @@ func validateTarget(ctx context.Context, parsed ParsedCreateFlags, target target
 
 func validateContract(parsed ParsedCreateFlags, contract domain.PullRequestContract) validation {
 	var allDiagnostics []domain.Diagnostic
-	// 1. Enforce repository draft policy if --draft was supplied.
 	if parsed.Draft && contract.Lifecycle.Draft == domain.DraftPolicyRefuse {
 		allDiagnostics = append(allDiagnostics, domain.Diagnostic{
 			CheckID:     domain.PRContractCheckID,
@@ -240,7 +237,6 @@ func validateContract(parsed ParsedCreateFlags, contract domain.PullRequestContr
 		})
 	}
 
-	// 2. Validate PR title and body against the effective PR contract.
 	interactiveOrAutoFill := parsed.Fill || parsed.Web || parsed.Editor || parsed.Recover
 	if parsed.TitleSet || !interactiveOrAutoFill {
 		titleDiags, titleErr := domain.ValidatePRTitle(parsed.Title, contract.Title)
@@ -291,7 +287,6 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 		return targetResolution{}, fmt.Errorf("invalid -R/--repo value %q (expected [HOST/]OWNER/REPO)", repoOverride)
 	}
 
-	// Check whether the local checkout corresponds to the requested -R target.
 	localSlug := ""
 	if deps.SlugResolver != nil && localDir != "" {
 		if resolved, slugErr := deps.SlugResolver.ResolveSlug(ctx, localDir); slugErr == nil {
@@ -320,8 +315,6 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 }
 
 func resolveRemoteTarget(ctx context.Context, base, repoOverride, localSlug string, deps CommandDeps) (targetResolution, error) {
-	// Target repo differs from cwd (or cwd has no matching git remote): never apply cwd's
-	// unrelated PR contract or run git diff checks against cwd.
 	var cfg domain.PreflightConfig
 	if deps.RemoteDescriber != nil && deps.RemoteReader != nil {
 		loaded, err := deps.RemoteDescriber.LoadRemote(ctx, repoOverride, base, deps.RemoteReader)

@@ -12,16 +12,12 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
 
-// Renderer implements domain.DiagnosticRenderer and slice-specific renderers
-// for human-readable and JSON output.
 type Renderer struct{}
 
-// New returns a new Renderer.
 func New() *Renderer {
 	return &Renderer{}
 }
 
-// RenderDescribe formats the output of `gh preflight describe`.
 func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -222,7 +218,6 @@ func writeStagesAndCapabilities(b *strings.Builder, auto *domain.AutomationConfi
 	}
 }
 
-// RenderPRCheck formats the output of `gh preflight pr`.
 func (r *Renderer) RenderPRCheck(w io.Writer, report domain.PullRequestCheckReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -245,7 +240,6 @@ func (r *Renderer) RenderPRCheck(w io.Writer, report domain.PullRequestCheckRepo
 	return err
 }
 
-// RenderPRScaffold formats the output of `gh preflight pr scaffold`.
 func (r *Renderer) RenderPRScaffold(w io.Writer, report domain.PullRequestScaffoldReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -254,7 +248,6 @@ func (r *Renderer) RenderPRScaffold(w io.Writer, report domain.PullRequestScaffo
 	return err
 }
 
-// RenderCheckSummary formats the output of `gh preflight check`.
 func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, summary)
@@ -305,7 +298,6 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 	return err
 }
 
-// RenderIssueValidate formats the output of `gh preflight issue validate`.
 func (r *Renderer) RenderIssueValidate(w io.Writer, report domain.IssueValidateReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -321,7 +313,6 @@ func (r *Renderer) RenderIssueValidate(w io.Writer, report domain.IssueValidateR
 	return err
 }
 
-// RenderIssueCreate formats the output of `gh preflight issue create`.
 func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -357,7 +348,6 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 	return err
 }
 
-// RenderIssueTree formats the output of `gh preflight issue tree`.
 func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -383,7 +373,6 @@ func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, a
 	return err
 }
 
-// RenderDispatch formats the output of `gh preflight dispatch`.
 func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -439,8 +428,6 @@ func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJ
 	return err
 }
 
-// RenderPeers formats the output of `gh preflight peers`, placing the canonical
-// one-line `Peer overlap:` gate summary on line 1 followed by concise details.
 func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)

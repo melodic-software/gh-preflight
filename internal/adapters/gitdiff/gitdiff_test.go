@@ -26,7 +26,6 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 	gitdiff.RunTestGit(t, repo, "add", ".")
 	gitdiff.RunTestGit(t, repo, "commit", "-m", "initial")
 
-	// Create feature branch with committed, staged, unstaged, and untracked changes.
 	gitdiff.RunTestGit(t, repo, "checkout", "-b", "feat/test")
 	writeRepoFile(t, repo, "committed.txt", "ok\n")
 	gitdiff.RunTestGit(t, repo, "add", "committed.txt")
@@ -52,7 +51,6 @@ func TestGitChangeDetectorAndLineEndings(t *testing.T) {
 		t.Fatalf("ChangedFiles() = %v, want %v", changed, wantChanged)
 	}
 
-	// Verify line-endings catches tracked crlf.txt AND untracked-crlf.txt while ignoring clean.txt.
 	eolProvider := gitdiff.NewLineEndingsProvider()
 	repoCtx := domain.RepoContext{RepoRoot: repo}
 	if probe := eolProvider.Probe(context.Background(), repoCtx); !probe.Available {

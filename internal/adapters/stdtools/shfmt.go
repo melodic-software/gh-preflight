@@ -25,20 +25,16 @@ var (
 	shfmtSyntaxRe = regexp.MustCompile(`^(.+?):(\d+):(\d+):\s*(.+)$`)
 )
 
-// ShfmtProvider checks shell script formatting in read-only diff mode via `shfmt -d`,
-// omitting printer flags so repository `.editorconfig` formatting rules apply.
 type ShfmtProvider struct {
 	presentFiles
 	Binary   string
 	RepoRoot string
 }
 
-// NewShfmtProvider returns a new ShfmtProvider.
 func NewShfmtProvider(repoRoot string) *ShfmtProvider {
 	return &ShfmtProvider{Binary: shfmtDefaultBin, RepoRoot: repoRoot}
 }
 
-// Descriptor describes the shfmt provider.
 func (p *ShfmtProvider) Descriptor() domain.ProviderDescriptor {
 	return domain.ProviderDescriptor{
 		ID:        shfmtCheckID,
@@ -53,12 +49,10 @@ func (p *ShfmtProvider) Descriptor() domain.ProviderDescriptor {
 	}
 }
 
-// MatchFiles filters shell script files.
 func (p *ShfmtProvider) MatchFiles(files []string) []string {
 	return matchShellFiles(p.RepoRoot, files)
 }
 
-// Probe checks whether `shfmt` is enabled and installed on PATH.
 func (p *ShfmtProvider) Probe(_ context.Context, repoCtx domain.RepoContext) domain.CapabilityProbe {
 	if rc := runChecksPolicy(repoCtx); rc != nil && isRunCheckDisabled(rc.Shfmt) {
 		return domain.CapabilityProbe{Available: false, Reason: disabledByAutomationNote}
@@ -69,7 +63,6 @@ func (p *ShfmtProvider) Probe(_ context.Context, repoCtx domain.RepoContext) dom
 	return domain.CapabilityProbe{Available: true}
 }
 
-// Run executes `shfmt -d -- <files...>` in read-only diff mode on matched shell files.
 func (p *ShfmtProvider) Run(ctx context.Context, matchedFiles []string, repoCtx domain.RepoContext) ([]domain.Diagnostic, error) {
 	bin, ok := lookupBinary(p.binaryName())
 	if !ok {
@@ -101,8 +94,6 @@ func (p *ShfmtProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 	})
 }
 
-// ParseShfmtOutput parses unified diffs from stdout and syntax errors from stderr
-// emitted by `shfmt -d`.
 func ParseShfmtOutput(stdout string, stderr string) []domain.Diagnostic {
 	var diags []domain.Diagnostic
 	diags = append(diags, parseShfmtDiff(stdout)...)

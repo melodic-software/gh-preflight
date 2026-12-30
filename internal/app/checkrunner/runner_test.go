@@ -113,7 +113,6 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 
 	assertUntrustedDisableErrors(t, summary.Diagnostics)
 
-	// When repo is trusted (via TrustRepoProviders or TrustedRepos), disabling user/env providers is permitted.
 	userProv2 := &spyProvider{desc: userProv.desc}
 	summaryTrusted, err := checkrunner.Execute(context.Background(), cfg, checkrunner.Options{
 		ChangedOnly:        true,
@@ -133,7 +132,6 @@ func TestUntrustedRepoCannotDisableUserOrEnvProviders(t *testing.T) {
 			summaryTrusted.OK, userProv2.ran, summaryTrusted.Diagnostics)
 	}
 
-	// Explicit --skip from the CLI always honors the user's request without emitting an untrusted-disabled-check error.
 	userProv3 := &spyProvider{desc: userProv.desc}
 	summarySkipped, err := checkrunner.Execute(context.Background(), cfg, checkrunner.Options{
 		ChangedOnly: true,
@@ -249,7 +247,6 @@ func TestResolveParallelism(t *testing.T) {
 	t.Run("explicit jobs takes precedence over env", func(t *testing.T) {
 		requireParallelism(t, 2, "9", 24, 2)
 
-		// Even if env contains an invalid value, explicit jobs wins.
 		requireParallelism(t, 3, "invalid", 24, 3)
 	})
 

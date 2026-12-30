@@ -101,7 +101,6 @@ func TestPeerClientSingleBatchedGraphQLCallWithoutNestedLabels(t *testing.T) {
 		t.Fatalf("expected exactly 1 batched GraphQL call, got %d", calls)
 	}
 
-	// Verify query uses aliases + fragment and has ZERO nested labels connections inside pullRequests/issues.
 	if !strings.Contains(capturedQuery, "r0: repository(") || !strings.Contains(capturedQuery, "r1: repository(") {
 		t.Errorf("expected aliased repositories in GraphQL query:\n%s", capturedQuery)
 	}
@@ -128,7 +127,6 @@ func assertPeerSnapshots(t *testing.T, batch domain.RemotePeerBatch) {
 	if r0.DefaultHeadOID != "aaaa1111" || len(r0.OpenPRs) != 1 || len(r0.ClaimedIssues) != 1 {
 		t.Fatalf("unexpected r0 snapshot: %+v", r0)
 	}
-	// Only feat/recent (<60m, non-default) should be included; main and feat/old (>60m) excluded.
 	if len(r0.RecentBranches) != 1 || r0.RecentBranches[0].Name != "feat/recent" || r0.RecentBranches[0].Author != "bob" {
 		t.Fatalf("unexpected recentBranches: %+v", r0.RecentBranches)
 	}

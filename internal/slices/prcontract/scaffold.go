@@ -21,12 +21,10 @@ Flags:
   -h, --help         Show this help message
 `
 
-// ScaffoldRenderer formats the output of `gh preflight pr scaffold`.
 type ScaffoldRenderer interface {
 	RenderPRScaffold(w io.Writer, report domain.PullRequestScaffoldReport, asJSON bool) error
 }
 
-// ScaffoldDeps bundles the ports required by the `pr scaffold` subcommand.
 type ScaffoldDeps struct {
 	Describer domain.ContractDescriber
 	Renderer  ScaffoldRenderer
@@ -35,7 +33,6 @@ type ScaffoldDeps struct {
 	WorkDir   string
 }
 
-// RunScaffoldCLI executes `gh preflight pr scaffold`.
 func RunScaffoldCLI(args []string, deps ScaffoldDeps) int {
 	fs := flag.NewFlagSet("pr scaffold", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

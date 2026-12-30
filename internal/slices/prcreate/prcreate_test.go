@@ -138,7 +138,6 @@ func TestPRCreateBuffersStdinAndCallsGatewayOnPass(t *testing.T) {
 	if gw.bodyFileText != bodyInput {
 		t.Fatalf("gateway body file content = %q, want %q", gw.bodyFileText, bodyInput)
 	}
-	// Temp file should have been removed after RunCLI returned.
 	for i := 0; i < len(gw.capturedArgs)-1; i++ {
 		if gw.capturedArgs[i] == "-F" {
 			if _, err := os.Stat(gw.capturedArgs[i+1]); !os.IsNotExist(err) {
@@ -285,11 +284,9 @@ func TestPRCreateRepoOverrideMismatchUsesRemoteContractAndSkipsCwdChecks(t *test
 		t.Fatal(err)
 	}
 
-	// Local cwd has a strict unrelated PR template requiring "## CwdOnlySection".
 	cwdContract := domain.DefaultPullRequestContract()
 	cwdContract.Body.RequiredSections = []string{"CwdOnlySection"}
 
-	// Remote target repo requires "## TargetSummary" and refuses drafts.
 	remoteContract := domain.DefaultPullRequestContract()
 	remoteContract.Body.RequiredSections = []string{"TargetSummary"}
 	remoteContract.Lifecycle.Draft = domain.DraftPolicyRefuse
@@ -301,7 +298,6 @@ func TestPRCreateRepoOverrideMismatchUsesRemoteContractAndSkipsCwdChecks(t *test
 	gw := &fakeGateway{exitCode: 0}
 	var stdout, stderr bytes.Buffer
 
-	// Passing a body matching the remote target contract (NOT cwd's) should succeed and skip cwd git diff checks.
 	code := prcreate.RunCLI(
 		context.Background(),
 		[]string{"-R", "acme/target-app", "--title", "feat: add endpoint", "--body", "## TargetSummary\n\nCloses #12\n"},
@@ -336,7 +332,6 @@ func TestPRCreateRepoOverrideMismatchUsesRemoteContractAndSkipsCwdChecks(t *test
 		t.Fatalf("expected gateway to be called with -R forwarded")
 	}
 
-	// Now pass --draft against the same remote target (which has draft=refuse): must fail fast.
 	gw = &fakeGateway{exitCode: 0}
 	stderr.Reset()
 	code = prcreate.RunCLI(

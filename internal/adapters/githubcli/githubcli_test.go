@@ -254,14 +254,12 @@ func TestWorkItemClientAndDispatcherPreserveExplicitHostname(t *testing.T) {
 		t.Fatalf("AttachArtifact error: %v", err)
 	}
 
-	// All 7 `gh api` calls must pass `--hostname ghe.example`.
 	for i := 0; i < 7; i++ {
 		joined := strings.Join(calls[i], " ")
 		if !strings.Contains(joined, "--hostname ghe.example") {
 			t.Fatalf("call[%d] missing --hostname ghe.example: %v", i, calls[i])
 		}
 	}
-	// `gh issue artifact create` must preserve `-R ghe.example/team/project`.
 	artCall := strings.Join(calls[7], " ")
 	if !strings.Contains(artCall, "-R ghe.example/team/project") {
 		t.Fatalf("AttachArtifact missing host-qualified -R: %v", calls[7])

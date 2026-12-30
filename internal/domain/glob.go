@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// MatchGlobs returns slash-normalized files matching at least one of the provided glob patterns.
 func MatchGlobs(files []string, patterns []string) []string {
 	compiled := make([]*regexp.Regexp, 0, len(patterns))
 	for _, pat := range patterns {
@@ -26,7 +25,6 @@ func MatchGlobs(files []string, patterns []string) []string {
 	return matched
 }
 
-// CompileGlob compiles a slash-delimited glob with *, **, ?, and {a,b} braces into a regexp.
 func CompileGlob(pattern string) (*regexp.Regexp, error) {
 	norm := normalizeSlashPath(strings.TrimSpace(pattern))
 	var b strings.Builder
