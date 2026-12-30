@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
@@ -85,6 +87,35 @@ func TestShellCheckPolicyAgainstInstalledShellCheck(t *testing.T) {
 	}
 	if diags := run(policy + ".missing"); len(diags) == 0 {
 		t.Fatal("expected an error for a missing policy file")
+	}
+}
+
+func TestShellCheckRunsFilesAtTheSameTimeAndKeepsTheirOrder(t *testing.T) {
+	if runtime.NumCPU() < 2 {
+		t.Skip("one CPU core checks one file at a time")
+	}
+	dir := t.TempDir()
+	bin := writeStub(t, dir, `for file; do :; done
+case "$file" in
+first.sh) read -r _ < second-started ;;
+second.sh) echo > second-started ;;
+esac
+echo "{\"comments\":[{\"file\":\"$file\",\"line\":1,\"code\":2086,\"message\":\"m\"}]}"
+exit 1`)
+	if err := exec.Command("mkfifo", filepath.Join(dir, "second-started")).Run(); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"first.sh", "second.sh"}
+	for _, file := range files {
+		writeFixture(t, dir, file, "echo $x\n")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	provider := NewShellCheckProvider("", "")
+	provider.Binary = bin
+	diags, err := provider.Run(ctx, files, domain.RepoContext{RepoRoot: dir})
+	if err != nil || len(diags) != 2 || diags[0].File != files[0] || diags[1].File != files[1] {
+		t.Fatalf("Run() = %+v, %v, want one finding for each of %q in this order", diags, err, files)
 	}
 }
 

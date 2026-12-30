@@ -2,13 +2,17 @@ package stdtools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
 )
@@ -126,6 +130,7 @@ type batchToolSpec struct {
 	ExecRemediation string
 	FailRemediation string
 	SkipOnExitZero  bool
+	BatchSize       int
 	Stdin           []byte
 	BuildArgs       func(batch []string) []string
 	ParseOutput     func(out commandOutput) ([]domain.Diagnostic, bool)
@@ -139,16 +144,9 @@ func runBatchedTool(
 	spec batchToolSpec,
 ) ([]domain.Diagnostic, error) {
 	var diags []domain.Diagnostic
-	for start := 0; start < len(files); start += commandBatchSize {
-		end := min(start+commandBatchSize, len(files))
-		out, err := runCommandReq(ctx, commandRequest{
-			WorkDir: repoCtx.RepoRoot,
-			Env:     repoCtx.Env,
-			Bin:     bin,
-			Args:    spec.BuildArgs(files[start:end]),
-			Stdin:   spec.Stdin,
-		})
-		if err != nil {
+	for _, run := range runBatches(ctx, repoCtx, bin, files, spec) {
+		out := run.out
+		if run.err != nil {
 			return nil, &domain.CapabilityUnavailableError{
 				Reason:      domain.CapabilityReasonUnavailable + ": " + spec.ToolLabel + " could not be executed",
 				Remediation: spec.ExecRemediation,
@@ -172,6 +170,33 @@ func runBatchedTool(
 		}
 	}
 	return diags, nil
+}
+
+type batchRun struct {
+	out commandOutput
+	err error
+}
+
+func runBatches(ctx context.Context, repoCtx domain.RepoContext, bin string, files []string, spec batchToolSpec) []batchRun {
+	batches := slices.Collect(slices.Chunk(files, cmp.Or(spec.BatchSize, commandBatchSize)))
+	runs := make([]batchRun, len(batches))
+	slots := make(chan struct{}, runtime.NumCPU())
+	var wg sync.WaitGroup
+	for i, batch := range batches {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			runs[i].out, runs[i].err = runCommandReq(ctx, commandRequest{
+				WorkDir: repoCtx.RepoRoot,
+				Env:     repoCtx.Env,
+				Bin:     bin,
+				Args:    spec.BuildArgs(batch),
+				Stdin:   spec.Stdin,
+			})
+		})
+	}
+	wg.Wait()
+	return runs
 }
 
 func batchFailureDiagnostic(spec batchToolSpec, out commandOutput) domain.Diagnostic {
