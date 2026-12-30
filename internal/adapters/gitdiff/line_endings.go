@@ -21,7 +21,7 @@ const (
 
 var (
 	eolRecordPattern = regexp.MustCompile(`^i/(\S*)\s+w/(\S+)\s+attr/([^\t]*)\t(.+)$`)
-	allowsCRLFRegex  = regexp.MustCompile(`(?:^|\s)eol=crlf(?:\s|$)`)
+	allowsCRLFRegex  = regexp.MustCompile(`(?:^|\s)(?:eol=crlf|-text)(?:\s|$)`)
 )
 
 type LineEndingsProvider struct{}
