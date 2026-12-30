@@ -3,6 +3,7 @@ package dispatch
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -48,29 +49,31 @@ func parseDispatchTrigger(onNode *yaml.Node, inputs map[string]domain.WorkflowIn
 	}
 	switch onNode.Kind {
 	case yaml.ScalarNode:
-		return strings.TrimSpace(onNode.Value) == "workflow_dispatch"
+		return namesDispatchTrigger(onNode)
 	case yaml.SequenceNode:
-		for _, item := range onNode.Content {
-			if item.Kind == yaml.ScalarNode && strings.TrimSpace(item.Value) == "workflow_dispatch" {
-				return true
-			}
-		}
+		return slices.ContainsFunc(onNode.Content, namesDispatchTrigger)
 	case yaml.MappingNode:
-		wdNode, found := mappingValueWithPresence(onNode, "workflow_dispatch")
-		inputsNode := mappingValue(wdNode, "inputs")
-		if inputsNode != nil && inputsNode.Kind == yaml.MappingNode {
-			for i := 0; i+1 < len(inputsNode.Content); i += 2 {
-				name := strings.TrimSpace(inputsNode.Content[i].Value)
-				if name == "" {
-					continue
-				}
-				spec := parseInputSpec(name, inputsNode.Content[i+1])
-				inputs[name] = spec
-			}
-		}
+		trigger, found := mappingValueWithPresence(onNode, "workflow_dispatch")
+		parseInputSpecs(mappingValue(trigger, "inputs"), inputs)
 		return found
+	default:
+		return false
 	}
-	return false
+}
+
+func namesDispatchTrigger(node *yaml.Node) bool {
+	return node.Kind == yaml.ScalarNode && strings.TrimSpace(node.Value) == "workflow_dispatch"
+}
+
+func parseInputSpecs(inputsNode *yaml.Node, inputs map[string]domain.WorkflowInputSpec) {
+	if inputsNode == nil || inputsNode.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(inputsNode.Content); i += 2 {
+		if name := strings.TrimSpace(inputsNode.Content[i].Value); name != "" {
+			inputs[name] = parseInputSpec(name, inputsNode.Content[i+1])
+		}
+	}
 }
 
 func NormalizeWorkflowPath(raw string) (workflowName string, repoRelPath string) {

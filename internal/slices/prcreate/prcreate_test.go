@@ -61,6 +61,26 @@ func TestParseCreateFlags(t *testing.T) {
 	}
 }
 
+func TestParseCreateFlagsForwardsShortFlagsAsWritten(t *testing.T) {
+	args := []string{"positional", "-", "-dFbody.md", "-dt", "feat: x", "-C", "/repo", "-zF", "ignored"}
+	parsed, err := prcreate.ParseCreateFlags(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.Draft || parsed.BodyFile != "body.md" || parsed.Title != "feat: x" || parsed.ChDir != "/repo" {
+		t.Errorf("parsed = %+v", parsed)
+	}
+	parsed.RewriteBodyFile("/tmp/buffered.md")
+	want := []string{"positional", "-", "-dF/tmp/buffered.md", "-dt", "feat: x", "-zF", "ignored"}
+	if !reflect.DeepEqual(parsed.ForwardArgs, want) {
+		t.Errorf("ForwardArgs = %q, want %q", parsed.ForwardArgs, want)
+	}
+
+	if _, err := prcreate.ParseCreateFlags([]string{"-dF"}); err == nil || err.Error() != "flag -F requires a value" {
+		t.Errorf("err = %v, want that -F requires a value", err)
+	}
+}
+
 type fakeGateway struct {
 	called          bool
 	capturedWorkDir string

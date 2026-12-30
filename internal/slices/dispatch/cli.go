@@ -390,39 +390,24 @@ func (f dispatchFlags) prepareReport(ctx context.Context, deps CommandDeps, loca
 }
 
 func (a *inputBuildArgs) resolveContext(ctx context.Context, contextRepos []string, targetRepo string, dispatcher domain.CapabilityDispatcher) error {
-	normalizedContextRepos, err := normalizeContextRepos(contextRepos, targetRepo)
+	repos, err := normalizeContextRepos(contextRepos, targetRepo)
 	if err != nil {
 		return err
 	}
-
-	ctxRepoKey := a.key("context_repos")
-	ctxRepoIDsKey := a.key("context_repo_ids")
-	prefetchKey := a.key("prefetch_urls")
-	if rawIDs, hasRawIDs := a.extraInputs[ctxRepoIDsKey]; hasRawIDs && strings.TrimSpace(rawIDs) != "" {
-		return fmt.Errorf("%s is derived automatically from --context-repo and cannot be set via --input", ctxRepoIDsKey)
-	}
-	if len(normalizedContextRepos) > 0 {
-		if _, hasRaw := a.extraInputs[ctxRepoKey]; hasRaw {
-			return fmt.Errorf("pass --context-repo OR --input %s=..., not both", ctxRepoKey)
-		}
-	}
-	if len(a.prefetchURLs) > 0 {
-		if _, hasRawURLs := a.extraInputs[prefetchKey]; hasRawURLs {
-			return fmt.Errorf("pass --prefetch-url OR --input %s=..., not both", prefetchKey)
-		}
+	if err := a.refuseContextInputConflicts(len(repos) > 0); err != nil {
+		return err
 	}
 
-	if len(normalizedContextRepos) == 0 {
-		if rawCtx, hasRaw := a.extraInputs[ctxRepoKey]; hasRaw && strings.TrimSpace(rawCtx) != "" {
-			normalizedContextRepos, err = normalizeContextRepos([]string{rawCtx}, targetRepo)
-			if err != nil {
-				return err
-			}
-			a.rawContextSupplied = true
+	rawRepos := a.extraInputs[a.key("context_repos")]
+	if len(repos) == 0 && strings.TrimSpace(rawRepos) != "" {
+		repos, err = normalizeContextRepos([]string{rawRepos}, targetRepo)
+		if err != nil {
+			return err
 		}
+		a.rawContextSupplied = true
 	}
 
-	contextResolution, err := resolveContextRepoMetadata(ctx, targetRepo, normalizedContextRepos, dispatcher)
+	contextResolution, err := resolveContextRepoMetadata(ctx, targetRepo, repos, dispatcher)
 	if err != nil {
 		return err
 	}
@@ -430,6 +415,22 @@ func (a *inputBuildArgs) resolveContext(ctx context.Context, contextRepos []stri
 	a.contextRepos = contextResolution.Repos
 	a.contextRepoIDs = contextResolution.IDs
 	a.emitContextIDs = contextResolution.Emit
+	return nil
+}
+
+func (a *inputBuildArgs) refuseContextInputConflicts(hasContextRepos bool) error {
+	idsKey := a.key("context_repo_ids")
+	if strings.TrimSpace(a.extraInputs[idsKey]) != "" {
+		return fmt.Errorf("%s is derived automatically from --context-repo and cannot be set via --input", idsKey)
+	}
+	reposKey := a.key("context_repos")
+	if _, hasRaw := a.extraInputs[reposKey]; hasRaw && hasContextRepos {
+		return fmt.Errorf("pass --context-repo OR --input %s=..., not both", reposKey)
+	}
+	prefetchKey := a.key("prefetch_urls")
+	if _, hasRaw := a.extraInputs[prefetchKey]; hasRaw && len(a.prefetchURLs) > 0 {
+		return fmt.Errorf("pass --prefetch-url OR --input %s=..., not both", prefetchKey)
+	}
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,6 +206,32 @@ func TestPeersOverlapSignalsFailOnOverlapAndUnverifiedDegradation(t *testing.T) 
 	}
 	if !parsed.OverlapDetected || parsed.Freshness == nil || !parsed.Freshness.StaleOriginRef || len(parsed.Unverified) != 1 {
 		t.Fatalf("unexpected parsed JSON report: %+v", parsed)
+	}
+}
+
+func TestPeersMergesRelatedReposWithoutDuplicates(t *testing.T) {
+	config := domain.PreflightConfig{RelatedRepos: map[string][]string{"Org/Demo": {"org/shared", "org/demo"}}}
+	for name, tc := range map[string]struct {
+		repo string
+		want []string
+	}{
+		"known repository": {repo: "org/demo", want: []string{"org/demo", "org/shared", "org/extra"}},
+		"no repository":    {want: []string{"Org/Shared", "org/extra"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			remote := &stubRemoteReader{}
+			_, err := peers.Execute(context.Background(), peers.ExecuteOptions{
+				RepoSlug:     tc.repo,
+				RelatedRepos: []string{"Org/Shared, org/extra,", "ORG/EXTRA"},
+				Config:       config,
+			}, peers.ExecuteDeps{RemoteReader: remote})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(remote.lastRepos, tc.want) {
+				t.Errorf("repositories = %q, want %q", remote.lastRepos, tc.want)
+			}
+		})
 	}
 }
 

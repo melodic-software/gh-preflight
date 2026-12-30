@@ -227,40 +227,34 @@ func resolvePeerOptions(ctx context.Context, opts ExecuteOptions, resolver domai
 }
 
 func resolveRelatedRepos(primary string, flagValues []string, configMap map[string][]string) []string {
-	seen := make(map[string]struct{})
-	if primary != "" {
-		seen[strings.ToLower(primary)] = struct{}{}
-	}
-
-	var out []string
-	add := func(raw string) {
-		norm := normalizeSlug(raw)
-		if norm == "" {
-			return
-		}
-		lower := strings.ToLower(norm)
-		if _, exists := seen[lower]; exists {
-			return
-		}
-		seen[lower] = struct{}{}
-		out = append(out, norm)
-	}
-
-	if primary != "" && len(configMap) > 0 {
-		for k, vals := range configMap {
-			if strings.EqualFold(normalizeSlug(k), primary) {
-				for _, v := range vals {
-					add(v)
-				}
-			}
-		}
-	}
+	candidates := configuredPeers(primary, configMap)
 	for _, entry := range flagValues {
-		for _, part := range strings.Split(entry, ",") {
-			add(part)
+		candidates = append(candidates, strings.Split(entry, ",")...)
+	}
+
+	seen := map[string]bool{"": true, strings.ToLower(primary): true}
+	var out []string
+	for _, candidate := range candidates {
+		slug := normalizeSlug(candidate)
+		if key := strings.ToLower(slug); !seen[key] {
+			seen[key] = true
+			out = append(out, slug)
 		}
 	}
 	return out
+}
+
+func configuredPeers(primary string, configMap map[string][]string) []string {
+	if primary == "" {
+		return nil
+	}
+	var peers []string
+	for repo, related := range configMap {
+		if strings.EqualFold(normalizeSlug(repo), primary) {
+			peers = append(peers, related...)
+		}
+	}
+	return peers
 }
 
 func buildRepoBatch(primary string, related []string) []string {

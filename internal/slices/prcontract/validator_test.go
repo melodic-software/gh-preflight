@@ -36,7 +36,8 @@ func TestPRContractCLI(t *testing.T) {
 		Contract: domain.DefaultPullRequestContract(),
 	}
 
-	runPR := func(args []string, stdin string) (int, string, string) {
+	runPR := func(t *testing.T, wantCode int, stdin string, args ...string) (string, string) {
+		t.Helper()
 		var stdout, stderr bytes.Buffer
 		code := prcontract.RunCLI(
 			args,
@@ -49,41 +50,32 @@ func TestPRContractCLI(t *testing.T) {
 				WorkDir:   tmpDir,
 			},
 		)
-		return code, stdout.String(), stderr.String()
+		if code != wantCode {
+			t.Fatalf("exit code = %d, want %d; stdout=%s stderr=%s", code, wantCode, stdout.String(), stderr.String())
+		}
+		return stdout.String(), stderr.String()
 	}
 
 	t.Run("title-file and body-file JSON pass", func(t *testing.T) {
-		code, stdout, stderr := runPR([]string{"--title-file", titlePath, "--body-file", bodyPath, "--json"}, "")
-		if code != domain.ExitOK {
-			t.Fatalf("expected ExitOK, got %d; stdout=%s stderr=%s", code, stdout, stderr)
-		}
+		stdout, _ := runPR(t, domain.ExitOK, "", "--title-file", titlePath, "--body-file", bodyPath, "--json")
 		if !strings.Contains(stdout, `"ok": true`) {
 			t.Fatalf("expected JSON ok=true, got %s", stdout)
 		}
 	})
 
 	t.Run("stdin body fails negated closer", func(t *testing.T) {
-		code, stdout, stderr := runPR([]string{"--title", "feat: test", "--stdin"}, "This does not close #99\n")
-		if code != domain.ExitFindings {
-			t.Fatalf("expected ExitFindings, got %d; stdout=%s stderr=%s", code, stdout, stderr)
-		}
+		stdout, _ := runPR(t, domain.ExitFindings, "This does not close #99\n", "--title", "feat: test", "--stdin")
 		if !strings.Contains(stdout, domain.RuleNegatedClosingKeyword) {
 			t.Fatalf("expected negated closer diagnostic, got %s", stdout)
 		}
 	})
 
 	t.Run("single-dash flags work via FlagSet.Visit", func(t *testing.T) {
-		code, stdout, stderr := runPR([]string{"-title", "feat: ok", "-body", "Closes #7"}, "")
-		if code != domain.ExitOK {
-			t.Fatalf("expected ExitOK for single-dash -title/-body, got %d; stdout=%s stderr=%s", code, stdout, stderr)
-		}
+		runPR(t, domain.ExitOK, "", "-title", "feat: ok", "-body", "Closes #7")
 	})
 
 	t.Run("flag-like value in --title does not falsely mark --body-file as set", func(t *testing.T) {
-		code, stdout, stderr := runPR([]string{"--title", "--body-file", "--body", "Closes #7"}, "")
-		if code != domain.ExitFindings {
-			t.Fatalf("expected ExitFindings (invalid conventional title, NOT body-file conflict), got %d; stdout=%s stderr=%s", code, stdout, stderr)
-		}
+		stdout, stderr := runPR(t, domain.ExitFindings, "", "--title", "--body-file", "--body", "Closes #7")
 		if strings.Contains(stderr, "pass at most one of") {
 			t.Fatalf("flag value '--body-file' must not trigger body-file mutual exclusion: stderr=%s", stderr)
 		}
@@ -92,22 +84,15 @@ func TestPRContractCLI(t *testing.T) {
 		}
 	})
 
-	t.Run("mutual exclusion enforced for title and body flags", func(t *testing.T) {
-		cases := []struct {
-			name string
-			args []string
-		}{
-			{"both title and title-file", []string{"--title", "feat: a", "--title-file", titlePath, "--body", "Closes #1"}},
-			{"neither title nor title-file", []string{"--body", "Closes #1"}},
-			{"both body and body-file", []string{"--title", "feat: a", "--body", "Closes #1", "--body-file", bodyPath}},
-			{"both body and stdin", []string{"--title", "feat: a", "--body", "Closes #1", "--stdin"}},
-			{"both body-file and stdin", []string{"--title", "feat: a", "--body-file", bodyPath, "--stdin"}},
-		}
-		for _, tc := range cases {
-			code, _, stderr := runPR(tc.args, "Closes #1\n")
-			if code != domain.ExitConfigError {
-				t.Fatalf("%s: expected ExitConfigError, got %d (stderr=%s)", tc.name, code, stderr)
-			}
-		}
-	})
+	for name, args := range map[string][]string{
+		"both title and title-file":    {"--title", "feat: a", "--title-file", titlePath, "--body", "Closes #1"},
+		"neither title nor title-file": {"--body", "Closes #1"},
+		"both body and body-file":      {"--title", "feat: a", "--body", "Closes #1", "--body-file", bodyPath},
+		"both body and stdin":          {"--title", "feat: a", "--body", "Closes #1", "--stdin"},
+		"both body-file and stdin":     {"--title", "feat: a", "--body-file", bodyPath, "--stdin"},
+	} {
+		t.Run("mutual exclusion enforced for title and body flags/"+name, func(t *testing.T) {
+			runPR(t, domain.ExitConfigError, "Closes #1\n", args...)
+		})
+	}
 }

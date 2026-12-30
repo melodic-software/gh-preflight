@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -293,107 +294,56 @@ func testContextVisibilityRefusals(t *testing.T, repoDir string, loader *configl
 
 func testRawContextInputs(t *testing.T, repoDir string, loader *configloader.Loader) {
 	t.Helper()
-	t.Run("raw --input context_repo_ids is always rejected to prevent ID spoofing", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			args []string
-		}{
-			{
-				name: "standalone raw context_repo_ids without context_repos",
-				args: []string{"--capability", "audit", "--input", "context_repo_ids=99999"},
-			},
-			{
-				name: "raw context_repo_ids paired with raw context_repos",
-				args: []string{"--capability", "audit", "--input", "context_repos=acme/public-docs", "--input", "context_repo_ids=99999"},
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				disp := &fakeDispatcher{
-					repoMeta: map[string]domain.RepositoryMetadata{
-						"acme/app":         {ID: 100, Visibility: "private", Private: true},
-						"acme/public-docs": {ID: 300, Visibility: "public", Private: false},
-					},
-				}
-				var stdout, stderr bytes.Buffer
-				code := dispatch.RunCLI(context.Background(), tc.args, dispatch.CommandDeps{
-					Describer:    loader,
-					SlugResolver: fakeSlugResolver{slug: "acme/app"},
-					Dispatcher:   disp,
-					Renderer:     renderer.New(),
-					Stdin:        strings.NewReader(""),
-					Stdout:       &stdout,
-					Stderr:       &stderr,
-					WorkDir:      repoDir,
-				})
-				if code != domain.ExitConfigError {
-					t.Fatalf("expected ExitConfigError for %s, got %d; stderr=%s", tc.name, code, stderr.String())
-				}
-				if !strings.Contains(stderr.String(), "cannot be set via --input") {
-					t.Fatalf("expected clear refusal message, got: %s", stderr.String())
-				}
-				if len(disp.dispatched) != 0 {
-					t.Fatalf("DispatchWorkflow must not be called on spoofed context_repo_ids")
-				}
-			})
-		}
-	})
+	cli := dispatchCLI{loader: loader, repoDir: repoDir, slug: "acme/app"}
+	repoMeta := map[string]domain.RepositoryMetadata{
+		"acme/app":         {ID: 100, Visibility: "private", Private: true},
+		"acme/shared-lib":  {ID: 200, Visibility: "private", Private: true},
+		"acme/public-docs": {ID: 300, Visibility: "public", Private: false},
+	}
 
-	t.Run("raw --input context_repos supports JSON arrays, deduplicates names to match IDs, and strips self-references", func(t *testing.T) {
-		disp := &fakeDispatcher{
-			repoMeta: map[string]domain.RepositoryMetadata{
-				"acme/app":        {ID: 100, Visibility: "private", Private: true},
-				"acme/shared-lib": {ID: 200, Visibility: "private", Private: true},
-			},
-		}
-		for _, tc := range []struct {
-			name      string
-			rawInput  string
-			wantRepos string
-			wantIDs   string
-		}{
-			{
-				name:      "JSON array with duplicate and self-reference",
-				rawInput:  `context_repos=["acme/shared-lib","acme/app","acme/shared-lib"]`,
-				wantRepos: "acme/shared-lib",
-				wantIDs:   "200",
-			},
-			{
-				name:      "comma list with duplicate",
-				rawInput:  "context_repos=acme/shared-lib,acme/shared-lib",
-				wantRepos: "acme/shared-lib",
-				wantIDs:   "200",
-			},
-			{
-				name:      "self-only raw list clears context_repos and context_repo_ids",
-				rawInput:  "context_repos=acme/app",
-				wantRepos: "",
-				wantIDs:   "",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				var stdout, stderr bytes.Buffer
-				code := dispatch.RunCLI(context.Background(), []string{
-					"--capability", "audit",
-					"--input", tc.rawInput,
-					"--dry-run", "--json",
-				}, dispatch.CommandDeps{
-					Describer:    loader,
-					SlugResolver: fakeSlugResolver{slug: "acme/app"},
-					Dispatcher:   disp,
-					Renderer:     renderer.New(),
-					Stdin:        strings.NewReader(""),
-					Stdout:       &stdout,
-					Stderr:       &stderr,
-					WorkDir:      repoDir,
-				})
-				rep := requireSuccessfulDispatch(t, code, &stdout, &stderr)
-				if rep.Inputs["context_repos"] != tc.wantRepos || rep.Inputs["context_repo_ids"] != tc.wantIDs {
-					t.Fatalf("got repos=%q ids=%q, want repos=%q ids=%q (all=%+v)",
-						rep.Inputs["context_repos"], rep.Inputs["context_repo_ids"], tc.wantRepos, tc.wantIDs, rep.Inputs)
-				}
-			})
-		}
-	})
+	for name, args := range map[string][]string{
+		"standalone raw context_repo_ids without context_repos":  {"--capability", "audit", "--input", "context_repo_ids=99999"},
+		"raw context_repo_ids paired with raw context_repos":     {"--capability", "audit", "--input", "context_repos=acme/public-docs", "--input", "context_repo_ids=99999"},
+		"raw context_repo_ids paired with a --context-repo flag": {"--capability", "audit", "--context-repo", "acme/public-docs", "--input", "context_repo_ids=99999"},
+	} {
+		t.Run("spoofed IDs are rejected/"+name, func(t *testing.T) {
+			disp := &fakeDispatcher{repoMeta: repoMeta}
+			if run := cli.run(disp, args...); !run.refusedWith("cannot be set via --input") {
+				t.Fatalf("got %+v, want a refusal with %q", run, "cannot be set via --input")
+			}
+			if len(disp.dispatched) != 0 {
+				t.Fatalf("DispatchWorkflow must not be called on spoofed context_repo_ids")
+			}
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		rawInput  string
+		wantRepos string
+		wantIDs   string
+	}{
+		"JSON array with duplicate and self-reference": {
+			rawInput:  `context_repos=["acme/shared-lib","acme/app","acme/shared-lib"]`,
+			wantRepos: "acme/shared-lib",
+			wantIDs:   "200",
+		},
+		"comma list with duplicate": {
+			rawInput:  "context_repos=acme/shared-lib,acme/shared-lib",
+			wantRepos: "acme/shared-lib",
+			wantIDs:   "200",
+		},
+		"self-only raw list clears context_repos and context_repo_ids": {
+			rawInput: "context_repos=acme/app",
+		},
+	} {
+		t.Run("raw context_repos/"+name, func(t *testing.T) {
+			disp := &fakeDispatcher{repoMeta: repoMeta}
+			rep := cli.run(disp, "--capability", "audit", "--input", tc.rawInput, "--dry-run", "--json").report(t, domain.ExitOK)
+			if rep.Inputs["context_repos"] != tc.wantRepos || rep.Inputs["context_repo_ids"] != tc.wantIDs {
+				t.Fatalf("inputs = %+v, want repos=%q ids=%q", rep.Inputs, tc.wantRepos, tc.wantIDs)
+			}
+		})
+	}
 
 	t.Run("raw --input context_repos cannot bypass public->private guard", func(t *testing.T) {
 		disp := &fakeDispatcher{
@@ -402,205 +352,119 @@ func testRawContextInputs(t *testing.T, repoDir string, loader *configloader.Loa
 				"acme/secret-lib": {ID: 999, Visibility: "private", Private: true},
 			},
 		}
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--capability", "audit",
-			"--input", "context_repos=acme/secret-lib",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/public-app"},
-			Dispatcher:   disp,
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitConfigError {
-			t.Fatalf("expected ExitConfigError for raw --input public->private, got %d; stderr=%s", code, stderr.String())
+		publicCLI := dispatchCLI{loader: loader, repoDir: repoDir, slug: "acme/public-app"}
+		if run := publicCLI.run(disp, "--capability", "audit", "--input", "context_repos=acme/secret-lib"); !run.refusedWith("refusing to attach private context repository") {
+			t.Fatalf("got %+v, want a refusal with %q", run, "refusing to attach private context repository")
 		}
 	})
 }
 
-func TestDispatchPromptLengthAndPrefetchURLContract(t *testing.T) {
+func codeAuditDryRun(t *testing.T) func(args ...string) dispatchRun {
+	t.Helper()
 	repoDir, loader := setupDispatchFixture(t, "")
+	cli := dispatchCLI{loader: loader, repoDir: repoDir, slug: "acme/app"}
+	return func(args ...string) dispatchRun {
+		return cli.run(&fakeDispatcher{}, append([]string{"--workflow", "worker.yml", "--capability", "code-audit", "--dry-run", "--json"}, args...)...)
+	}
+}
 
-	t.Run("accepts 4000-character prompt and rejects 4001-character prompt", func(t *testing.T) {
-		exact := strings.Repeat("a", dispatch.MaxInstructionsLen)
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml",
-			"--capability", "code-audit",
-			"--instructions", exact,
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   &fakeDispatcher{},
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("4000-char prompt failed: exit=%d stderr=%s", code, stderr.String())
-		}
+func TestDispatchLimitsThePromptLength(t *testing.T) {
+	dryRun := codeAuditDryRun(t)
+	longest := strings.Repeat("a", dispatch.MaxInstructionsLen)
 
-		tooLong := strings.Repeat("a", dispatch.MaxInstructionsLen+1)
-		stdout.Reset()
-		stderr.Reset()
-		code = dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml",
-			"--capability", "code-audit",
-			"--instructions", tooLong,
-			"--dry-run",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   &fakeDispatcher{},
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitConfigError {
-			t.Fatalf("4001-char prompt exit=%d, want ExitConfigError", code)
-		}
-		if !strings.Contains(stderr.String(), "exceed maximum length of 4000") {
-			t.Fatalf("expected 4000-char cap error, got: %s", stderr.String())
-		}
+	rep := dryRun("--instructions", longest).report(t, domain.ExitOK)
+	if got := rep.Inputs["task_instructions"]; got != longest {
+		t.Fatalf("task_instructions has %d characters, want %d unchanged", len(got), len(longest))
+	}
+	if run := dryRun("--instructions", longest+"a"); !run.refusedWith("exceed maximum length of 4000") {
+		t.Fatalf("got %+v, want a refusal with %q", run, "exceed maximum length of 4000")
+	}
+	if run := dryRun("--input", "task_instructions="+longest+"a"); !run.refusedWith("exceed maximum length of 4000") {
+		t.Fatalf("got %+v, want a refusal with %q", run, "exceed maximum length of 4000")
+	}
+}
 
-		stdout.Reset()
-		stderr.Reset()
-		code = dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml",
-			"--capability", "code-audit",
-			"--input", "task_instructions=" + tooLong,
-			"--dry-run",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   &fakeDispatcher{},
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitConfigError {
-			t.Fatalf("raw --input 4001-char prompt exit=%d, want ExitConfigError", code)
-		}
-	})
+func TestDispatchSerializesPrefetchURLsWithNewlines(t *testing.T) {
+	dryRun := codeAuditDryRun(t)
+	const want = "https://docs.github.com/en/actions\nhttps://developer.mozilla.org/en-US/docs/Web"
 
-	t.Run("serializes multiple prefetch URLs with newline and rejects invalid or comma-delimited URLs", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-		code := dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml",
-			"--capability", "code-audit",
-			"--prefetch-url", "https://docs.github.com/en/actions",
-			"--prefetch-url", "https://developer.mozilla.org/en-US/docs/Web",
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   &fakeDispatcher{},
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
-		})
-		if code != domain.ExitOK {
-			t.Fatalf("multi prefetch-url exit=%d stderr=%s", code, stderr.String())
-		}
-		rep := decodeDispatchReport(t, stdout.Bytes())
-		want := "https://docs.github.com/en/actions\nhttps://developer.mozilla.org/en-US/docs/Web"
-		if rep.Inputs["prefetch_urls"] != want {
-			t.Fatalf("prefetch_urls = %q, want %q", rep.Inputs["prefetch_urls"], want)
-		}
-
-		badURLs := []string{
-			"http://docs.github.com/en/actions",
-			"https://docs.github.com/a,https://docs.github.com/b",
-			"https://user:pass@docs.github.com/en",
-			"https://docs.github.com/en\tactions",
-			"https://docs.github.com/en actions",
-			"https:opaque.example/path",
-			"not-a-url",
-		}
-		for _, bad := range badURLs {
-			stdout.Reset()
-			stderr.Reset()
-			code = dispatch.RunCLI(context.Background(), []string{
-				"--workflow", "worker.yml",
-				"--capability", "code-audit",
-				"--prefetch-url", bad,
-				"--dry-run",
-			}, dispatch.CommandDeps{
-				Describer:    loader,
-				SlugResolver: fakeSlugResolver{slug: "acme/app"},
-				Dispatcher:   &fakeDispatcher{},
-				Renderer:     renderer.New(),
-				Stdin:        strings.NewReader(""),
-				Stdout:       &stdout,
-				Stderr:       &stderr,
-				WorkDir:      repoDir,
-			})
-			if code != domain.ExitConfigError {
-				t.Fatalf("bad prefetch URL %q exit=%d, want ExitConfigError", bad, code)
+	for name, args := range map[string][]string{
+		"one flag per URL": {"--prefetch-url", "https://docs.github.com/en/actions", "--prefetch-url", "https://developer.mozilla.org/en-US/docs/Web"},
+		"raw lines":        {"--input", "prefetch_urls=  https://docs.github.com/en/actions \r\n https://developer.mozilla.org/en-US/docs/Web  "},
+		"raw JSON array":   {"--input", `prefetch_urls=["https://docs.github.com/en/actions","https://developer.mozilla.org/en-US/docs/Web"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep := dryRun(args...).report(t, domain.ExitOK)
+			if got := rep.Inputs["prefetch_urls"]; got != want {
+				t.Fatalf("prefetch_urls = %q, want %q", got, want)
 			}
-		}
-
-		stdout.Reset()
-		stderr.Reset()
-		code = dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml",
-			"--capability", "code-audit",
-			"--input", "prefetch_urls=  https://docs.github.com/en/actions \r\n https://developer.mozilla.org/en-US/docs/Web  ",
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   &fakeDispatcher{},
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("raw --input prefetch_urls normalization exit=%d stderr=%s", code, stderr.String())
-		}
-		rawRep := decodeDispatchReport(t, stdout.Bytes())
-		if rawRep.Inputs["prefetch_urls"] != want {
-			t.Fatalf("normalized raw prefetch_urls = %q, want %q", rawRep.Inputs["prefetch_urls"], want)
-		}
+	}
+}
 
-		stdout.Reset()
-		stderr.Reset()
-		code = dispatch.RunCLI(context.Background(), []string{
-			"--workflow", "worker.yml",
-			"--capability", "code-audit",
-			"--input", `prefetch_urls=["https://docs.github.com/en/actions","https://developer.mozilla.org/en-US/docs/Web"]`,
-			"--dry-run", "--json",
-		}, dispatch.CommandDeps{
-			Describer:    loader,
-			SlugResolver: fakeSlugResolver{slug: "acme/app"},
-			Dispatcher:   &fakeDispatcher{},
-			Renderer:     renderer.New(),
-			Stdin:        strings.NewReader(""),
-			Stdout:       &stdout,
-			Stderr:       &stderr,
-			WorkDir:      repoDir,
+func TestDispatchRefusesInvalidPrefetchURLs(t *testing.T) {
+	dryRun := codeAuditDryRun(t)
+	var tooMany []string
+	for i := range dispatch.MaxPrefetchURLs + 1 {
+		tooMany = append(tooMany, fmt.Sprintf("https://docs.github.com/%d", i))
+	}
+
+	for url, want := range map[string]string{
+		"http://docs.github.com/en/actions":                    "only https: URLs are permitted",
+		"https://docs.github.com/a,https://docs.github.com/b":  "commas are not allowed",
+		"https://user:pass@docs.github.com/en":                 "embedded credentials are not permitted",
+		"https://docs.github.com/en\tactions":                  "must not contain control characters or whitespace",
+		"https://docs.github.com/en actions":                   "must not contain control characters or whitespace",
+		"https:opaque.example/path":                            "expected an HTTPS URL",
+		"not-a-url":                                            "expected an HTTPS URL",
+		"https://docs.github.com/\x00":                         "must not contain control characters",
+		`["https://docs.github.com/en"`:                        "invalid --prefetch-url JSON array",
+		strings.Join(tooMany, "\n"):                            "too many --prefetch-url entries (11): maximum is 10",
+		"https://docs.github.com/" + strings.Repeat("a", 4096): "serialized prefetch URLs exceed maximum length of 4096 characters",
+	} {
+		if run := dryRun("--prefetch-url", url); !run.refusedWith(want) {
+			t.Errorf("got %+v, want a refusal with %q", run, want)
+		}
+	}
+}
+
+func TestDispatchRefusesAFlagTogetherWithItsRawInput(t *testing.T) {
+	dryRun := codeAuditDryRun(t)
+	for want, args := range map[string][]string{
+		"pass --context-repo OR --input context_repos=..., not both": {"--context-repo", "acme/docs", "--input", "context_repos=acme/docs"},
+		"pass --prefetch-url OR --input prefetch_urls=..., not both": {"--prefetch-url", "https://docs.github.com", "--input", "prefetch_urls=https://docs.github.com"},
+	} {
+		if run := dryRun(args...); !run.refusedWith(want) {
+			t.Errorf("got %+v, want a refusal with %q", run, want)
+		}
+	}
+}
+
+func TestDispatchRefusesUnusableContextRepos(t *testing.T) {
+	repoDir, loader := setupDispatchFixture(t, "")
+	cli := dispatchCLI{loader: loader, repoDir: repoDir, slug: "acme/app"}
+	known := domain.RepositoryMetadata{ID: 1, Visibility: "public"}
+
+	for name, tc := range map[string]struct {
+		flag            string
+		target, context domain.RepositoryMetadata
+		want            string
+	}{
+		"too many":                   {"acme/a,acme/b,acme/c,acme/d,acme/e,acme/f", known, known, "too many --context-repo entries (6): maximum is 5"},
+		"invalid JSON array":         {`["acme/docs"`, known, known, "invalid --context-repo JSON array"},
+		"current directory as name":  {"acme/.", known, known, `invalid --context-repo "acme/." (expected owner/repo without path traversal)`},
+		"parent directory in name":   {"acme/a..b", known, known, `invalid --context-repo "acme/a..b"`},
+		"target without ID":          {"acme/docs", domain.RepositoryMetadata{Visibility: "public"}, known, `target repository "acme/app" returned invalid numeric id 0`},
+		"target without visibility":  {"acme/docs", domain.RepositoryMetadata{ID: 1}, known, `target repository "acme/app" returned unknown visibility (failing closed)`},
+		"context without ID":         {"acme/docs", known, domain.RepositoryMetadata{Visibility: "public"}, `context repository "acme/docs" returned invalid numeric id 0`},
+		"context without visibility": {"acme/docs", known, domain.RepositoryMetadata{ID: 1}, `context repository "acme/docs" returned unknown visibility (failing closed)`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			disp := &fakeDispatcher{repoMeta: map[string]domain.RepositoryMetadata{"acme/app": tc.target, "acme/docs": tc.context}}
+			run := cli.run(disp, "--workflow", "worker.yml", "--capability", "code-audit", "--context-repo", tc.flag)
+			if !run.refusedWith(tc.want) {
+				t.Errorf("got %+v, want a refusal with %q", run, tc.want)
+			}
 		})
-		if code != domain.ExitOK {
-			t.Fatalf("raw JSON prefetch_urls exit=%d stderr=%s", code, stderr.String())
-		}
-		jsonArrRep := decodeDispatchReport(t, stdout.Bytes())
-		if jsonArrRep.Inputs["prefetch_urls"] != want {
-			t.Fatalf("normalized JSON array prefetch_urls = %q, want %q", jsonArrRep.Inputs["prefetch_urls"], want)
-		}
-	})
+	}
 }
