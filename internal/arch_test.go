@@ -241,17 +241,17 @@ func TestNoVendorOrMachineHardcoding(t *testing.T) {
 	}
 
 	fset := token.NewFileSet()
-	files := slices.Concat(
-		parseGoFiles(t, fset, "cmd", parser.ParseComments),
-		parseGoFiles(t, fset, "internal", parser.ParseComments),
+	files := slices.DeleteFunc(
+		slices.Concat(
+			parseGoFiles(t, fset, "cmd", parser.ParseComments),
+			parseGoFiles(t, fset, "internal", parser.ParseComments),
+		),
+		func(file goFile) bool { return file.path == "internal/arch_test.go" },
 	)
 	if len(files) == 0 {
 		t.Fatal("expected to inspect at least one Go file under cmd/ or internal/")
 	}
 	for _, file := range files {
-		if file.path == "internal/arch_test.go" {
-			continue
-		}
 		for _, violation := range findHardcodingViolations(fset, file.path, file.syntax, hostingOrg) {
 			t.Error(formatHardcodingViolation(violation))
 		}

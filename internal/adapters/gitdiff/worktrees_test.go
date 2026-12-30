@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
@@ -123,5 +124,37 @@ func assertLinkedWorktree(t *testing.T, e domain.WorkspaceEntry, dirty int, labe
 	t.Helper()
 	if !e.IsWorktree || e.DirtyCount != dirty || e.CurrentTarget {
 		t.Errorf("unexpected %s worktree entry: %+v", label, e)
+	}
+}
+
+func TestApplyPorcelainV2Status(t *testing.T) {
+	const oid = "# branch.oid 1234567890123456789012345678901234567890\n"
+	const changedFile = "1 .M N... 100644 100644 100644 1234567 1234567 a.go\n"
+
+	for name, tc := range map[string]struct {
+		out  string
+		want domain.WorkspaceEntry
+	}{
+		"branch ahead of and behind its upstream, one changed file": {
+			oid + "# branch.head feat/a\n# branch.upstream origin/feat/a\n# branch.ab +2 -3\n" + changedFile,
+			domain.WorkspaceEntry{Branch: "feat/a", Upstream: "origin/feat/a", Ahead: 2, Behind: 3, DirtyCount: 1},
+		},
+		"changed and untracked files": {
+			"# branch.head main\r\n" + changedFile + "? new.go\r\n",
+			domain.WorkspaceEntry{Branch: "main", DirtyCount: 2},
+		},
+		"detached": {
+			oid + "# branch.head (detached)\n",
+			domain.WorkspaceEntry{Branch: "(detached)", IsDetached: true},
+		},
+		"no output": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got domain.WorkspaceEntry
+			applyPorcelainV2Status(&got, tc.out)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
