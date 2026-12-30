@@ -3,8 +3,10 @@ package issue
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +60,50 @@ func LoadBodyContract(path string) (domain.IssueBodyContract, error) {
 	if len(contract.Types) == 0 {
 		return domain.IssueBodyContract{}, fmt.Errorf("issue body contract %q is missing a non-empty \"types\" map", path)
 	}
+	if err := resolveSections(&contract); err != nil {
+		return domain.IssueBodyContract{}, fmt.Errorf("issue body contract %q: %w", path, err)
+	}
 	return contract, nil
+}
+
+// resolveSections turns each type's section ids into its field list, so that
+// readers of a loaded contract see one resolved list per type.
+func resolveSections(contract *domain.IssueBodyContract) error {
+	for _, id := range slices.Sorted(maps.Keys(contract.Sections)) {
+		from := contract.Sections[id].RequiredFrom
+		if from != nil && *from != domain.RequiredFromFiling && *from != domain.RequiredFromReady {
+			return fmt.Errorf("section %q has unknown requiredFrom %q (expected %q or %q)", id, *from, domain.RequiredFromFiling, domain.RequiredFromReady)
+		}
+	}
+
+	for _, name := range sortedIssueTypes(*contract) {
+		spec := contract.Types[name]
+		if spec.Fields != nil && spec.Sections != nil {
+			return fmt.Errorf("type %q has both \"fields\" and \"sections\"; keep one", name)
+		}
+		if len(spec.Fields) == 0 && len(spec.Sections) == 0 {
+			return fmt.Errorf("type %q has neither \"fields\" nor \"sections\", so it would check nothing", name)
+		}
+		for _, id := range spec.Sections {
+			section, ok := contract.Sections[id]
+			if !ok {
+				return fmt.Errorf("type %q lists undefined section %q", name, id)
+			}
+			spec.Fields = append(spec.Fields, domain.IssueFieldSpec{
+				ID:          id,
+				Heading:     section.Heading,
+				Kind:        section.Kind,
+				Required:    section.RequiredFrom != nil && *section.RequiredFrom == domain.RequiredFromFiling,
+				Description: section.Description,
+				Placeholder: section.Placeholder,
+				Options:     section.Options,
+			})
+		}
+		spec.Sections = nil
+		contract.Types[name] = spec
+	}
+	contract.Sections = nil
+	return nil
 }
 
 func LoadFieldsContract(path string) ([]domain.OrgIssueField, error) {
