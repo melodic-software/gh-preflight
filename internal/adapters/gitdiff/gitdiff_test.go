@@ -113,13 +113,13 @@ func TestLineEndingsLeavesOutFilesMarkedAsBinary(t *testing.T) {
 	git := func(args ...string) { gitdiff.RunTestGit(t, repo, args...) }
 	git("init", "-b", "main")
 	git("config", "core.autocrlf", "false")
-	files := []string{"tracked.bin", "photo.img", "script.cmd", "bad.sh", "new.bin", "new.sh"}
-	writeRepoFile(t, repo, ".gitattributes", "*.bin -text\n*.img binary\n*.cmd text eol=crlf\n")
-	for _, name := range files[:4] {
+	files := []string{"tracked.bin", "photo.img", "old.dat", "script.cmd", "bad.sh", "new.bin", "new.sh"}
+	writeRepoFile(t, repo, ".gitattributes", "*.bin -text\n*.img binary\n*.dat -crlf\n*.cmd text eol=crlf\n")
+	for _, name := range files[:5] {
 		writeRepoFile(t, repo, name, "one\r\ntwo\r\n")
 	}
 	git("add", ".")
-	for _, name := range files[4:] {
+	for _, name := range files[5:] {
 		writeRepoFile(t, repo, name, "one\r\ntwo\r\n")
 	}
 
