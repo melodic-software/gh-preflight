@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/gitdiff"
@@ -104,6 +105,35 @@ func TestChangedFilesNamesEachKindOfWorktreeChange(t *testing.T) {
 func TestChangedFilesReportsAFailureOfGit(t *testing.T) {
 	if _, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), t.TempDir(), ""); err == nil {
 		t.Error("ChangedFiles() outside a repository gives no error")
+	}
+}
+
+func TestLineEndingsLeavesOutFilesMarkedAsBinary(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) { gitdiff.RunTestGit(t, repo, args...) }
+	git("init", "-b", "main")
+	git("config", "core.autocrlf", "false")
+	files := []string{"tracked.bin", "photo.img", "script.cmd", "bad.sh", "new.bin", "new.sh"}
+	writeRepoFile(t, repo, ".gitattributes", "*.bin -text\n*.img binary\n*.cmd text eol=crlf\n")
+	for _, name := range files[:4] {
+		writeRepoFile(t, repo, name, "one\r\ntwo\r\n")
+	}
+	git("add", ".")
+	for _, name := range files[4:] {
+		writeRepoFile(t, repo, name, "one\r\ntwo\r\n")
+	}
+
+	diags, err := gitdiff.NewLineEndingsProvider().Run(context.Background(), files, domain.RepoContext{RepoRoot: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []string
+	for _, diag := range diags {
+		reported = append(reported, diag.File)
+	}
+	sort.Strings(reported)
+	if want := []string{"bad.sh", "new.sh"}; !reflect.DeepEqual(reported, want) {
+		t.Errorf("Run() reports %q, want %q", reported, want)
 	}
 }
 

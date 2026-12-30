@@ -16,11 +16,12 @@ import (
 const (
 	lineEndingsCheckID = "line-endings"
 	gitBatchSize       = 200
+	notMarkedAsBinary  = ":(exclude,attr:-text)"
 )
 
 var (
 	eolRecordPattern = regexp.MustCompile(`^i/(\S*)\s+w/(\S+)\s+attr/([^\t]*)\t(.+)$`)
-	allowsCRLFRegex  = regexp.MustCompile(`(?:^|\s)(?:eol=crlf|-text|binary)(?:\s|$)`)
+	allowsCRLFRegex  = regexp.MustCompile(`(?:^|\s)eol=crlf(?:\s|$)`)
 )
 
 type LineEndingsProvider struct{}
@@ -87,7 +88,7 @@ func (p *LineEndingsProvider) Run(ctx context.Context, matchedFiles []string, re
 			end = len(existing)
 		}
 		batch := existing[start:end]
-		args := append([]string{"-C", repoCtx.RepoRoot, "ls-files", "--eol", "-z", "--cached", "--others", "--exclude-standard", "--"}, batch...)
+		args := append([]string{"-C", repoCtx.RepoRoot, "ls-files", "--eol", "-z", "--cached", "--others", "--exclude-standard", "--", notMarkedAsBinary}, batch...)
 		cmd := exec.CommandContext(ctx, gitBinary, args...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
