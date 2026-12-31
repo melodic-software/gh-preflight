@@ -44,7 +44,7 @@ A missing or unreadable repository, or a malformed policy, exits non-zero with n
 
 ### `gh preflight check`
 
-Run `gh preflight describe` to list built-in and external checks and profiles (add `--json` for file globs). Non-obvious built-in behavior:
+Run `gh preflight describe` to list built-in and external checks and profiles (add `--json` for file globs, and `--check <id>` to show only one check). Non-obvious built-in behavior:
 
 - `--changed` stops with exit `2` when the clone has no default branch to compare with, as after `git clone --single-branch`, and `--base` is not given. The message says how to fetch it.
 - `--changed --base <ref>` compares with `origin/<ref>` when the clone has only that. When it has neither, the command stops with exit `2`, names the ref, and says how to fetch it.

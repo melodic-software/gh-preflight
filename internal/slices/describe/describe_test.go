@@ -11,6 +11,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/adapters/configloader"
 	"github.com/melodic-software/gh-preflight/internal/adapters/gitdiff"
 	"github.com/melodic-software/gh-preflight/internal/adapters/renderer"
+	"github.com/melodic-software/gh-preflight/internal/adapters/stdtools"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/slices/describe"
 )
@@ -67,6 +68,45 @@ func TestDescribeCLIJSONAndText(t *testing.T) {
 	})
 	if code != domain.ExitOK || stdout.Len() == 0 {
 		t.Fatalf("expected non-empty text output, code=%d", code)
+	}
+}
+
+func TestDescribeShowsOneCheck(t *testing.T) {
+	repo := t.TempDir()
+	deps := func(stdout, stderr *bytes.Buffer) describe.CommandDeps {
+		return describe.CommandDeps{
+			Describer: &configloader.Loader{
+				UserConfigPath: filepath.Join(repo, "nonexistent-user.json"),
+				EnvLookup:      func(string) string { return "" },
+			},
+			BuildProvider: func(_ domain.PreflightConfig, _ domain.RepoContext) []domain.CheckProvider {
+				return []domain.CheckProvider{gitdiff.NewLineEndingsProvider(), stdtools.NewJSONSyntaxProvider()}
+			},
+			Renderer: renderer.New(),
+			Stdout:   stdout,
+			Stderr:   stderr,
+			WorkDir:  repo,
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := describe.RunCLI([]string{"--check", "line-endings", "--json"}, deps(&stdout, &stderr)); code != domain.ExitOK {
+		t.Fatalf("describe --check line-endings: exit=%d stderr=%s", code, stderr.String())
+	}
+	var report domain.DescribeReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("invalid describe JSON: %v", err)
+	}
+	if len(report.Providers) != 1 || report.Providers[0].ID != "line-endings" {
+		t.Fatalf("expected only line-endings, got %+v", report.Providers)
+	}
+
+	stdout.Reset()
+	if code := describe.RunCLI([]string{"--check", "nosuch"}, deps(&stdout, &stderr)); code != domain.ExitConfigError {
+		t.Fatalf("describe --check nosuch: exit=%d", code)
+	}
+	if !strings.Contains(stderr.String(), `"nosuch"`) {
+		t.Fatalf("the error does not name the ID: %s", stderr.String())
 	}
 }
 
