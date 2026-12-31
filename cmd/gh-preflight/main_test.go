@@ -126,7 +126,8 @@ func TestRootWorkDirFlag(t *testing.T) {
 	}
 }
 
-func TestCheckChangedStopsWithoutABaseUntilItsAdviceIsFollowed(t *testing.T) {
+func cloneOfTopic(t *testing.T, cloneArgs ...string) string {
+	t.Helper()
 	root := t.TempDir()
 	origin, clone := filepath.Join(root, "origin"), filepath.Join(root, "clone")
 	for key, value := range map[string]string{
@@ -144,26 +145,50 @@ func TestCheckChangedStopsWithoutABaseUntilItsAdviceIsFollowed(t *testing.T) {
 	}
 	gitIn(t, origin, "add", ".")
 	gitIn(t, origin, "commit", "--quiet", "--message", "change")
-	gitIn(t, root, "clone", "--quiet", "--single-branch", "--branch", "topic", origin, clone)
-	check := func() rootRun { return runRoot(t, clone, nil, "check", "--changed", "--only", "line-endings") }
+	gitIn(t, root, append(append([]string{"clone", "--quiet", "--branch", "topic"}, cloneArgs...), origin, clone)...)
+	return clone
+}
 
-	got := check()
-	if got.code != domain.ExitConfigError || got.stdout != "" || !strings.Contains(got.stderr, "no base to compare with") || !strings.Contains(got.stderr, "--base <ref>") {
-		t.Fatalf("got %+v, want exit code %d and what is missing", got, domain.ExitConfigError)
-	}
+func TestCheckChangedStopsWithoutABaseUntilItsAdviceIsFollowed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		baseArgs []string
+		wantErr  string
+	}{
+		"no base named":      {wantErr: "this clone has none of origin/HEAD"},
+		"named base missing": {baseArgs: []string{"--base", "trunk"}, wantErr: "this clone has no trunk or origin/trunk"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone := cloneOfTopic(t, "--single-branch")
+			check := func() rootRun {
+				return runRoot(t, clone, nil, append([]string{"check", "--changed", "--only", "line-endings"}, tc.baseArgs...)...)
+			}
 
-	advised := 0
-	for line := range strings.Lines(got.stderr) {
-		if command, ok := strings.CutPrefix(strings.TrimSpace(line), "git "); ok {
-			gitIn(t, clone, strings.Fields(strings.ReplaceAll(command, "<branch>", "trunk"))...)
-			advised++
-		}
+			got := check()
+			if got.code != domain.ExitConfigError || got.stdout != "" || !strings.Contains(got.stderr, tc.wantErr) || !strings.Contains(got.stderr, "--base <ref>") {
+				t.Fatalf("got %+v, want exit code %d and %q", got, domain.ExitConfigError, tc.wantErr)
+			}
+
+			advised := 0
+			for line := range strings.Lines(got.stderr) {
+				if command, ok := strings.CutPrefix(strings.TrimSpace(line), "git "); ok {
+					gitIn(t, clone, strings.Fields(strings.ReplaceAll(command, "<branch>", "trunk"))...)
+					advised++
+				}
+			}
+			if advised == 0 {
+				t.Fatalf("no command to run in %q", got.stderr)
+			}
+			if got := check(); got.code != domain.ExitOK || !strings.Contains(got.stdout, "base: origin/trunk), files=1") {
+				t.Errorf("after the advised commands got %+v, want one changed file", got)
+			}
+		})
 	}
-	if advised == 0 {
-		t.Fatalf("no command to run in %q", got.stderr)
-	}
-	if got := check(); got.code != domain.ExitOK || !strings.Contains(got.stdout, "base: origin/trunk), files=1") {
-		t.Errorf("after the advised commands got %+v, want one changed file", got)
+}
+
+func TestCheckChangedComparesWithABaseThatOnlyOriginHas(t *testing.T) {
+	got := runRoot(t, cloneOfTopic(t), nil, "check", "--changed", "--only", "line-endings", "--base", "trunk")
+	if got.code != domain.ExitOK || !strings.Contains(got.stdout, "base: origin/trunk), files=1") {
+		t.Errorf("got %+v, want one changed file compared with origin/trunk", got)
 	}
 }
 

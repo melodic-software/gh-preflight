@@ -2,6 +2,7 @@ package gitdiff_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,6 +154,11 @@ func TestChangedFilesFindsABaseOrSaysThatNoneExists(t *testing.T) {
 		"no default branch":              {repo: clone("--single-branch"), wantErr: "no base to compare with"},
 		"no default branch, with a base": {repo: clone("--single-branch"), base: "HEAD~1", wantFiles: []string{"changed.txt"}, wantBase: "HEAD~1"},
 		"default branch":                 {repo: clone(), wantFiles: []string{"changed.txt"}, wantBase: "origin/main"},
+		"base only on origin":            {repo: clone(), base: "main", wantFiles: []string{"changed.txt"}, wantBase: "origin/main"},
+		"base named with its remote":     {repo: clone(), base: "origin/main", wantFiles: []string{"changed.txt"}, wantBase: "origin/main"},
+		"base that exists nowhere":       {repo: clone(), base: "nosuch", wantErr: "this clone has no nosuch or origin/nosuch\n"},
+		"remote base that is missing":    {repo: clone(), base: "origin/nosuch", wantErr: "this clone has no origin/nosuch\nIf nosuch is a branch of origin"},
+		"missing base and no commit":     {repo: withoutCommit, base: "nosuch", wantErr: "this clone has no nosuch"},
 		"no commit":                      {repo: withoutCommit, wantFiles: []string{"new.txt"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -171,8 +177,11 @@ func TestChangedFilesFindsABaseOrSaysThatNoneExists(t *testing.T) {
 }
 
 func TestChangedFilesReportsAFailureOfGit(t *testing.T) {
-	if _, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), t.TempDir(), ""); err == nil {
-		t.Error("ChangedFiles() outside a repository gives no error")
+	for _, base := range []string{"", "main"} {
+		_, _, err := gitdiff.NewGitChangeDetector().ChangedFiles(context.Background(), t.TempDir(), base)
+		if err == nil || errors.Is(err, domain.ErrNoBase) {
+			t.Errorf("ChangedFiles() with base %q outside a repository gives error %v, want the failure of git", base, err)
+		}
 	}
 }
 

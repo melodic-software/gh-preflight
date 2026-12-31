@@ -413,32 +413,84 @@ func TestPRCreateRepoOverrideMatchingLocalRunsLocalChecks(t *testing.T) {
 	}
 }
 
-func TestPRCreateStopsWithoutABaseToCompareWith(t *testing.T) {
+type fileRecorder struct {
+	unverifiedProvider
+	files []string
+}
+
+func (r *fileRecorder) MatchFiles(files []string) []string {
+	r.files = files
+	return nil
+}
+
+func TestPRCreateComparesWithItsBaseOrStops(t *testing.T) {
 	repoDir := t.TempDir()
-	for _, args := range [][]string{
-		{"init", "--quiet", "--initial-branch", "topic"},
-		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--message", "initial"},
-	} {
-		if out, err := exec.Command("git", append([]string{"-C", repoDir}, args...)...).CombinedOutput(); err != nil {
+	git := func(args ...string) {
+		t.Helper()
+		config := []string{"-C", repoDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}
+		if out, err := exec.Command("git", append(config, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
-	gw := &fakeGateway{}
-	var stdout, stderr bytes.Buffer
+	git("init", "--quiet", "--initial-branch", "topic")
+	git("commit", "--quiet", "--allow-empty", "--message", "initial")
+	git("update-ref", "refs/remotes/origin/release", "HEAD")
+	if err := os.WriteFile(filepath.Join(repoDir, "changed.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "--quiet", "--message", "change")
 
-	code := prcreate.RunCLI(t.Context(), []string{"--title", "fix: patch bug", "--body", "Fixes #9"}, prcreate.CommandDeps{
-		Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: domain.DefaultPullRequestContract()}},
-		Detector:      gitdiff.NewGitChangeDetector(),
-		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
-		Gateway:       gw,
-		Renderer:      renderer.New(),
-		Stdin:         strings.NewReader(""),
-		Stdout:        &stdout,
-		Stderr:        &stderr,
-		WorkDir:       repoDir,
-	})
-	if code != domain.ExitConfigError || gw.called || !strings.Contains(stderr.String(), "no base to compare with") {
-		t.Errorf("exit = %d, gateway called = %t, stderr = %s; want a stop with exit %d", code, gw.called, stderr.String(), domain.ExitConfigError)
+	for name, tc := range map[string]struct {
+		baseArgs  []string
+		wantFiles []string
+		wantErrs  []string
+	}{
+		"no base": {wantErrs: []string{"no base to compare with"}},
+		"base that exists nowhere": {
+			baseArgs: []string{"--base", "nosuch"},
+			wantErrs: []string{"this clone has no nosuch or origin/nosuch", "git fetch origin +refs/heads/nosuch:refs/remotes/origin/nosuch", "git fetch <remote> nosuch:nosuch"},
+		},
+		"base only on origin": {baseArgs: []string{"--base", "release"}, wantFiles: []string{"changed.txt"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := &fakeGateway{}
+			recorder := &fileRecorder{}
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"--title", "fix: patch bug", "--body", "Fixes #9"}, tc.baseArgs...)
+
+			code := prcreate.RunCLI(t.Context(), args, prcreate.CommandDeps{
+				Describer: staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: domain.DefaultPullRequestContract()}},
+				Detector:  gitdiff.NewGitChangeDetector(),
+				BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider {
+					return []domain.CheckProvider{recorder}
+				},
+				Gateway:  gw,
+				Renderer: renderer.New(),
+				Stdin:    strings.NewReader(""),
+				Stdout:   &stdout,
+				Stderr:   &stderr,
+				WorkDir:  repoDir,
+			})
+
+			if !reflect.DeepEqual(recorder.files, tc.wantFiles) {
+				t.Errorf("checked files = %q, want %q", recorder.files, tc.wantFiles)
+			}
+			if tc.wantErrs == nil {
+				if code != domain.ExitOK || !reflect.DeepEqual(gw.capturedArgs, args) {
+					t.Errorf("exit = %d, gateway args = %q, stderr = %s; want exit 0 and args %q", code, gw.capturedArgs, stderr.String(), args)
+				}
+				return
+			}
+			if code != domain.ExitConfigError || gw.called || strings.Contains(stderr.String(), "--base") {
+				t.Errorf("exit = %d, gateway called = %t, stderr = %s; want exit %d without advice on --base", code, gw.called, stderr.String(), domain.ExitConfigError)
+			}
+			for _, want := range tc.wantErrs {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr = %s, want %q", stderr.String(), want)
+				}
+			}
+		})
 	}
 }
 

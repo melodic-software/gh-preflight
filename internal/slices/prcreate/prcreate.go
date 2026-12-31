@@ -2,6 +2,7 @@ package prcreate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -216,6 +217,9 @@ func validateTarget(ctx context.Context, parsed ParsedCreateFlags, target target
 		Detector:      deps.Detector,
 		BuildProvider: deps.BuildProvider,
 	})
+	if base := strings.TrimSpace(parsed.Base); base != "" && errors.Is(err, domain.ErrNoBase) {
+		err = fmt.Errorf("%w\nIf only another remote has it, fetch it as a local branch:\n  git fetch <remote> %[2]s:%[2]s", err, base)
+	}
 	if err != nil {
 		return validation{err: fmt.Errorf("preflight check failed: %w", err)}
 	}

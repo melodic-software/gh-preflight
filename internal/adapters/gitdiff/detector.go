@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ const (
 	renamedOrCopied    = "RC"
 )
 
+const originPrefix = "origin/"
+
 var defaultBaseCandidates = []string{
 	"origin/main",
 	"origin/master",
@@ -30,11 +33,16 @@ var defaultBaseCandidates = []string{
 }
 
 func errNoBase() error {
-	return fmt.Errorf(`no base to compare with: this clone has none of origin/HEAD, %s
+	return fmt.Errorf(`%w: this clone has none of origin/HEAD, %s
 Fetch the default branch (replace <branch> with its name), then run this again:
   git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>
-  git remote set-head origin <branch>
-Or name a ref that exists in this clone with --base <ref>`, strings.Join(defaultBaseCandidates, ", "))
+  git remote set-head origin <branch>`, domain.ErrNoBase, strings.Join(defaultBaseCandidates, ", "))
+}
+
+func errBaseNotFound(candidates []string, branch string) error {
+	return fmt.Errorf(`%w: this clone has no %s
+If %[3]s is a branch of origin, fetch it, then run this again:
+  git fetch origin +refs/heads/%[3]s:refs/remotes/origin/%[3]s`, domain.ErrNoBase, strings.Join(candidates, " or "), branch)
 }
 
 type GitChangeDetector struct{}
@@ -44,12 +52,9 @@ func NewGitChangeDetector() *GitChangeDetector {
 }
 
 func (d *GitChangeDetector) ChangedFiles(ctx context.Context, repoRoot string, baseRef string) ([]string, string, error) {
-	resolvedBase := strings.TrimSpace(baseRef)
-	if resolvedBase == "" {
-		resolvedBase = detectBaseRef(ctx, repoRoot)
-		if resolvedBase == "" && refExists(ctx, repoRoot, "HEAD") {
-			return nil, "", errNoBase()
-		}
+	resolvedBase, err := resolveBase(ctx, repoRoot, strings.TrimSpace(baseRef))
+	if err != nil {
+		return nil, "", err
 	}
 
 	seen := make(map[string]struct{})
@@ -79,8 +84,33 @@ func (d *GitChangeDetector) ChangedFiles(ctx context.Context, repoRoot string, b
 	return sortedKeys(seen), resolvedBase, nil
 }
 
+func resolveBase(ctx context.Context, repoRoot string, named string) (string, error) {
+	if named != "" {
+		return resolveNamedBase(ctx, repoRoot, named)
+	}
+	detected := detectBaseRef(ctx, repoRoot)
+	if detected == "" && refExists(ctx, repoRoot, "HEAD") {
+		return "", errNoBase()
+	}
+	return detected, nil
+}
+
+func resolveNamedBase(ctx context.Context, repoRoot string, named string) (string, error) {
+	branch := strings.TrimPrefix(named, originPrefix)
+	candidates := slices.Compact([]string{named, originPrefix + branch})
+	for _, candidate := range candidates {
+		if refExists(ctx, repoRoot, candidate) {
+			return candidate, nil
+		}
+	}
+	if _, err := runGit(ctx, repoRoot, "rev-parse", "--git-dir"); err != nil {
+		return "", fmt.Errorf("git rev-parse --git-dir: %w", err)
+	}
+	return "", errBaseNotFound(candidates, branch)
+}
+
 func readBranchChanges(ctx context.Context, repoRoot string, base string) ([]string, error) {
-	if base == "" || !refExists(ctx, repoRoot, "HEAD") || !refExists(ctx, repoRoot, base) {
+	if base == "" || !refExists(ctx, repoRoot, "HEAD") {
 		return nil, nil
 	}
 	files, err := gitNullList(ctx, repoRoot, "diff", "--name-only", "-z", base+"...HEAD")
