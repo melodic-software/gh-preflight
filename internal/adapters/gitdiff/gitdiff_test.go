@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/melodic-software/gh-preflight/internal/adapters/gitdiff"
@@ -120,6 +121,52 @@ func TestChangedFilesOnABranchWithoutACommit(t *testing.T) {
 	}
 	if want := []string{"staged.txt", "untracked.txt"}; !reflect.DeepEqual(changed, want) {
 		t.Errorf("ChangedFiles() = %q, want %q", changed, want)
+	}
+}
+
+func TestChangedFilesFindsABaseOrSaysThatNoneExists(t *testing.T) {
+	origin := t.TempDir()
+	git := func(args ...string) { gitdiff.RunTestGit(t, origin, args...) }
+	git("init", "-b", "main")
+	git("commit", "--allow-empty", "-m", "initial")
+	git("switch", "-c", "topic")
+	writeRepoFile(t, origin, "changed.txt", "changed\n")
+	git("add", ".")
+	git("commit", "-m", "change")
+	git("switch", "main")
+
+	clone := func(args ...string) string {
+		dir := t.TempDir()
+		gitdiff.RunTestGit(t, dir, append(append([]string{"clone", "--branch", "topic"}, args...), origin, ".")...)
+		return dir
+	}
+	withoutCommit := t.TempDir()
+	gitdiff.RunTestGit(t, withoutCommit, "init", "-b", "topic")
+	writeRepoFile(t, withoutCommit, "new.txt", "new\n")
+
+	for name, tc := range map[string]struct {
+		repo, base string
+		wantFiles  []string
+		wantBase   string
+		wantErr    string
+	}{
+		"no default branch":              {repo: clone("--single-branch"), wantErr: "no base to compare with"},
+		"no default branch, with a base": {repo: clone("--single-branch"), base: "HEAD~1", wantFiles: []string{"changed.txt"}, wantBase: "HEAD~1"},
+		"default branch":                 {repo: clone(), wantFiles: []string{"changed.txt"}, wantBase: "origin/main"},
+		"no commit":                      {repo: withoutCommit, wantFiles: []string{"new.txt"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files, base, err := gitdiff.NewGitChangeDetector().ChangedFiles(t.Context(), tc.repo, tc.base)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ChangedFiles() = %q, base %q, error %v; want an error with %q", files, base, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || base != tc.wantBase || !reflect.DeepEqual(files, tc.wantFiles) {
+				t.Errorf("ChangedFiles() = %q, base %q, error %v; want %q, base %q", files, base, err, tc.wantFiles, tc.wantBase)
+			}
+		})
 	}
 }
 

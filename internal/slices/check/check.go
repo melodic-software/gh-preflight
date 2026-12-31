@@ -26,7 +26,7 @@ Run change-scoped or full repository preflight checks in parallel.
 Flags:
   -C, --repo <dir>         Repository root directory (default: current directory)
   --changed                Scope checks to changed, staged, unstaged, and untracked files
-  --base <ref>             Base git ref for --changed diff (default: auto-detected origin/HEAD or main)
+  --base <ref>             Base git ref for --changed diff (default: auto-detected origin/HEAD, main, or master; an error if there is none)
   --profile fast|full      Check profile tier (default: fast)
   --only <id1,id2>         Comma-separated allowlist of check IDs to run (an unknown ID is an error)
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip

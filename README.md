@@ -46,6 +46,7 @@ A missing or unreadable repository, or a malformed policy, exits non-zero with n
 
 Run `gh preflight describe` to list built-in and external checks and profiles (add `--json` for file globs). Non-obvious built-in behavior:
 
+- `--changed` stops with exit `2` when the clone has no default branch to compare with, as after `git clone --single-branch`, and `--base` is not given. The message says how to fetch it.
 - `shellcheck` and `shfmt` also inspect extensionless files whose first line names `sh`, `bash`, or `dash`.
 - `tombi` reads root configuration files through `stdin` so they cannot exclude themselves.
 - For `yamllint`, `tombi`, and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode`, and `exclude` (entries with `glob`, `reason`, and optional `rule`; braces in `glob` are literal). An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. `checks.staticAnalysis.mode` sets the default mode for those checks and `json-syntax` (disable `json-syntax` via `--skip json-syntax` or `disabledChecks` in `.preflight.json`). Advisory findings warn; other findings block locally.
@@ -53,7 +54,7 @@ Run `gh preflight describe` to list built-in and external checks and profiles (a
 
 ### `gh preflight pr create`
 
-Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`). Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`; a finding (exit `1`) or an unverified check (exit `3`) stops it. Adds `--scaffold` (prints the repository's contract-compliant PR body skeleton and exits `0` without creating a pull request; combine with `--editor` to open an editor pre-populated with it), `-C <dir>` / `--repo-dir <dir>`, `--trust-repo-providers`, safe stdin buffering for `-F -`, and remote contract loading (skipping local git diff checks) when `-R`/`--repo` targets a different repository than the current checkout.
+Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`). Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`; a finding (exit `1`) or an unverified check (exit `3`) stops it, and so does a clone without a base to compare with (exit `2`). Adds `--scaffold` (prints the repository's contract-compliant PR body skeleton and exits `0` without creating a pull request; combine with `--editor` to open an editor pre-populated with it), `-C <dir>` / `--repo-dir <dir>`, `--trust-repo-providers`, safe stdin buffering for `-F -`, and remote contract loading (skipping local git diff checks) when `-R`/`--repo` targets a different repository than the current checkout.
 
 ## Configuration & External Providers (`preflight.provider.v1`)
 

@@ -27,7 +27,14 @@ var defaultBaseCandidates = []string{
 	"origin/master",
 	"main",
 	"master",
-	"HEAD",
+}
+
+func errNoBase() error {
+	return fmt.Errorf(`no base to compare with: this clone has none of origin/HEAD, %s
+Fetch the default branch (replace <branch> with its name), then run this again:
+  git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>
+  git remote set-head origin <branch>
+Or name a ref that exists in this clone with --base <ref>`, strings.Join(defaultBaseCandidates, ", "))
 }
 
 type GitChangeDetector struct{}
@@ -40,6 +47,9 @@ func (d *GitChangeDetector) ChangedFiles(ctx context.Context, repoRoot string, b
 	resolvedBase := strings.TrimSpace(baseRef)
 	if resolvedBase == "" {
 		resolvedBase = detectBaseRef(ctx, repoRoot)
+		if resolvedBase == "" && refExists(ctx, repoRoot, "HEAD") {
+			return nil, "", errNoBase()
+		}
 	}
 
 	seen := make(map[string]struct{})
