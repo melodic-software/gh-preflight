@@ -30,6 +30,9 @@ Run 'gh preflight issue <subcommand> --help' for subcommand flags.
 const validateUsageText = `Usage: gh preflight issue validate [--contract <path>] --type <type> [--title <title>] [--body <text> | --body-file <path|->] [--stdin] [--repo <dir>] [--json]
 
 Validate an issue title and body against the configured issue-body contract JSON.
+A fenced code block needs a language, and a shell block (sh, bash, dash, shell, shell-script) needs
+valid syntax: bash parses it and never runs it. A code line over 80 characters is only a hint.
+Exit codes: 0 ok, 1 findings, 2 usage or configuration error, 3 unverified because bash is missing.
 `
 
 const createUsageText = `Usage: gh preflight issue create [-R owner/repo] [--contract <path>] [--fields-contract <path>] --type <type> --title <title> [--body <text> | --body-file <path|->] [--field Name=Value ...] [--parent <number>] [--blocked-by <n1,n2>] [--artifact <name=path> ...] [--dry-run] [--json]
@@ -48,6 +51,7 @@ type CommandDeps struct {
 	Describer    domain.ContractDescriber
 	SlugResolver domain.RepoSlugResolver
 	Store        domain.WorkItemStore
+	ShellParser  domain.ShellParser
 	Renderer     Renderer
 	Stdin        io.Reader
 	Stdout       io.Writer
@@ -136,10 +140,9 @@ func runValidate(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	diags, err := target.validate(canonicalType, title, titleProvided, resolvedBody)
+	diags, err := target.validate(ctx, canonicalType, title, titleProvided, resolvedBody)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
-		return domain.ExitConfigError
+		return reportFailure(deps.Stderr, "validate", err)
 	}
 
 	if diags == nil {
@@ -308,10 +311,19 @@ func runCreate(ctx context.Context, args []string, deps CommandDeps) int {
 
 	code, err := createFromRequest(ctx, request, deps)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue create: %v\n", err)
-		return domain.ExitConfigError
+		return reportFailure(deps.Stderr, "create", err)
 	}
 	return code
+}
+
+func reportFailure(stderr io.Writer, subcommand string, err error) int {
+	_, _ = fmt.Fprintf(stderr, "gh-preflight issue %s: %v\n", subcommand, err)
+	var unverified *domain.UnverifiedError
+	if !errors.As(err, &unverified) {
+		return domain.ExitConfigError
+	}
+	_, _ = fmt.Fprintf(stderr, "  %s\n", unverified.Remediation)
+	return domain.ExitUnverified
 }
 
 func createFromRequest(ctx context.Context, request createRequest, deps CommandDeps) (int, error) {
@@ -336,8 +348,8 @@ func createFromRequest(ctx context.Context, request createRequest, deps CommandD
 	if err != nil {
 		return 0, err
 	}
+	report.Diagnostics = append([]domain.Diagnostic{}, diags...)
 	if domain.HasBlockingDiagnostics(diags) {
-		report.Diagnostics = diags
 		out := deps.Stderr
 		if request.asJSON {
 			out = deps.Stdout
@@ -357,7 +369,6 @@ func createFromRequest(ctx context.Context, request createRequest, deps CommandD
 		}
 	}
 	report.OK = true
-	report.Diagnostics = []domain.Diagnostic{}
 	if err := deps.Renderer.RenderIssueCreate(deps.Stdout, report, request.asJSON); err != nil {
 		return 0, fmt.Errorf("render output: %w", err)
 	}
@@ -370,9 +381,10 @@ type issueTarget struct {
 	contractPath string
 	fieldsPath   string
 	evidence     domain.EvidenceContract
+	shellParser  domain.ShellParser
 }
 
-func (t issueTarget) validate(issueType, title string, titleProvided bool, body string) ([]domain.Diagnostic, error) {
+func (t issueTarget) validate(ctx context.Context, issueType, title string, titleProvided bool, body string) ([]domain.Diagnostic, error) {
 	diags, err := ValidateIssue(issueType, title, titleProvided, body, t.contract)
 	if err != nil {
 		return nil, err
@@ -387,6 +399,11 @@ func (t issueTarget) validate(issueType, title string, titleProvided bool, body 
 		return nil, err
 	}
 	diags = append(diags, evidenceDiags...)
+	codeDiags, err := ValidateCodeBlocks(ctx, body, t.shellParser)
+	if err != nil {
+		return nil, err
+	}
+	diags = append(diags, codeDiags...)
 	domain.SortDiagnostics(diags)
 	return diags, nil
 }
@@ -407,7 +424,7 @@ type createInput struct {
 }
 
 func validateCreate(ctx context.Context, target issueTarget, report domain.IssueCreateReport, input createInput, store domain.WorkItemStore) ([]domain.IssueFieldValue, []domain.Diagnostic, error) {
-	diags, err := target.validate(report.Type, report.Title, true, input.body)
+	diags, err := target.validate(ctx, report.Type, report.Title, true, input.body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -525,6 +542,7 @@ func loadContracts(bodyOverride, fieldsOverride, targetDir string, deps CommandD
 		contractPath: bodyPath,
 		fieldsPath:   cmp.Or(strings.TrimSpace(fieldsOverride), cfg.IssueFieldsContract),
 		evidence:     cfg.Evidence,
+		shellParser:  deps.ShellParser,
 	}, nil
 }
 

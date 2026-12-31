@@ -61,10 +61,9 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	preparedByID, itemDiags, err := prepareTree(plan, ordered, planBaseDir, target, fieldDefs)
+	preparedByID, itemDiags, err := prepareTree(ctx, plan, ordered, planBaseDir, target, fieldDefs)
 	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
-		return domain.ExitConfigError
+		return reportFailure(deps.Stderr, "tree", err)
 	}
 
 	allDiags := append(dagDiags, supportDiags...)
@@ -76,9 +75,9 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		Repo:          target.repo,
 		Order:         ordered.Order,
 		Items:         map[string]domain.IssueTreeNodeResult{},
+		Diagnostics:   append([]domain.Diagnostic{}, allDiags...),
 	}
 	if domain.HasBlockingDiagnostics(allDiags) {
-		report.Diagnostics = allDiags
 		out := deps.Stderr
 		if asJSON {
 			out = deps.Stdout
@@ -97,7 +96,6 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 	}
 
 	report.OK = true
-	report.Diagnostics = []domain.Diagnostic{}
 	if err := deps.Renderer.RenderIssueTree(deps.Stdout, report, asJSON); err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: render output: %v\n", err)
 		return domain.ExitConfigError
@@ -157,7 +155,7 @@ func validationOrder(plan domain.IssueTreePlan, ordered OrderedPlan) []string {
 	return ids
 }
 
-func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir string, target issueTarget, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
+func prepareTree(ctx context.Context, plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir string, target issueTarget, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
 	var allDiags []domain.Diagnostic
 	preparedByID := make(map[string]preparedItem, len(plan.Items))
 	for _, id := range validationOrder(plan, ordered) {
@@ -178,7 +176,7 @@ func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir str
 			return nil, nil, fmt.Errorf("item %q: %w", id, err)
 		}
 		prepared := newPreparedItem(planned, typeSpec, planBaseDir)
-		diags, err := prepared.resolveFieldsAndValidate(id, canonicalType, target, fieldDefs)
+		diags, err := prepared.resolveFieldsAndValidate(ctx, id, canonicalType, target, fieldDefs)
 		if err != nil {
 			return nil, nil, fmt.Errorf("item %q: %w", id, err)
 		}
@@ -214,8 +212,8 @@ func newPreparedItem(planned PlannedTreeItem, typeSpec domain.IssueTypeSpec, pla
 	}
 }
 
-func (p *preparedItem) resolveFieldsAndValidate(id, canonicalType string, target issueTarget, fieldDefs []domain.OrgIssueField) ([]domain.Diagnostic, error) {
-	diags, err := target.validate(canonicalType, p.planned.Item.Title, true, p.body)
+func (p *preparedItem) resolveFieldsAndValidate(ctx context.Context, id, canonicalType string, target issueTarget, fieldDefs []domain.OrgIssueField) ([]domain.Diagnostic, error) {
+	diags, err := target.validate(ctx, canonicalType, p.planned.Item.Title, true, p.body)
 	if err != nil {
 		return nil, err
 	}

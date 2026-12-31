@@ -197,6 +197,7 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 			Describer:    loader,
 			SlugResolver: detector,
 			Store:        workItems,
+			ShellParser:  stdtools.BashParser{},
 			Renderer:     outRenderer,
 			Stdin:        env.stdin,
 			Stdout:       env.stdout,
