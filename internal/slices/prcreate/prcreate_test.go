@@ -423,7 +423,8 @@ func (r *fileRecorder) MatchFiles(files []string) []string {
 	return nil
 }
 
-func TestPRCreateComparesWithItsBaseOrStops(t *testing.T) {
+func repoAheadOfOriginRelease(t *testing.T) string {
+	t.Helper()
 	repoDir := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
@@ -440,6 +441,23 @@ func TestPRCreateComparesWithItsBaseOrStops(t *testing.T) {
 	}
 	git("add", ".")
 	git("commit", "--quiet", "--message", "change")
+	return repoDir
+}
+
+func assertStoppedOverBase(t *testing.T, code int, gatewayCalled bool, stderr string, wantErrs []string) {
+	t.Helper()
+	if code != domain.ExitConfigError || gatewayCalled || strings.Contains(stderr, "--base") {
+		t.Errorf("exit = %d, gateway called = %t, stderr = %s; want exit %d without advice on --base", code, gatewayCalled, stderr, domain.ExitConfigError)
+	}
+	for _, want := range wantErrs {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %s, want %q", stderr, want)
+		}
+	}
+}
+
+func TestPRCreateComparesWithItsBaseOrStops(t *testing.T) {
+	repoDir := repoAheadOfOriginRelease(t)
 
 	for name, tc := range map[string]struct {
 		baseArgs  []string
@@ -482,14 +500,7 @@ func TestPRCreateComparesWithItsBaseOrStops(t *testing.T) {
 				}
 				return
 			}
-			if code != domain.ExitConfigError || gw.called || strings.Contains(stderr.String(), "--base") {
-				t.Errorf("exit = %d, gateway called = %t, stderr = %s; want exit %d without advice on --base", code, gw.called, stderr.String(), domain.ExitConfigError)
-			}
-			for _, want := range tc.wantErrs {
-				if !strings.Contains(stderr.String(), want) {
-					t.Errorf("stderr = %s, want %q", stderr.String(), want)
-				}
-			}
+			assertStoppedOverBase(t, code, gw.called, stderr.String(), tc.wantErrs)
 		})
 	}
 }

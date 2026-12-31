@@ -149,6 +149,20 @@ func cloneOfTopic(t *testing.T, cloneArgs ...string) string {
 	return clone
 }
 
+func followGitAdvice(t *testing.T, dir, advice string) {
+	t.Helper()
+	advised := 0
+	for line := range strings.Lines(advice) {
+		if command, ok := strings.CutPrefix(strings.TrimSpace(line), "git "); ok {
+			gitIn(t, dir, strings.Fields(strings.ReplaceAll(command, "<branch>", "trunk"))...)
+			advised++
+		}
+	}
+	if advised == 0 {
+		t.Fatalf("no command to run in %q", advice)
+	}
+}
+
 func TestCheckChangedStopsWithoutABaseUntilItsAdviceIsFollowed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		baseArgs []string
@@ -168,16 +182,7 @@ func TestCheckChangedStopsWithoutABaseUntilItsAdviceIsFollowed(t *testing.T) {
 				t.Fatalf("got %+v, want exit code %d and %q", got, domain.ExitConfigError, tc.wantErr)
 			}
 
-			advised := 0
-			for line := range strings.Lines(got.stderr) {
-				if command, ok := strings.CutPrefix(strings.TrimSpace(line), "git "); ok {
-					gitIn(t, clone, strings.Fields(strings.ReplaceAll(command, "<branch>", "trunk"))...)
-					advised++
-				}
-			}
-			if advised == 0 {
-				t.Fatalf("no command to run in %q", got.stderr)
-			}
+			followGitAdvice(t, clone, got.stderr)
 			if got := check(); got.code != domain.ExitOK || !strings.Contains(got.stdout, "base: origin/trunk), files=1") {
 				t.Errorf("after the advised commands got %+v, want one changed file", got)
 			}
