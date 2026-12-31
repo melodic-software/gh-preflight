@@ -62,6 +62,7 @@ func TestCodeBlockFindings(t *testing.T) {
 	}{
 		"language":                       {block: "```json\n{}\n```\n"},
 		"no language":                    {block: "```\n{}\n```\n", want: issue.RuleCodeBlockLanguageMissing, line: 7, severity: domain.SeverityError},
+		"no language, in a list":         {block: "- a\n\n  ```\n  {}\n  ```\n", want: issue.RuleCodeBlockLanguageMissing, line: 9, severity: domain.SeverityError},
 		"80 characters":                  {block: "```text\n" + atLimit + "\n```\n"},
 		"81 characters":                  {block: "```text\na\n" + atLimit + "b\n```\n", want: issue.RuleCodeBlockLineTooLong, line: 9, severity: domain.SeverityInfo},
 		"81 characters outside a block":  {block: atLimit + "b\n"},
@@ -110,6 +111,36 @@ func TestIssueCommandsCheckCodeBlocks(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestIssueCommandsAcceptABlockThatShowsAnotherBlock(t *testing.T) {
+	body := `## Goal
+
+Show a list with a command.
+
+## Acceptance criteria
+
+- [ ] It works. Proof: a test.
+
+## Context
+
+§§§md
+- Step one:
+
+    §§§sh
+    echo a
+    §§§
+§§§
+`
+	for _, subcommand := range []string{"validate", "create", "tree"} {
+		t.Run(subcommand, func(t *testing.T) {
+			code, output, _ := runWithShellParser(t, stdtools.BashParser{}, issueArgs(t, subcommand, strings.ReplaceAll(body, "§", "`"))...)
+			requireExit(t, code, domain.ExitOK, output, "")
+			if strings.Contains(output, "code-block-") {
+				t.Fatalf("output = %s, want no finding about a code block", output)
+			}
+		})
 	}
 }
 
