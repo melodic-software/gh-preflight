@@ -50,6 +50,9 @@ func TestValidateEvidence(t *testing.T) {
 		"fenced example in a nested list": {
 			body: "- Example\n    - Path\n\n        §§§\n        /tmp/shots\n        §§§",
 		},
+		"fenced example that shows a block in a list": {
+			body: "§§§md\n- Example\n\n    §§§sh\n    ls\n    §§§\n\n/tmp/shots\n§§§",
+		},
 		"comment": {body: "<!-- /tmp/shots -->"},
 		"attached with the command": {
 			body: "![before](/tmp/shots/a.png)", attached: []string{"/tmp/shots/a.png"},

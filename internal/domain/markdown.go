@@ -9,11 +9,18 @@ var (
 	fenceLinePattern    = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 	whitespaceOnlyRegex = regexp.MustCompile(`^\s*$`)
 	trailingHashesRegex = regexp.MustCompile(`[ \t]+#+$`)
+	listMarkerPattern   = regexp.MustCompile(`^( {0,3}(?:[-+*]|[0-9]{1,9}[.)]))( +|$)`)
+)
+
+const (
+	maxFenceIndent = 3
+	tabWidth       = 4
 )
 
 type activeFence struct {
-	char   byte
-	length int
+	char         byte
+	length       int
+	maxEndIndent int
 }
 
 func MaskNonRendered(text string) string {
@@ -33,6 +40,7 @@ func maskMarkdown(text string, state markdownMask) string {
 type markdownMask struct {
 	commentOpen    bool
 	fence          *activeFence
+	listIndents    openListContentIndents
 	inlineTicks    int
 	keepShownPaths bool
 }
@@ -110,12 +118,15 @@ func (m *markdownMask) maskCodeBlock(line string) bool {
 	if m.commentOpen || m.inlineTicks != 0 {
 		return false
 	}
+	indent := indentWidth(line)
+	text := line
 	if m.keepShownPaths {
-		line = strings.TrimLeft(line, " \t")
+		text = strings.TrimLeft(line, " \t")
 	}
-	marker := fenceLinePattern.FindStringSubmatch(line)
+	marker := fenceLinePattern.FindStringSubmatch(text)
 	if m.fence != nil {
 		if marker != nil &&
+			indent <= m.fence.maxEndIndent &&
 			marker[1][0] == m.fence.char &&
 			len(marker[1]) >= m.fence.length &&
 			whitespaceOnlyRegex.MatchString(marker[2]) {
@@ -123,14 +134,64 @@ func (m *markdownMask) maskCodeBlock(line string) bool {
 		}
 		return true
 	}
+	m.listIndents.advance(line)
 	if marker != nil && (marker[1][0] != '`' || !strings.ContainsRune(marker[2], '`')) {
 		m.fence = &activeFence{
-			char:   marker[1][0],
-			length: len(marker[1]),
+			char:         marker[1][0],
+			length:       len(marker[1]),
+			maxEndIndent: max(m.listIndents.innermost()+maxFenceIndent, indent),
 		}
 		return true
 	}
-	return strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")
+	return strings.HasPrefix(text, "    ") || strings.HasPrefix(text, "\t")
+}
+
+type openListContentIndents []int
+
+func (indents openListContentIndents) innermost() int {
+	if len(indents) == 0 {
+		return 0
+	}
+	return indents[len(indents)-1]
+}
+
+func (indents *openListContentIndents) advance(line string) {
+	if strings.TrimSpace(line) == "" {
+		return
+	}
+	text := expandTabs(line)
+	indent := indentWidth(line)
+	for indents.innermost() > indent {
+		*indents = (*indents)[:len(*indents)-1]
+	}
+	for start := indents.innermost(); start < len(text); start = indents.innermost() {
+		marker := listMarkerPattern.FindStringSubmatch(text[start:])
+		if marker == nil {
+			return
+		}
+		padding := len(marker[2])
+		if padding > tabWidth || start+len(marker[0]) == len(text) {
+			padding = 1
+		}
+		*indents = append(*indents, start+len(marker[1])+padding)
+	}
+}
+
+func indentWidth(line string) int {
+	text := expandTabs(line)
+	return len(text) - len(strings.TrimLeft(text, " "))
+}
+
+func expandTabs(line string) string {
+	var text strings.Builder
+	for _, char := range []byte(line) {
+		if char != '\t' {
+			text.WriteByte(char)
+			continue
+		}
+		text.WriteString(strings.Repeat(" ", tabWidth-text.Len()%tabWidth))
+	}
+	return text.String()
 }
 
 func ExtractTemplateSections(markdown string) []string {

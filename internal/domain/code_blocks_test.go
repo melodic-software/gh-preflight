@@ -21,6 +21,20 @@ func TestFencedCodeBlocks(t *testing.T) {
 		"without an end":          {"```sh\na", []domain.CodeBlock{{Language: "sh", FenceLine: 1, Lines: []string{"a"}}}},
 		"in a comment":            {"<!--\n```\na\n```\n-->\n", nil},
 		"three ticks in one line": {"```a```\n", nil},
+
+		"shows a block in a list":                                      {"```md\n- a\n\n    ```sh\n    b\n    ```\n```\n", []domain.CodeBlock{{Language: "md", FenceLine: 1, Lines: []string{"- a", "", "    ```sh", "    b", "    ```"}}}},
+		"in a list, shows a block in a list":                           {"10. a\n\n    ```md\n    - b\n\n        ```sh\n        c\n        ```\n    ```\n", []domain.CodeBlock{{Language: "md", FenceLine: 3, Lines: []string{"- b", "", "    ```sh", "    c", "    ```"}}}},
+		"end three spaces further in":                                  {"```sh\na\n   ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 1, Lines: []string{"a"}}}},
+		"in a list, end three spaces further in":                       {"- a\n\n  ```sh\n  b\n     ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b"}}}},
+		"in a list, end four spaces further in is text":                {"- a\n\n  ```sh\n  b\n      ```\n  ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b", "    ```"}}}},
+		"start further in than its list, end is counted from the list": {"- a\n\n    ```sh\n      ```\n    ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"  ```"}}}},
+		"after a list, end is counted from the page":                   {"- a\n\nb\n\n  ```sh\n    ```\n  ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 5, Lines: []string{"  ```"}}}},
+		"list marker before a tab":                                     {"-\ta\n\n\t```sh\n\tb\n\t```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b"}}}},
+		"two list markers in one line":                                 {"- 1. a\n\n     ```sh\n     b\n        ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b"}}}},
+		"list marker alone in its line":                                {"-\n  a\n\n  ```sh\n  b\n     ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 4, Lines: []string{"b"}}}},
+		"code after a list marker":                                     {"-      a\n\n  ```sh\n  b\n     ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b"}}}},
+		"indented without a list":                                      {"a\n    ```sh\n    b\n    ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 2, Lines: []string{"b"}}}},
+		"no language, in a list":                                       {"- a\n\n  ```\n  b\n  ```\n", []domain.CodeBlock{{FenceLine: 3, Lines: []string{"b"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := domain.FencedCodeBlocks(tc.markdown); !reflect.DeepEqual(got, tc.want) {
