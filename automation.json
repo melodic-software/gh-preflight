@@ -20,6 +20,7 @@
   },
   "stages": {
     "checks": { "enabled": true },
+    "spec-verify": { "enabled": true, "mode": "advisory" },
     "work-admission": { "enabled": true },
     "pull-request-unblocking": { "enabled": true, "activeAuthorCooldownMinutes": 0 },
     "pull-request-merging": { "enabled": true }
