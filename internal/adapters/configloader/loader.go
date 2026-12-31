@@ -299,6 +299,7 @@ func applyBaselinePRPolicy(cfg *domain.PreflightConfig, policyPath string) error
 	if err := applyPRContractPolicy(&cfg.Contract, policy, policyPath); err != nil {
 		return err
 	}
+	applyEvidencePolicy(cfg, policy.Evidence)
 	cfg.PRContractPolicy = policyPath
 	cfg.ConfigSources = append(cfg.ConfigSources, policyPath)
 	return nil

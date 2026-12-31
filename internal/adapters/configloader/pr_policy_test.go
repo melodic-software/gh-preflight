@@ -13,6 +13,11 @@ import (
 
 func loadWithPRPolicyBody(t *testing.T, body string) (domain.PreflightConfig, error) {
 	t.Helper()
+	return loadWithPRPolicy(t, `{"body":`+body+`}`)
+}
+
+func loadWithPRPolicy(t *testing.T, policy string) (domain.PreflightConfig, error) {
+	t.Helper()
 	dir := t.TempDir()
 	write := func(name, content string) string {
 		path := filepath.Join(dir, name)
@@ -21,7 +26,7 @@ func loadWithPRPolicyBody(t *testing.T, body string) (domain.PreflightConfig, er
 		}
 		return path
 	}
-	write("policy.json", `{"body":`+body+`}`)
+	write("policy.json", policy)
 	userConfig := write("config.json", `{"prContractPolicy":"policy.json"}`)
 	loader := &configloader.Loader{
 		UserConfigPath: userConfig,
@@ -87,5 +92,34 @@ func TestLoaderRejectsInvalidPRPolicySectionAliases(t *testing.T) {
 				t.Fatalf("Load error = %v, want it to contain %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestLoaderReadsWhereEvidenceBelongs(t *testing.T) {
+	const evidence = `{
+		"guidance": "Use {place}: {command}.",
+		"exampleGuidance": "Fence an example.",
+		"places": {
+			"pullRequest": {"section": "Proof", "place": "a document", "command": "publish <number>"},
+			"issue": {"section": "goal", "place": "a note", "command": "create <number>"}
+		},
+		"wrongPlaces": [{"rule": "No storage.", "patterns": ["/store/"]}, {"rule": "No branch."}],
+		"later": true
+	}`
+	cfg, err := loadWithPRPolicy(t, `{"body":{"requiredSections":["Proof"],"sectionGuidance":{"Proof":"Show it."}},"evidence":`+evidence+`}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.EvidenceContract{
+		PullRequestGuidance: "Use a document: publish <number>.",
+		IssueGuidance:       "Use a note: create <number>.",
+		ExampleGuidance:     "Fence an example.",
+		WrongPlaces:         []domain.WrongPlace{{Rule: "No storage.", Patterns: []string{"/store/"}}, {Rule: "No branch."}},
+	}
+	if !reflect.DeepEqual(cfg.Evidence, want) {
+		t.Errorf("Evidence = %+v, want %+v", cfg.Evidence, want)
+	}
+	if scaffold := domain.ScaffoldPRBody(cfg.Contract.Body); !strings.Contains(scaffold, "## Proof\n\n<!-- Show it. Use a document: publish <number>. -->\n") {
+		t.Errorf("scaffold = %s, want the place of evidence in its section", scaffold)
 	}
 }

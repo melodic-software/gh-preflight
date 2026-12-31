@@ -30,6 +30,7 @@ type ParsedCreateFlags struct {
 	Help               bool
 	Scaffold           bool
 	TrustRepoProviders bool
+	Attached           []string
 	ForwardArgs        []string
 }
 
@@ -58,6 +59,7 @@ type flagSpec struct {
 
 var ghCreateFlagSpecs = []flagSpec{
 	{longName: "--assignee", shortName: 'a', kind: flagKindValue},
+	{longName: "--attach", kind: flagKindValue, applyValue: func(p *ParsedCreateFlags, tok flagValueToken) { p.Attached = append(p.Attached, tok.val) }},
 	{longName: "--base", shortName: 'B', kind: flagKindValue, applyValue: func(p *ParsedCreateFlags, tok flagValueToken) { p.Base = tok.val }},
 	{longName: "--body", shortName: 'b', kind: flagKindValue, applyValue: func(p *ParsedCreateFlags, tok flagValueToken) { p.Body = tok.val; p.BodySet = true }},
 	{longName: "--body-file", shortName: 'F', kind: flagKindValue, applyValue: func(p *ParsedCreateFlags, tok flagValueToken) {

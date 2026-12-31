@@ -154,6 +154,29 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 
 The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Changes"]}`: a populated alias heading then satisfies its required section. Each key must be a section in the policy's `requiredSections`, and each alias must not repeat another alias or a declared section.
 
+It may also set `evidence`, which says where images, videos, reports and long logs belong:
+
+```json
+{
+  "evidence": {
+    "guidance": "Evidence belongs in {place}: `{command}`.",
+    "exampleGuidance": "Put an example in a fenced code block.",
+    "places": {
+      "pullRequest": { "section": "Verification", "place": "a pull request artifact", "command": "gh pr-artifact publish <number> evidence.md" },
+      "issue": { "place": "an issue artifact", "command": "gh issue artifact create <number> evidence.md" }
+    },
+    "wrongPlaces": [
+      { "rule": "A release is not storage.", "patterns": ["https://github\\.com/{repository}/releases/download/\\S+"] }
+    ]
+  }
+}
+```
+
+- **Guidance:** each `{name}` in `guidance` is replaced by that value of the place. `pr scaffold` and `pr create --scaffold` show the result in the `section` of `pullRequest`.
+- **Refusal:** `pr`, `pr create` and `issue` stop with exit `1` when a line of the body matches a pattern, and name the right place. When a pattern has a group, the first one is the text to show. Fenced code blocks, HTML comments and inline code with spaces, such as commands, are not checked.
+- **`{repository}`** in a pattern stands for the repository that the body is for: `-R`, else the `origin` remote, else, for `pr`, `GITHUB_REPOSITORY`. When it is unknown, the pattern is skipped.
+- **Attached files:** `pr create` accepts the path of a file that the same command attaches with `--attach`, because `gh` replaces it with the uploaded file.
+
 **Wire protocol:**
 
 - Matched repo-relative file paths are passed on newline-delimited `stdin`.

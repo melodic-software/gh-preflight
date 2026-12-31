@@ -1,6 +1,7 @@
 package prcontract
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,16 +29,20 @@ Flags:
   -h, --help            Show this help message
 `
 
+const envRepository = "GITHUB_REPOSITORY"
+
 type CommandDeps struct {
-	Describer domain.ContractDescriber
-	Renderer  domain.DiagnosticRenderer
-	Stdin     io.Reader
-	Stdout    io.Writer
-	Stderr    io.Writer
-	WorkDir   string
+	Describer    domain.ContractDescriber
+	SlugResolver domain.RepoSlugResolver
+	Renderer     domain.DiagnosticRenderer
+	Stdin        io.Reader
+	Stdout       io.Writer
+	Stderr       io.Writer
+	WorkDir      string
+	EnvLookup    func(string) string
 }
 
-func RunCLI(args []string, deps CommandDeps) int {
+func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("pr", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
@@ -112,10 +117,17 @@ func RunCLI(args []string, deps CommandDeps) int {
 		}
 	}
 
-	return checkPullRequest(targetRepo, domain.PullRequestInput{Title: title, Body: body}, asJSON, deps)
+	return checkPullRequest(ctx, targetRepo, domain.PullRequestInput{Title: title, Body: body}, asJSON, deps)
 }
 
-func checkPullRequest(targetRepo string, input domain.PullRequestInput, asJSON bool, deps CommandDeps) int {
+func repositoryOf(ctx context.Context, targetRepo string, deps CommandDeps) string {
+	if slug, err := deps.SlugResolver.ResolveSlug(ctx, targetRepo); err == nil && slug != "" {
+		return slug
+	}
+	return deps.EnvLookup(envRepository)
+}
+
+func checkPullRequest(ctx context.Context, targetRepo string, input domain.PullRequestInput, asJSON bool, deps CommandDeps) int {
 	cfg, err := deps.Describer.Load(targetRepo)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
@@ -127,6 +139,19 @@ func checkPullRequest(targetRepo string, input domain.PullRequestInput, asJSON b
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
 		return domain.ExitConfigError
 	}
+
+	evidenceDiags, err := domain.ValidateEvidence(domain.EvidenceInput{
+		CheckID:    domain.PRContractCheckID,
+		Guidance:   cfg.Evidence.PullRequestGuidance,
+		Body:       input.Body,
+		Repository: repositoryOf(ctx, targetRepo, deps),
+	}, cfg.Evidence)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight pr: %v\n", err)
+		return domain.ExitConfigError
+	}
+	diags = append(diags, evidenceDiags...)
+	domain.SortDiagnostics(diags)
 
 	report := domain.PullRequestCheckReport{
 		SchemaVersion: domain.SchemaVersionOutput,

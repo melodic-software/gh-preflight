@@ -1,6 +1,7 @@
 package prcreate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,11 @@ type targetResolution struct {
 	localDir      string
 	targetLabel   string
 	mismatchNote  string
+	repository    string
+}
+
+func (t targetResolution) gatewayWorkDir(fallback string) string {
+	return cmp.Or(t.localDir, fallback)
 }
 
 func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
@@ -190,11 +196,7 @@ func validateAndCreate(ctx context.Context, parsed ParsedCreateFlags, target tar
 		return code
 	}
 
-	gatewayWorkDir := target.localDir
-	if gatewayWorkDir == "" {
-		gatewayWorkDir = deps.WorkDir
-	}
-	return invokeCreate(ctx, deps, parsed.ForwardArgs, gatewayWorkDir)
+	return invokeCreate(ctx, deps, parsed.ForwardArgs, target.gatewayWorkDir(deps.WorkDir))
 }
 
 func validateTarget(ctx context.Context, parsed ParsedCreateFlags, target targetResolution, deps CommandDeps) validation {
@@ -202,7 +204,7 @@ func validateTarget(ctx context.Context, parsed ParsedCreateFlags, target target
 	if err != nil {
 		return validation{err: err}
 	}
-	result := validateContract(parsed, cfg.Contract)
+	result := validateContract(parsed, cfg, target.repository, attachedPaths(parsed.Attached, target.gatewayWorkDir(deps.WorkDir)))
 	result.reportRoot = cfg.RepoRoot
 	if result.err != nil || !target.runLocalCheck || !isGitDirectory(cfg.RepoRoot) {
 		return result
@@ -229,7 +231,19 @@ func validateTarget(ctx context.Context, parsed ParsedCreateFlags, target target
 	return result
 }
 
-func validateContract(parsed ParsedCreateFlags, contract domain.PullRequestContract) validation {
+func attachedPaths(values []string, workDir string) []string {
+	paths := make([]string, 0, 2*len(values))
+	for _, value := range values {
+		paths = append(paths, workdir.ResolvePath(workDir, value))
+		if altText := strings.LastIndex(value, "#"); altText > 0 {
+			paths = append(paths, workdir.ResolvePath(workDir, value[:altText]))
+		}
+	}
+	return paths
+}
+
+func validateContract(parsed ParsedCreateFlags, cfg domain.PreflightConfig, repository string, attached []string) validation {
+	contract := cfg.Contract
 	var allDiagnostics []domain.Diagnostic
 	if parsed.Draft && contract.Lifecycle.Draft == domain.DraftPolicyRefuse {
 		allDiagnostics = append(allDiagnostics, domain.Diagnostic{
@@ -255,6 +269,17 @@ func validateContract(parsed ParsedCreateFlags, contract domain.PullRequestContr
 			return validation{err: bodyErr}
 		}
 		allDiagnostics = append(allDiagnostics, bodyDiags...)
+		evidenceDiags, evidenceErr := domain.ValidateEvidence(domain.EvidenceInput{
+			CheckID:    domain.PRContractCheckID,
+			Guidance:   cfg.Evidence.PullRequestGuidance,
+			Body:       parsed.Body,
+			Repository: repository,
+			Attached:   attached,
+		}, cfg.Evidence)
+		if evidenceErr != nil {
+			return validation{err: evidenceErr}
+		}
+		allDiagnostics = append(allDiagnostics, evidenceDiags...)
 	}
 	domain.SortDiagnostics(allDiagnostics)
 	return validation{diagnostics: allDiagnostics}
@@ -282,15 +307,6 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 		return targetResolution{}, err
 	}
 
-	repoOverride := strings.TrimSpace(parsed.RepoOverride)
-	if repoOverride == "" {
-		return targetResolution{runLocalCheck: true, localDir: localDir, targetLabel: localDir}, nil
-	}
-
-	if _, _, valid := domain.NormalizeRepoSlug(repoOverride); !valid {
-		return targetResolution{}, fmt.Errorf("invalid -R/--repo value %q (expected [HOST/]OWNER/REPO)", repoOverride)
-	}
-
 	localSlug := ""
 	if deps.SlugResolver != nil && localDir != "" {
 		if resolved, slugErr := deps.SlugResolver.ResolveSlug(ctx, localDir); slugErr == nil {
@@ -298,8 +314,17 @@ func resolveTarget(ctx context.Context, parsed ParsedCreateFlags, deps CommandDe
 		}
 	}
 
+	repoOverride := strings.TrimSpace(parsed.RepoOverride)
+	if repoOverride == "" {
+		return targetResolution{runLocalCheck: true, localDir: localDir, targetLabel: localDir, repository: localSlug}, nil
+	}
+
+	if _, _, valid := domain.NormalizeRepoSlug(repoOverride); !valid {
+		return targetResolution{}, fmt.Errorf("invalid -R/--repo value %q (expected [HOST/]OWNER/REPO)", repoOverride)
+	}
+
 	if localSlug != "" && domain.RepoSlugsMatch(localSlug, repoOverride) {
-		return targetResolution{runLocalCheck: true, localDir: localDir, targetLabel: repoOverride}, nil
+		return targetResolution{runLocalCheck: true, localDir: localDir, targetLabel: repoOverride, repository: repoOverride}, nil
 	}
 
 	if explicitLocalDir {
@@ -343,6 +368,7 @@ func resolveRemoteTarget(ctx context.Context, base, repoOverride, localSlug stri
 		localDir:      deps.WorkDir,
 		targetLabel:   repoOverride,
 		mismatchNote:  note,
+		repository:    repoOverride,
 	}, nil
 }
 

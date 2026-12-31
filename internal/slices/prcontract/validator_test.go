@@ -2,6 +2,8 @@ package prcontract_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,12 @@ func (s staticDescriber) Load(_ string) (domain.PreflightConfig, error) {
 	return s.cfg, nil
 }
 
+type noRemote struct{}
+
+func (noRemote) ResolveSlug(context.Context, string) (string, error) {
+	return "", errors.New("no remote")
+}
+
 func TestPRContractCLI(t *testing.T) {
 	tmpDir := t.TempDir()
 	titlePath := filepath.Join(tmpDir, "title.txt")
@@ -34,20 +42,27 @@ func TestPRContractCLI(t *testing.T) {
 	cfg := domain.PreflightConfig{
 		RepoRoot: tmpDir,
 		Contract: domain.DefaultPullRequestContract(),
+		Evidence: domain.EvidenceContract{
+			PullRequestGuidance: "Publish it.",
+			WrongPlaces:         []domain.WrongPlace{{Rule: "No storage.", Patterns: []string{"{repository}/releases/download/\\S+"}}},
+		},
 	}
 
 	runPR := func(t *testing.T, wantCode int, stdin string, args ...string) (string, string) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
 		code := prcontract.RunCLI(
+			context.Background(),
 			args,
 			prcontract.CommandDeps{
-				Describer: staticDescriber{cfg: cfg},
-				Renderer:  renderer.New(),
-				Stdin:     strings.NewReader(stdin),
-				Stdout:    &stdout,
-				Stderr:    &stderr,
-				WorkDir:   tmpDir,
+				Describer:    staticDescriber{cfg: cfg},
+				SlugResolver: noRemote{},
+				Renderer:     renderer.New(),
+				Stdin:        strings.NewReader(stdin),
+				Stdout:       &stdout,
+				Stderr:       &stderr,
+				WorkDir:      tmpDir,
+				EnvLookup:    func(name string) string { return map[string]string{"GITHUB_REPOSITORY": "acme/widget"}[name] },
 			},
 		)
 		if code != wantCode {
@@ -67,6 +82,13 @@ func TestPRContractCLI(t *testing.T) {
 		stdout, _ := runPR(t, domain.ExitFindings, "This does not close #99\n", "--title", "feat: test", "--stdin")
 		if !strings.Contains(stdout, domain.RuleNegatedClosingKeyword) {
 			t.Fatalf("expected negated closer diagnostic, got %s", stdout)
+		}
+	})
+
+	t.Run("evidence in a release of the repository named by the environment fails", func(t *testing.T) {
+		stdout, _ := runPR(t, domain.ExitFindings, "Closes #1\n\nhttps://github.com/acme/widget/releases/download/v1/film.webm\n", "--title", "feat: test", "--stdin")
+		if !strings.Contains(stdout, domain.RuleEvidenceMisplaced) || !strings.Contains(stdout, "fix: Publish it.") {
+			t.Fatalf("expected the place for evidence, got %s", stdout)
 		}
 	})
 

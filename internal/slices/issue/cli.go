@@ -1,6 +1,7 @@
 package issue
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -64,7 +65,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 		_, _ = io.WriteString(deps.Stdout, issueUsageText)
 		return domain.ExitOK
 	case "validate":
-		return runValidate(args[1:], deps)
+		return runValidate(ctx, args[1:], deps)
 	case "create":
 		return runCreate(ctx, args[1:], deps)
 	case "tree":
@@ -75,7 +76,7 @@ func RunCLI(ctx context.Context, args []string, deps CommandDeps) int {
 	}
 }
 
-func runValidate(args []string, deps CommandDeps) int {
+func runValidate(ctx context.Context, args []string, deps CommandDeps) int {
 	fs := flag.NewFlagSet("issue validate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
@@ -122,25 +123,20 @@ func runValidate(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	resolvedContractPath, _, err := resolveContractPaths(contractPath, "", repoDir, deps)
+	target, err := loadContracts(contractPath, "", cmp.Or(repoDir, deps.WorkDir), deps)
+	if err != nil {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
+		return domain.ExitConfigError
+	}
+	target.repo = localRepoSlug(ctx, cmp.Or(repoDir, deps.WorkDir), deps)
+
+	canonicalType, _, err := lookupIssueType(target.contract, issueType)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
 		return domain.ExitConfigError
 	}
 
-	contract, err := LoadBodyContract(resolvedContractPath)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
-		return domain.ExitConfigError
-	}
-
-	canonicalType, _, err := lookupIssueType(contract, issueType)
-	if err != nil {
-		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
-		return domain.ExitConfigError
-	}
-
-	diags, err := ValidateIssue(canonicalType, title, titleProvided, resolvedBody, contract)
+	diags, err := target.validate(canonicalType, title, titleProvided, resolvedBody)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue validate: %v\n", err)
 		return domain.ExitConfigError
@@ -153,7 +149,7 @@ func runValidate(args []string, deps CommandDeps) int {
 		SchemaVersion: domain.SchemaVersionOutput,
 		OK:            !domain.HasBlockingDiagnostics(diags),
 		Type:          canonicalType,
-		ContractPath:  resolvedContractPath,
+		ContractPath:  target.contractPath,
 		Diagnostics:   diags,
 	}
 	if err := deps.Renderer.RenderIssueValidate(deps.Stdout, report, asJSON); err != nil {
@@ -369,26 +365,39 @@ func createFromRequest(ctx context.Context, request createRequest, deps CommandD
 }
 
 type issueTarget struct {
-	repo       string
-	contract   domain.IssueBodyContract
-	fieldsPath string
+	repo         string
+	contract     domain.IssueBodyContract
+	contractPath string
+	fieldsPath   string
+	evidence     domain.EvidenceContract
+}
+
+func (t issueTarget) validate(issueType, title string, titleProvided bool, body string) ([]domain.Diagnostic, error) {
+	diags, err := ValidateIssue(issueType, title, titleProvided, body, t.contract)
+	if err != nil {
+		return nil, err
+	}
+	evidenceDiags, err := domain.ValidateEvidence(domain.EvidenceInput{
+		CheckID:    CheckID,
+		Guidance:   t.evidence.IssueGuidance,
+		Body:       body,
+		Repository: t.repo,
+	}, t.evidence)
+	if err != nil {
+		return nil, err
+	}
+	diags = append(diags, evidenceDiags...)
+	domain.SortDiagnostics(diags)
+	return diags, nil
 }
 
 func loadIssueTarget(ctx context.Context, flags *targetFlags, deps CommandDeps) (issueTarget, error) {
-	resolvedBodyContractPath, resolvedFieldsContractPath, err := resolveContractPaths(flags.contract, flags.fieldsContract, "", deps)
+	target, err := loadContracts(flags.contract, flags.fieldsContract, deps.WorkDir, deps)
 	if err != nil {
 		return issueTarget{}, err
 	}
-	contract, err := LoadBodyContract(resolvedBodyContractPath)
-	if err != nil {
-		return issueTarget{}, err
-	}
-
-	repoSlug, err := resolveTargetRepoSlug(ctx, flags.repo, flags.dryRun, deps)
-	if err != nil {
-		return issueTarget{}, err
-	}
-	return issueTarget{repo: repoSlug, contract: contract, fieldsPath: resolvedFieldsContractPath}, nil
+	target.repo, err = resolveTargetRepoSlug(ctx, flags.repo, flags.dryRun, deps)
+	return target, err
 }
 
 type createInput struct {
@@ -398,7 +407,7 @@ type createInput struct {
 }
 
 func validateCreate(ctx context.Context, target issueTarget, report domain.IssueCreateReport, input createInput, store domain.WorkItemStore) ([]domain.IssueFieldValue, []domain.Diagnostic, error) {
-	diags, err := ValidateIssue(report.Type, report.Title, true, input.body, target.contract)
+	diags, err := target.validate(report.Type, report.Title, true, input.body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -493,31 +502,41 @@ func completeCreatedIssue(ctx context.Context, report *domain.IssueCreateReport,
 	return nil
 }
 
-func resolveContractPaths(bodyOverride string, fieldsOverride string, repoDir string, deps CommandDeps) (string, string, error) {
-	bodyPath := strings.TrimSpace(bodyOverride)
-	fieldsPath := strings.TrimSpace(fieldsOverride)
-
-	if (bodyPath == "" || fieldsPath == "") && deps.Describer != nil {
-		targetDir := repoDir
-		if targetDir == "" {
-			targetDir = deps.WorkDir
-		}
-		cfg, err := deps.Describer.Load(targetDir)
+func loadContracts(bodyOverride, fieldsOverride, targetDir string, deps CommandDeps) (issueTarget, error) {
+	var cfg domain.PreflightConfig
+	if deps.Describer != nil {
+		loaded, err := deps.Describer.Load(targetDir)
 		if err != nil {
-			return "", "", err
+			return issueTarget{}, err
 		}
-		if bodyPath == "" {
-			bodyPath = cfg.IssueBodyContract
-		}
-		if fieldsPath == "" {
-			fieldsPath = cfg.IssueFieldsContract
-		}
+		cfg = loaded
 	}
 
+	bodyPath := cmp.Or(strings.TrimSpace(bodyOverride), cfg.IssueBodyContract)
 	if bodyPath == "" {
-		return "", "", errors.New("no issue body contract configured: pass --contract <path> or set \"issueBodyContract\" in ~/.config/gh-preflight/config.json")
+		return issueTarget{}, errors.New("no issue body contract configured: pass --contract <path> or set \"issueBodyContract\" in ~/.config/gh-preflight/config.json")
 	}
-	return bodyPath, fieldsPath, nil
+	contract, err := LoadBodyContract(bodyPath)
+	if err != nil {
+		return issueTarget{}, err
+	}
+	return issueTarget{
+		contract:     contract,
+		contractPath: bodyPath,
+		fieldsPath:   cmp.Or(strings.TrimSpace(fieldsOverride), cfg.IssueFieldsContract),
+		evidence:     cfg.Evidence,
+	}, nil
+}
+
+func localRepoSlug(ctx context.Context, dir string, deps CommandDeps) string {
+	if deps.SlugResolver == nil || dir == "" {
+		return ""
+	}
+	slug, err := deps.SlugResolver.ResolveSlug(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	return slug
 }
 
 func resolveTargetRepoSlug(ctx context.Context, override string, dryRun bool, deps CommandDeps) (string, error) {
@@ -528,10 +547,8 @@ func resolveTargetRepoSlug(ctx context.Context, override string, dryRun bool, de
 		}
 		return canonical, nil
 	}
-	if deps.SlugResolver != nil && deps.WorkDir != "" {
-		if slug, err := deps.SlugResolver.ResolveSlug(ctx, deps.WorkDir); err == nil && slug != "" {
-			return slug, nil
-		}
+	if slug := localRepoSlug(ctx, deps.WorkDir, deps); slug != "" {
+		return slug, nil
 	}
 	if dryRun {
 		return "", nil
