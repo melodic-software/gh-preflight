@@ -368,3 +368,37 @@ func TestLinkageModeOffIgnoresTheIssueReference(t *testing.T) {
 		t.Fatalf("got %+v, want an error about the pattern", diags)
 	}
 }
+
+func TestValidatePRBodyReadsSectionsAsMarkdown(t *testing.T) {
+	contract := domain.DefaultPullRequestContract().Body
+	contract.RequiredSections = []string{"Fix"}
+	for name, tc := range map[string]struct {
+		sections string
+		want     string
+	}{
+		"closing number signs":                {sections: "## Fix ##\nDone.\n"},
+		"comment after the title":             {sections: "## Fix <!-- required -->\nDone.\n"},
+		"in a list item":                      {sections: "- a\n\n  ## Fix\n  Done.\n"},
+		"line under the text of the section":  {sections: "## Fix\nDone.\n---\n"},
+		"only a code block":                   {sections: "## Fix\n```sh\nls\n```\n"},
+		"subsection":                          {sections: "## Fix\n### Part\n"},
+		"ends at a heading of a higher level": {sections: "## Fix\n# Other\nDone.\n", want: domain.RuleSectionEmpty},
+		"underlined title":                    {sections: "Fix\n---\nDone.\n", want: domain.RuleSectionMissing},
+		"in a quote":                          {sections: "> ## Fix\n> Done.\n", want: domain.RuleSectionMissing},
+		"after a list marker":                 {sections: "- ## Fix\n  Done.\n", want: domain.RuleSectionMissing},
+		"in an HTML block":                    {sections: "<div>\n## Fix\nDone.\n</div>\n", want: domain.RuleSectionMissing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			diags, err := domain.ValidatePRBody("Closes #1\n\n"+tc.sections, contract)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" && len(diags) == 0 {
+				return
+			}
+			if len(diags) != 1 || diags[0].Rule != tc.want {
+				t.Fatalf("got %+v, want rule %q", diags, tc.want)
+			}
+		})
+	}
+}

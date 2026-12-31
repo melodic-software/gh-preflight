@@ -63,6 +63,7 @@ func TestCodeBlockFindings(t *testing.T) {
 		"language":                       {block: "```json\n{}\n```\n"},
 		"no language":                    {block: "```\n{}\n```\n", want: issue.RuleCodeBlockLanguageMissing, line: 7, severity: domain.SeverityError},
 		"no language, in a list":         {block: "- a\n\n  ```\n  {}\n  ```\n", want: issue.RuleCodeBlockLanguageMissing, line: 9, severity: domain.SeverityError},
+		"on the line of a list marker":   {block: "- ```sh\n  a\n\n  b\n  ```\n"},
 		"80 characters":                  {block: "```text\n" + atLimit + "\n```\n"},
 		"81 characters":                  {block: "```text\na\n" + atLimit + "b\n```\n", want: issue.RuleCodeBlockLineTooLong, line: 9, severity: domain.SeverityInfo},
 		"81 characters outside a block":  {block: atLimit + "b\n"},

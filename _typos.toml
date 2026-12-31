@@ -1,0 +1,5 @@
+[files]
+extend-exclude = [
+  # Copied unchanged from its publisher, so it keeps the spelling of its authors:
+  "**/testdata/vendor/",
+]

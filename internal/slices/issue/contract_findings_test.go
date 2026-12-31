@@ -57,8 +57,9 @@ func TestSectionIsFoundOnlyOutsideCodeAndComments(t *testing.T) {
 	}{
 		"comment sign in inline code":            {body: "Use `<!--` here.\n\n## Context\n\nFilled.\n"},
 		"comment sign in code with two ticks":    {body: "Use ``a ` <!-- b`` here.\n\n## Context\n\nFilled.\n"},
-		"comment sign in code over two lines":    {body: "Use `a\n<!-- b` here.\n\n## Context\n\nFilled.\n"},
-		"comment sign after a tick without end":  {body: "A ` tick <!-- opens\n\n## Context\n\nHidden.\n", want: issue.RuleSectionMissing},
+		"comment sign in code over two lines":    {body: "Use `a <!--\nb` here.\n\n## Context\n\nFilled.\n"},
+		"comment sign that starts a line":        {body: "Use `a\n<!-- b` here.\n\n## Context\n\nHidden.\n", want: issue.RuleSectionMissing},
+		"comment sign without end in a line":     {body: "A ` tick <!-- opens\n\n## Context\n\nFilled.\n"},
 		"code ends at a blank line":              {body: "A ` tick\n\n<!-- ` -->\n## Context\n\nFilled.\n"},
 		"two comments in one line":               {body: "## Context\n\n<!-- a -->Filled.<!-- b -->\n"},
 		"only comments":                          {body: "## Context\n\n<!-- a --><!-- b -->\n", want: issue.RuleSectionEmpty},
