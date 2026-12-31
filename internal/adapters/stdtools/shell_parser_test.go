@@ -76,6 +76,17 @@ func TestBashParserNeverRunsTheScript(t *testing.T) {
 	}
 }
 
+func TestBashParserIgnoresInheritedShellOptions(t *testing.T) {
+	t.Setenv("SHELLOPTS", "verbose")
+	got, err := stdtools.BashParser{}.ParseShell(context.Background(), "echo 'a: line 9: b'\nfi\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Line != 2 || !strings.Contains(got.Message, "syntax error near unexpected token `fi'") {
+		t.Fatalf("syntax error = %+v, want the error of line 2", got)
+	}
+}
+
 func TestBashParserWithoutAnAnswerIsUnverified(t *testing.T) {
 	broken := filepath.Join(t.TempDir(), "bash")
 	if err := os.WriteFile(broken, []byte("#!/bin/sh\necho 'no distribution' >&2\nexit 1\n"), 0o700); err != nil {

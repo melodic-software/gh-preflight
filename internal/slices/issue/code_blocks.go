@@ -69,8 +69,8 @@ func longLineDiagnostics(block domain.CodeBlock) []domain.Diagnostic {
 }
 
 func shellSyntaxDiagnostic(block domain.CodeBlock, syntaxErr domain.ShellSyntaxError) domain.Diagnostic {
-	// Why: for an unclosed construct, bash names the line after the last one.
-	line := block.FenceLine + min(syntaxErr.Line, len(block.Lines))
+	lastCodeLine := len(block.Lines)
+	line := block.FenceLine + min(syntaxErr.Line, lastCodeLine)
 	return domain.Diagnostic{
 		CheckID:     CheckID,
 		Rule:        RuleCodeBlockShellSyntax,

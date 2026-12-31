@@ -61,7 +61,7 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	preparedByID, itemDiags, err := prepareTree(ctx, plan, ordered, planBaseDir, target, fieldDefs)
+	preparedByID, itemDiags, err := prepareTree(ctx, itemsToValidate(plan, ordered), planBaseDir, target, fieldDefs)
 	if err != nil {
 		return reportFailure(deps.Stderr, "tree", err)
 	}
@@ -142,6 +142,17 @@ type preparedItem struct {
 	artifacts []domain.IssueArtifactSpec
 }
 
+func itemsToValidate(plan domain.IssueTreePlan, ordered OrderedPlan) []PlannedTreeItem {
+	ids := validationOrder(plan, ordered)
+	items := make([]PlannedTreeItem, 0, len(ids))
+	for _, id := range ids {
+		planned := plannedOrRawItem(plan, ordered, id)
+		planned.Item.ID = id
+		items = append(items, planned)
+	}
+	return items
+}
+
 func validationOrder(plan domain.IssueTreePlan, ordered OrderedPlan) []string {
 	if len(ordered.Order) != 0 {
 		return ordered.Order
@@ -155,11 +166,11 @@ func validationOrder(plan domain.IssueTreePlan, ordered OrderedPlan) []string {
 	return ids
 }
 
-func prepareTree(ctx context.Context, plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir string, target issueTarget, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
+func prepareTree(ctx context.Context, items []PlannedTreeItem, planBaseDir string, target issueTarget, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
 	var allDiags []domain.Diagnostic
-	preparedByID := make(map[string]preparedItem, len(plan.Items))
-	for _, id := range validationOrder(plan, ordered) {
-		planned := plannedOrRawItem(plan, ordered, id)
+	preparedByID := make(map[string]preparedItem, len(items))
+	for _, planned := range items {
+		id := planned.Item.ID
 		canonicalType, typeSpec, err := lookupIssueType(target.contract, planned.Item.Type)
 		if errors.Is(err, errUnknownIssueType) {
 			allDiags = append(allDiags, domain.Diagnostic{

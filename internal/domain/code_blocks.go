@@ -9,20 +9,19 @@ type CodeBlock struct {
 }
 
 func FencedCodeBlocks(markdown string) []CodeBlock {
-	// Why: a fence in a nested list is indented by four or more spaces and still opens a block.
-	state := markdownMask{keepShownPaths: true}
+	fencesAtAnyIndent := markdownMask{keepShownPaths: true}
 	lines := splitLines(markdown)
 	var blocks []CodeBlock
 	indent := 0
 	for i, line := range lines {
-		wasOpen := state.fence != nil
-		state.renderLine(lines, i)
+		wasOpen := fencesAtAnyIndent.fence != nil
+		fencesAtAnyIndent.renderLine(lines, i)
 		switch {
-		case !wasOpen && state.fence != nil:
+		case !wasOpen && fencesAtAnyIndent.fence != nil:
 			fence := strings.TrimLeft(line, " \t")
 			indent = len(line) - len(fence)
 			blocks = append(blocks, CodeBlock{Language: fenceLanguage(fence), FenceLine: i + 1})
-		case wasOpen && state.fence != nil:
+		case wasOpen && fencesAtAnyIndent.fence != nil:
 			block := &blocks[len(blocks)-1]
 			block.Lines = append(block.Lines, trimIndent(line, indent))
 		}
