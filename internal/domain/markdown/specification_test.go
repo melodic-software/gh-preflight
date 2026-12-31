@@ -19,9 +19,7 @@ type codeInHTML struct {
 
 var codeBlockInHTML = regexp.MustCompile(`(?s)<pre><code(?: class="language-([^"]*)")?>(.*?)</code></pre>`)
 
-// The expected HTML does not say which code block is fenced. So the indented ones, which it also shows, are added to
-// the fenced ones in the order of the text. A block of the wrong kind has other content and differs.
-func codeBlocks(t *testing.T, markdown string) []codeInHTML {
+func fencedAndIndentedCodeBlocks(t *testing.T, markdown string) []codeInHTML {
 	t.Helper()
 	document := Parse(markdown)
 	fenced := document.FencedCodeBlocks()
@@ -74,7 +72,7 @@ func TestCodeBlocksOfTheCommonMarkSpecification(t *testing.T) {
 		for _, match := range codeBlockInHTML.FindAllStringSubmatch(example.HTML, -1) {
 			want = append(want, codeInHTML{strings.ToLower(html.UnescapeString(match[1])), html.UnescapeString(match[2])})
 		}
-		if got := codeBlocks(t, example.Markdown); !reflect.DeepEqual(got, want) {
+		if got := fencedAndIndentedCodeBlocks(t, example.Markdown); !reflect.DeepEqual(got, want) {
 			t.Errorf("example %d, %q: code blocks = %q, want %q", example.Example, example.Markdown, got, want)
 		}
 	}

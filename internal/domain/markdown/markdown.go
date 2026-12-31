@@ -1,5 +1,3 @@
-// Package markdown is the only package that knows the Markdown parser. It offers what the rules of this program
-// need from a text: its fenced code blocks, its sections, and its text without the parts that a reader does not see.
 package markdown
 
 import (
@@ -73,14 +71,14 @@ func (d *Document) add(node ast.Node, ends codeEnds) {
 		if bytes.ContainsAny(n.Value.Bytes(d.source), " \t\n") {
 			kind = CodeSpanWithSpace
 		}
-		d.addPart(kind, ends.spans[n])
+		d.addPart(kind, ends.spansWithTicks[n])
 	case *ast.RawHTML:
 		if isComment(n.Value.Bytes(d.source)) {
 			indices := n.Value.Indices()
 			d.addPart(Comment, span{indices[0].Start, indices[len(indices)-1].Stop})
 		}
 	case *ast.HTMLBlock:
-		d.addComments(n.Value.Segments())
+		d.addCommentsOfUnparsedHTML(n.Value.Segments())
 	case *ast.Heading:
 		d.addHeading(n)
 	}
@@ -96,7 +94,7 @@ func (d *Document) addCodeBlock(n *ast.CodeBlock, ends codeEnds) {
 	if len(content) > 0 {
 		block.stop = content[len(content)-1].Stop
 	}
-	if end, closed := ends.fences[n]; closed {
+	if end, closed := ends.closingFenceStops[n]; closed {
 		block.stop = end
 	}
 	block.start = len(bytes.TrimRight(d.source[:block.start], " \t"))
@@ -116,8 +114,7 @@ func (d *Document) addCodeBlock(n *ast.CodeBlock, ends codeEnds) {
 	d.codeBlocks = append(d.codeBlocks, found)
 }
 
-// The specification leaves the content of an HTML block unparsed, so the parser for HTML in a line reads it here.
-func (d *Document) addComments(htmlBlock []text.Segment) {
+func (d *Document) addCommentsOfUnparsedHTML(htmlBlock []text.Segment) {
 	reader := text.NewBlockReader(d.source, htmlBlock, text.IdentityDecoder)
 	tags, state := parser.NewRawHTMLParser(), parser.NewContext()
 	for {
@@ -148,10 +145,10 @@ func isComment(html []byte) bool {
 	return bytes.HasPrefix(html, []byte("<!--"))
 }
 
-// A section starts with "## Title" at the start of its line. An underlined title or one in a quote starts none.
 func (d *Document) addHeading(n *ast.Heading) {
 	line := d.lineAt(n.Pos())
-	if n.HeadingKind != ast.HeadingKindATX || len(bytes.TrimSpace(d.source[line.start:n.Pos()])) > 0 {
+	startsItsLine := len(bytes.TrimSpace(d.source[line.start:n.Pos()])) == 0
+	if n.HeadingKind != ast.HeadingKindATX || !startsItsLine {
 		return
 	}
 	found := heading{level: n.Level, line: line}
@@ -169,7 +166,6 @@ func (d *Document) lineAt(position int) span {
 	return line
 }
 
-// View is the text of a document without some of its parts. It keeps every line, so line numbers stay the same.
 type View struct {
 	document *Document
 	hidden   []span
@@ -236,7 +232,8 @@ func (v View) text(s span) string {
 		}
 		start, stop := max(h.start, position), min(h.stop, s.stop)
 		shown.Write(source[position:start])
-		shown.WriteString(strings.Repeat("\n", bytes.Count(source[start:stop], []byte("\n"))))
+		hiddenLineEnds := bytes.Count(source[start:stop], []byte("\n"))
+		shown.WriteString(strings.Repeat("\n", hiddenLineEnds))
 		position = stop
 	}
 	shown.Write(source[position:s.stop])
