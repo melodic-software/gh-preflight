@@ -61,7 +61,7 @@ func runTree(ctx context.Context, args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 
-	preparedByID, itemDiags, err := prepareTree(plan, ordered, planBaseDir, target.contract, fieldDefs)
+	preparedByID, itemDiags, err := prepareTree(plan, ordered, planBaseDir, target, fieldDefs)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight issue tree: %v\n", err)
 		return domain.ExitConfigError
@@ -157,19 +157,19 @@ func validationOrder(plan domain.IssueTreePlan, ordered OrderedPlan) []string {
 	return ids
 }
 
-func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir string, contract domain.IssueBodyContract, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
+func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir string, target issueTarget, fieldDefs []domain.OrgIssueField) (map[string]preparedItem, []domain.Diagnostic, error) {
 	var allDiags []domain.Diagnostic
 	preparedByID := make(map[string]preparedItem, len(plan.Items))
 	for _, id := range validationOrder(plan, ordered) {
 		planned := plannedOrRawItem(plan, ordered, id)
-		canonicalType, typeSpec, err := lookupIssueType(contract, planned.Item.Type)
+		canonicalType, typeSpec, err := lookupIssueType(target.contract, planned.Item.Type)
 		if errors.Is(err, errUnknownIssueType) {
 			allDiags = append(allDiags, domain.Diagnostic{
 				CheckID:     CheckID,
 				Rule:        RuleUnknownIssueType,
 				Severity:    domain.SeverityError,
 				File:        id,
-				Message:     fmt.Sprintf("Item %q has unknown issue type %q (expected one of: %s).", id, planned.Item.Type, strings.Join(sortedIssueTypes(contract), ", ")),
+				Message:     fmt.Sprintf("Item %q has unknown issue type %q (expected one of: %s).", id, planned.Item.Type, strings.Join(sortedIssueTypes(target.contract), ", ")),
 				Remediation: "Update the item's `type` to match the issue-body contract.",
 			})
 			continue
@@ -178,7 +178,7 @@ func prepareTree(plan domain.IssueTreePlan, ordered OrderedPlan, planBaseDir str
 			return nil, nil, fmt.Errorf("item %q: %w", id, err)
 		}
 		prepared := newPreparedItem(planned, typeSpec, planBaseDir)
-		diags, err := prepared.resolveFieldsAndValidate(id, canonicalType, contract, fieldDefs)
+		diags, err := prepared.resolveFieldsAndValidate(id, canonicalType, target, fieldDefs)
 		if err != nil {
 			return nil, nil, fmt.Errorf("item %q: %w", id, err)
 		}
@@ -214,8 +214,8 @@ func newPreparedItem(planned PlannedTreeItem, typeSpec domain.IssueTypeSpec, pla
 	}
 }
 
-func (p *preparedItem) resolveFieldsAndValidate(id, canonicalType string, contract domain.IssueBodyContract, fieldDefs []domain.OrgIssueField) ([]domain.Diagnostic, error) {
-	diags, err := ValidateIssue(canonicalType, p.planned.Item.Title, true, p.body, contract)
+func (p *preparedItem) resolveFieldsAndValidate(id, canonicalType string, target issueTarget, fieldDefs []domain.OrgIssueField) ([]domain.Diagnostic, error) {
+	diags, err := target.validate(canonicalType, p.planned.Item.Title, true, p.body)
 	if err != nil {
 		return nil, err
 	}

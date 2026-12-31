@@ -15,6 +15,14 @@ type prContractPolicyFile struct {
 	SchemaVersion int                   `json:"schemaVersion,omitempty"`
 	Title         *prPolicyTitleSection `json:"title,omitempty"`
 	Body          *prPolicyBodySection  `json:"body,omitempty"`
+	Evidence      *evidencePolicy       `json:"evidence,omitempty"`
+}
+
+type evidencePolicy struct {
+	Guidance        string                       `json:"guidance,omitempty"`
+	ExampleGuidance string                       `json:"exampleGuidance,omitempty"`
+	Places          map[string]map[string]string `json:"places,omitempty"`
+	WrongPlaces     []domain.WrongPlace          `json:"wrongPlaces,omitempty"`
 }
 
 type prPolicyTitleSection struct {
@@ -100,6 +108,39 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 	}
 	contract.Body.SectionAliases = aliases
 	return nil
+}
+
+const (
+	pullRequestEvidence = "pullRequest"
+	issueEvidence       = "issue"
+)
+
+func applyEvidencePolicy(cfg *domain.PreflightConfig, policy *evidencePolicy) {
+	if policy == nil {
+		return
+	}
+	cfg.Evidence = domain.EvidenceContract{
+		PullRequestGuidance: policy.guidanceFor(pullRequestEvidence),
+		IssueGuidance:       policy.guidanceFor(issueEvidence),
+		ExampleGuidance:     policy.ExampleGuidance,
+		WrongPlaces:         policy.WrongPlaces,
+	}
+	section := policy.Places[pullRequestEvidence]["section"]
+	guidance := cfg.Contract.Body.SectionGuidance
+	if guidance == nil {
+		guidance = make(map[string]string, 1)
+		cfg.Contract.Body.SectionGuidance = guidance
+	}
+	guidance[section] = strings.TrimSpace(guidance[section] + " " + cfg.Evidence.PullRequestGuidance)
+}
+
+func (p *evidencePolicy) guidanceFor(kind string) string {
+	place := p.Places[kind]
+	replacements := make([]string, 0, 2*len(place))
+	for _, name := range slices.Sorted(maps.Keys(place)) {
+		replacements = append(replacements, "{"+name+"}", place[name])
+	}
+	return strings.NewReplacer(replacements...).Replace(p.Guidance)
 }
 
 func resolveSectionAliases(raw map[string][]string, body domain.BodyContract) (map[string][]string, error) {

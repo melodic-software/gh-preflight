@@ -17,10 +17,13 @@ type activeFence struct {
 }
 
 func MaskNonRendered(text string) string {
+	return maskMarkdown(text, markdownMask{})
+}
+
+func maskMarkdown(text string, state markdownMask) string {
 	lines := splitLines(text)
 	output := make([]string, 0, len(lines))
 
-	var state markdownMask
 	for i := range lines {
 		output = append(output, state.renderLine(lines, i))
 	}
@@ -28,9 +31,10 @@ func MaskNonRendered(text string) string {
 }
 
 type markdownMask struct {
-	commentOpen bool
-	fence       *activeFence
-	inlineTicks int
+	commentOpen    bool
+	fence          *activeFence
+	inlineTicks    int
+	keepShownPaths bool
 }
 
 func (m *markdownMask) renderLine(lines []string, lineIdx int) string {
@@ -45,6 +49,11 @@ func (m *markdownMask) renderLine(lines []string, lineIdx int) string {
 			idx = m.commentEnd(line, idx)
 		case line[idx] == '`':
 			end := tickRunEnd(line, idx)
+			if spanEnd := m.shownPathEnd(line, idx, end); spanEnd > 0 {
+				rendered.WriteString(line[idx:spanEnd])
+				idx = spanEnd
+				continue
+			}
 			if !m.isCodeDelimiter(lines, lineIdx, end, end-idx) {
 				rendered.WriteString(line[idx:end])
 			}
@@ -71,6 +80,18 @@ func (m *markdownMask) commentEnd(line string, start int) int {
 	return start + length + len("-->")
 }
 
+func (m *markdownMask) shownPathEnd(line string, start, end int) int {
+	if !m.keepShownPaths || m.inlineTicks > 0 {
+		return 0
+	}
+	ticks := line[start:end]
+	length := strings.Index(line[end:], ticks)
+	if length == -1 || strings.ContainsAny(line[end:end+length], " \t") {
+		return 0
+	}
+	return end + length + len(ticks)
+}
+
 func (m *markdownMask) isCodeDelimiter(lines []string, lineIdx, end, ticks int) bool {
 	if m.inlineTicks > 0 {
 		if ticks == m.inlineTicks {
@@ -88,6 +109,9 @@ func (m *markdownMask) isCodeDelimiter(lines []string, lineIdx, end, ticks int) 
 func (m *markdownMask) maskCodeBlock(line string) bool {
 	if m.commentOpen || m.inlineTicks != 0 {
 		return false
+	}
+	if m.keepShownPaths {
+		line = strings.TrimLeft(line, " \t")
 	}
 	marker := fenceLinePattern.FindStringSubmatch(line)
 	if m.fence != nil {

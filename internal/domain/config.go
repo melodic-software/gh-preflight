@@ -130,6 +130,7 @@ type PreflightConfig struct {
 	RepoRoot                string                     `json:"repoRoot"`
 	ConfigSources           []string                   `json:"configSources,omitempty"`
 	Contract                PullRequestContract        `json:"contract"`
+	Evidence                EvidenceContract           `json:"evidence,omitzero"`
 	Automation              AutomationConfig           `json:"automation,omitempty"`
 	ExternalProviders       []ExternalProviderSpec     `json:"externalProviders,omitempty"`
 	WorkspaceProbeProviders []WorkspaceProbeSpec       `json:"workspaceProbeProviders,omitempty"`

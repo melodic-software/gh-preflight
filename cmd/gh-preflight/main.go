@@ -182,13 +182,15 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 				WorkDir:   env.workDir,
 			})
 		}
-		return prcontract.RunCLI(args[1:], prcontract.CommandDeps{
-			Describer: loader,
-			Renderer:  outRenderer,
-			Stdin:     env.stdin,
-			Stdout:    env.stdout,
-			Stderr:    env.stderr,
-			WorkDir:   env.workDir,
+		return prcontract.RunCLI(ctx, args[1:], prcontract.CommandDeps{
+			Describer:    loader,
+			SlugResolver: detector,
+			Renderer:     outRenderer,
+			Stdin:        env.stdin,
+			Stdout:       env.stdout,
+			Stderr:       env.stderr,
+			WorkDir:      env.workDir,
+			EnvLookup:    lookupEnv,
 		})
 	case "issue":
 		return issue.RunCLI(ctx, args[1:], issue.CommandDeps{
