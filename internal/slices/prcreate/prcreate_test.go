@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/melodic-software/gh-preflight/internal/adapters/gitdiff"
 	"github.com/melodic-software/gh-preflight/internal/adapters/renderer"
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/slices/prcreate"
@@ -408,6 +410,35 @@ func TestPRCreateRepoOverrideMatchingLocalRunsLocalChecks(t *testing.T) {
 	if code != domain.ExitOK || !detector.called || !gw.called {
 		t.Fatalf("expected local checks + gateway when -R matches local checkout; code=%d detector=%t gw=%t stderr=%s",
 			code, detector.called, gw.called, stderr.String())
+	}
+}
+
+func TestPRCreateStopsWithoutABaseToCompareWith(t *testing.T) {
+	repoDir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet", "--initial-branch", "topic"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--message", "initial"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repoDir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	gw := &fakeGateway{}
+	var stdout, stderr bytes.Buffer
+
+	code := prcreate.RunCLI(t.Context(), []string{"--title", "fix: patch bug", "--body", "Fixes #9"}, prcreate.CommandDeps{
+		Describer:     staticDescriber{cfg: domain.PreflightConfig{RepoRoot: repoDir, Contract: domain.DefaultPullRequestContract()}},
+		Detector:      gitdiff.NewGitChangeDetector(),
+		BuildProvider: func(domain.PreflightConfig, domain.RepoContext) []domain.CheckProvider { return nil },
+		Gateway:       gw,
+		Renderer:      renderer.New(),
+		Stdin:         strings.NewReader(""),
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+		WorkDir:       repoDir,
+	})
+	if code != domain.ExitConfigError || gw.called || !strings.Contains(stderr.String(), "no base to compare with") {
+		t.Errorf("exit = %d, gateway called = %t, stderr = %s; want a stop with exit %d", code, gw.called, stderr.String(), domain.ExitConfigError)
 	}
 }
 

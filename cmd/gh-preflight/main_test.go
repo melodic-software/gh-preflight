@@ -126,6 +126,47 @@ func TestRootWorkDirFlag(t *testing.T) {
 	}
 }
 
+func TestCheckChangedStopsWithoutABaseUntilItsAdviceIsFollowed(t *testing.T) {
+	root := t.TempDir()
+	origin, clone := filepath.Join(root, "origin"), filepath.Join(root, "clone")
+	for key, value := range map[string]string{
+		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+		"GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+	} {
+		t.Setenv(key, value)
+	}
+	gitIn(t, root, "init", "--quiet", "--initial-branch", "trunk", origin)
+	gitIn(t, origin, "commit", "--quiet", "--allow-empty", "--message", "initial")
+	gitIn(t, origin, "switch", "--quiet", "--create", "topic")
+	if err := os.WriteFile(filepath.Join(origin, "changed.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, origin, "add", ".")
+	gitIn(t, origin, "commit", "--quiet", "--message", "change")
+	gitIn(t, root, "clone", "--quiet", "--single-branch", "--branch", "topic", origin, clone)
+	check := func() rootRun { return runRoot(t, clone, nil, "check", "--changed", "--only", "line-endings") }
+
+	got := check()
+	if got.code != domain.ExitConfigError || got.stdout != "" || !strings.Contains(got.stderr, "no base to compare with") || !strings.Contains(got.stderr, "--base <ref>") {
+		t.Fatalf("got %+v, want exit code %d and what is missing", got, domain.ExitConfigError)
+	}
+
+	advised := 0
+	for line := range strings.Lines(got.stderr) {
+		if command, ok := strings.CutPrefix(strings.TrimSpace(line), "git "); ok {
+			gitIn(t, clone, strings.Fields(strings.ReplaceAll(command, "<branch>", "trunk"))...)
+			advised++
+		}
+	}
+	if advised == 0 {
+		t.Fatalf("no command to run in %q", got.stderr)
+	}
+	if got := check(); got.code != domain.ExitOK || !strings.Contains(got.stdout, "base: origin/trunk), files=1") {
+		t.Errorf("after the advised commands got %+v, want one changed file", got)
+	}
+}
+
 func TestRunningServiceRulesAreCheckedOnlyWhenConfigured(t *testing.T) {
 	const configured = `{"runningServiceRules":{"address":"https://service.example","file":"service.json","schemaRepository":"acme/rules","schemaPath":"service.schema.json"}}`
 	for userConfig, want := range map[string]bool{configured: true, `{}`: false} {
