@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain/markdown"
 )
 
 const (
@@ -18,16 +20,16 @@ const (
 	RuleNegatedClosingKeyword = "negated-closing-keyword"
 	RuleDraftRefused          = "draft-refused"
 
+	pullRequestSectionLevel = 2
+
 	defaultIssueRefPattern = `(?:[\w.-]+/[\w.-]+)?#\d+`
 )
 
 var (
 	clauseBoundaryPattern = regexp.MustCompile(`[.!?;,]`)
 	clauseWordPattern     = regexp.MustCompile(`[A-Za-z][A-Za-z']*`)
-	sectionBoundaryRegex  = regexp.MustCompile(`^#{1,2}\s+\S`)
 	stemESEndingRegex     = regexp.MustCompile(`(?:x|ch|sh|ss|zz)$`)
 	spaceRunRegex         = regexp.MustCompile(` +`)
-	htmlCommentBlockRegex = regexp.MustCompile(`(?s)<!--.*?-->`)
 )
 
 type NegatedCloserMatch struct {
@@ -117,13 +119,13 @@ func ValidatePRTitle(title string, contract TitleContract) ([]Diagnostic, error)
 }
 
 func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
-	rendered := MaskNonRendered(body)
-	diags := validateSections(rendered, body, contract)
+	document := markdown.Parse(body)
+	diags := validateSections(document, contract)
 	if contract.LinkageMode == LinkModeOff {
 		return diags, nil
 	}
 
-	analysis, err := AnalyzeRenderedBodyLinkage(rendered, contract)
+	analysis, err := AnalyzeRenderedBodyLinkage(withoutCode(document).String(), contract)
 	if err != nil {
 		return nil, err
 	}
@@ -303,11 +305,11 @@ func buildTitlePattern(contract TitleContract) (*regexp.Regexp, error) {
 	return compiled, nil
 }
 
-func validateSections(rendered string, rawBody string, contract BodyContract) []Diagnostic {
+func validateSections(document *markdown.Document, contract BodyContract) []Diagnostic {
 	var diags []Diagnostic
 	for _, section := range contract.RequiredSections {
 		aliases := acceptedAliases(section, contract)
-		found, populated := findSection(rendered, rawBody, append([]string{section}, aliases...))
+		found, populated := findSection(document, append([]string{section}, aliases...))
 		if populated {
 			continue
 		}
@@ -331,7 +333,7 @@ func validateSections(rendered string, rawBody string, contract BodyContract) []
 		}
 	}
 	for _, section := range contract.OptionalSections {
-		content, found := extractSection(rendered, rawBody, section)
+		content, found := extractSection(document, section)
 		if found && content == "" {
 			diags = append(diags, Diagnostic{
 				CheckID:     PRContractCheckID,
@@ -345,9 +347,9 @@ func validateSections(rendered string, rawBody string, contract BodyContract) []
 	return diags
 }
 
-func findSection(rendered string, rawBody string, headings []string) (found bool, populated bool) {
+func findSection(document *markdown.Document, headings []string) (found bool, populated bool) {
 	for _, heading := range headings {
-		content, ok := extractSection(rendered, rawBody, heading)
+		content, ok := extractSection(document, heading)
 		if content != "" {
 			return true, true
 		}
@@ -391,41 +393,12 @@ func aliasHint(aliases []string) string {
 	return fmt.Sprintf(" (accepted aliases: %s)", strings.Join(quoted, ", "))
 }
 
-func extractSection(rendered string, rawBody string, heading string) (string, bool) {
-	headingRe := regexp.MustCompile(`(?i)^##\s+` + regexp.QuoteMeta(heading) + `$`)
-	renderedLines := strings.Split(rendered, "\n")
-	rawLines := strings.Split(strings.ReplaceAll(rawBody, "\r\n", "\n"), "\n")
-
-	start := -1
-	for i, line := range renderedLines {
-		if headingRe.MatchString(strings.TrimSpace(line)) {
-			start = i
-			break
-		}
-	}
-	if start == -1 {
+func extractSection(document *markdown.Document, heading string) (string, bool) {
+	section, found := withoutCode(document).Section(heading, pullRequestSectionLevel)
+	if !found {
 		return "", false
 	}
-	end := len(renderedLines)
-	for i := start + 1; i < len(renderedLines); i++ {
-		if sectionBoundaryRegex.MatchString(strings.TrimSpace(renderedLines[i])) {
-			end = i
-			break
-		}
-	}
-	renderedContent := strings.TrimSpace(strings.Join(renderedLines[start+1:end], "\n"))
-	if renderedContent != "" {
-		return renderedContent, true
-	}
-	if end <= len(rawLines) {
-		rawSlice := strings.Join(rawLines[start+1:end], "\n")
-		withoutComments := htmlCommentBlockRegex.ReplaceAllString(rawSlice, "")
-		if idx := strings.Index(withoutComments, "<!--"); idx != -1 {
-			withoutComments = withoutComments[:idx]
-		}
-		return strings.TrimSpace(withoutComments), true
-	}
-	return "", true
+	return document.Without(markdown.Comment).SectionText(section), true
 }
 
 func buildClosingKeywordPattern(keywords []string, issueRef string) (*regexp.Regexp, error) {

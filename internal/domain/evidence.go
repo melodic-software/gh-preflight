@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/melodic-software/gh-preflight/internal/domain/markdown"
 )
 
 const (
@@ -35,7 +37,7 @@ type EvidenceInput struct {
 }
 
 func ValidateEvidence(input EvidenceInput, contract EvidenceContract) ([]Diagnostic, error) {
-	text := maskMarkdown(input.Body, markdownMask{keepShownPaths: true})
+	text := markdown.Parse(input.Body).Without(markdown.Comment, markdown.FencedCode, markdown.CodeSpanWithSpace).String()
 	var diags []Diagnostic
 	for _, place := range contract.WrongPlaces {
 		found, err := findMisplaced(text, place.Patterns, input)

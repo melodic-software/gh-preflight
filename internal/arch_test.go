@@ -102,7 +102,7 @@ func checkLayerImport(t *testing.T, internalPrefix string, parts []string, path,
 		if imp == "os" || strings.HasPrefix(imp, "os/") ||
 			imp == "net" || strings.HasPrefix(imp, "net/") ||
 			imp == "path/filepath" ||
-			strings.HasPrefix(imp, internalPrefix) {
+			strings.HasPrefix(imp, internalPrefix) && !strings.HasPrefix(imp, internalPrefix+"domain/") {
 			t.Errorf("boundary violation: internal/domain file %s must not import %q", path, imp)
 		}
 
@@ -115,6 +115,27 @@ func checkLayerImport(t *testing.T, internalPrefix string, parts []string, path,
 	case "slices", "adapters":
 		if len(parts) >= 2 {
 			checkSiblingImport(t, internalPrefix, sourcePackage{parts[0], parts[1]}, path, imp)
+		}
+	}
+}
+
+func TestOnlyOnePackageImportsTheMarkdownParser(t *testing.T) {
+	const allowed = "internal/domain/markdown"
+	importers := map[string]bool{}
+	fset := token.NewFileSet()
+	for _, file := range slices.Concat(parseGoFiles(t, fset, "cmd", parser.ImportsOnly), parseGoFiles(t, fset, "internal", parser.ImportsOnly)) {
+		for _, imported := range file.imports(t) {
+			if strings.HasPrefix(imported, "github.com/yuin/goldmark") {
+				importers[path.Dir(file.path)] = true
+			}
+		}
+	}
+	if !importers[allowed] {
+		t.Errorf("expected %s to import the Markdown parser", allowed)
+	}
+	for importer := range importers {
+		if importer != allowed {
+			t.Errorf("boundary violation: %s must not import the Markdown parser. Fix: use %s, and extend it when something is missing.", importer, allowed)
 		}
 	}
 }

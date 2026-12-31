@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/melodic-software/gh-preflight/internal/domain"
+	"github.com/melodic-software/gh-preflight/internal/domain/markdown"
 )
 
 const (
@@ -41,10 +42,6 @@ const (
 
 var (
 	conventionalPrefixRegex = regexp.MustCompile(`(?i)^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|security)(?:\([^)]+\))?!?:(?:\s|$)`)
-	fenceLineRegex          = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
-	whitespaceOnlyRegex     = regexp.MustCompile(`^\s*$`)
-	headingLineRegex        = regexp.MustCompile(`^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$`)
-	sectionBoundaryRegex    = regexp.MustCompile(`^ {0,3}(#{1,6})\s+\S`)
 	noResponseRegex         = regexp.MustCompile(`(?i)^_?no response_?$`)
 )
 
@@ -221,7 +218,7 @@ func ValidateIssue(
 		diags = append(diags, titleDiags...)
 	}
 
-	parsedLines := parseIssueLines(body)
+	visible := markdown.Parse(body).Without(markdown.Comment)
 	headingLevels := contract.HeadingLevels
 	if len(headingLevels) == 0 {
 		headingLevels = []int{2, 3}
@@ -232,8 +229,8 @@ func ValidateIssue(
 	}
 
 	for _, field := range typeSpec.Fields {
-		content, found := extractIssueSection(parsedLines, field.Heading, headingLevels)
-		if diag, invalid := validateSection(field, canonicalType, content, found, emptyAnswer); invalid {
+		section, found := visible.Section(field.Heading, headingLevels...)
+		if diag, invalid := validateSection(field, canonicalType, visible.SectionText(section), found, emptyAnswer); invalid {
 			diags = append(diags, diag)
 		}
 	}
@@ -466,185 +463,6 @@ func invalidOptionDiagnostic(def domain.OrgIssueField, value string) domain.Diag
 type fieldKV struct {
 	Name  string
 	Value string
-}
-
-type parsedLine struct {
-	text    string
-	inFence bool
-}
-
-type activeFence struct {
-	char   byte
-	length int
-}
-
-type lineScanState struct {
-	commentOpen bool
-	fence       *activeFence
-	inlineTicks int
-}
-
-func (s *lineScanState) insideSpan() bool {
-	return s.commentOpen || s.inlineTicks != 0
-}
-
-func (s *lineScanState) scanFence(line string) bool {
-	if s.fence != nil {
-		if isFenceClose(line, s.fence) {
-			s.fence = nil
-		}
-		return true
-	}
-	if s.insideSpan() {
-		return false
-	}
-	s.fence = matchFenceOpen(line)
-	return s.fence != nil
-}
-
-func (s *lineScanState) isIndentedCode(line string) bool {
-	return !s.insideSpan() && (strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t"))
-}
-
-func parseIssueLines(text string) []parsedLine {
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(normalized, "\n")
-	parsed := make([]parsedLine, 0, len(lines))
-	state := &lineScanState{}
-
-	for lineIdx, line := range lines {
-		inFence := state.scanFence(line)
-		if !inFence && !state.isIndentedCode(line) {
-			line = stripCommentsFromLine(line, lines, lineIdx, state)
-		}
-		parsed = append(parsed, parsedLine{text: line, inFence: inFence})
-	}
-	return parsed
-}
-
-func matchFenceOpen(line string) *activeFence {
-	m := fenceLineRegex.FindStringSubmatch(line)
-	if m == nil {
-		return nil
-	}
-	if m[1][0] == '`' && strings.ContainsRune(m[2], '`') {
-		return nil
-	}
-	return &activeFence{char: m[1][0], length: len(m[1])}
-}
-
-func isFenceClose(line string, fence *activeFence) bool {
-	m := fenceLineRegex.FindStringSubmatch(line)
-	return m != nil && m[1][0] == fence.char && len(m[1]) >= fence.length && whitespaceOnlyRegex.MatchString(m[2])
-}
-
-func stripCommentsFromLine(line string, lines []string, lineIdx int, state *lineScanState) string {
-	var b strings.Builder
-	for i := 0; i < len(line); {
-		switch {
-		case state.commentOpen:
-			closeIdx := strings.Index(line[i:], "-->")
-			if closeIdx == -1 {
-				return b.String()
-			}
-			state.commentOpen = false
-			i += closeIdx + 3
-		case line[i] == '`':
-			end := tickRunEnd(line, i)
-			ticks := end - i
-			if state.inlineTicks == ticks {
-				state.inlineTicks = 0
-			} else if state.inlineTicks == 0 && hasClosingTickRun(lines, lineIdx, end, ticks) {
-				state.inlineTicks = ticks
-			}
-			b.WriteString(line[i:end])
-			i = end
-		case state.inlineTicks == 0 && strings.HasPrefix(line[i:], "<!--"):
-			state.commentOpen = true
-			i += 4
-		default:
-			b.WriteByte(line[i])
-			i++
-		}
-	}
-	return b.String()
-}
-
-func tickRunEnd(line string, start int) int {
-	end := start
-	for end < len(line) && line[end] == '`' {
-		end++
-	}
-	return end
-}
-
-func hasClosingTickRun(lines []string, startLine int, startCol int, ticks int) bool {
-	if hasTickRun(lines[startLine][startCol:], ticks) {
-		return true
-	}
-	for _, line := range lines[startLine+1:] {
-		if strings.TrimSpace(line) == "" {
-			return false
-		}
-		if hasTickRun(line, ticks) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasTickRun(text string, ticks int) bool {
-	for i := 0; i < len(text); {
-		end := tickRunEnd(text, i)
-		if end-i == ticks {
-			return true
-		}
-		i = max(end, i+1)
-	}
-	return false
-}
-
-func extractIssueSection(parsed []parsedLine, heading string, headingLevels []int) (string, bool) {
-	allowed := make(map[int]bool, len(headingLevels))
-	for _, lvl := range headingLevels {
-		allowed[lvl] = true
-	}
-	target := strings.ToLower(strings.TrimSpace(heading))
-	start := -1
-	matchedDepth := 2
-
-	for i, entry := range parsed {
-		if entry.inFence {
-			continue
-		}
-		m := headingLineRegex.FindStringSubmatch(entry.text)
-		if m != nil && allowed[len(m[1])] && strings.ToLower(strings.TrimSpace(m[2])) == target {
-			start = i
-			matchedDepth = len(m[1])
-			break
-		}
-	}
-	if start == -1 {
-		return "", false
-	}
-
-	end := len(parsed)
-	for i := start + 1; i < len(parsed); i++ {
-		if parsed[i].inFence {
-			continue
-		}
-		m := sectionBoundaryRegex.FindStringSubmatch(parsed[i].text)
-		if m != nil && len(m[1]) <= matchedDepth {
-			end = i
-			break
-		}
-	}
-
-	sectionLines := make([]string, 0, end-start-1)
-	for i := start + 1; i < end; i++ {
-		sectionLines = append(sectionLines, parsed[i].text)
-	}
-	return strings.TrimSpace(strings.Join(sectionLines, "\n")), true
 }
 
 func isBlankOrNoResponse(content string, emptyAnswer string) bool {

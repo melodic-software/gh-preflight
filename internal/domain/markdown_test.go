@@ -59,6 +59,31 @@ func TestMaskNonRendered(t *testing.T) {
 			want:  "Use ` alone\n\nCloses #12",
 		},
 		{
+			name:  "fence and its end in a quote",
+			input: "> ```\n> Closes #12\n> ```\nAfter",
+			want:  ">\n\n\nAfter",
+		},
+		{
+			name:  "text after a block whose quote ends",
+			input: "> ```\n> Closes #12\n\nAfter",
+			want:  ">\n\n\nAfter",
+		},
+		{
+			name:  "code span over two lines of a list item",
+			input: "- See ``Closes\n  #12\n  `` here",
+			want:  "- See \n\n here",
+		},
+		{
+			name:  "comment in an HTML block",
+			input: "<div title=\"<!--\">\n<!-- Closes\n#12 -->Shown\n</div>",
+			want:  "<div title=\"<!--\">\n\nShown\n</div>",
+		},
+		{
+			name:  "comment without an end in an HTML block",
+			input: "<div>\na < b <!-- Closes #12\n</div>\n\nAfter",
+			want:  "<div>\na < b \n\n\nAfter",
+		},
+		{
 			name:  "CRLF normalized cleanly",
 			input: "Line 1\r\n<!-- hidden -->\r\nLine 2",
 			want:  "Line 1\n\nLine 2",

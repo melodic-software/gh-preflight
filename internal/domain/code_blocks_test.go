@@ -33,7 +33,9 @@ func TestFencedCodeBlocks(t *testing.T) {
 		"two list markers in one line":                                 {"- 1. a\n\n     ```sh\n     b\n        ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b"}}}},
 		"list marker alone in its line":                                {"-\n  a\n\n  ```sh\n  b\n     ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 4, Lines: []string{"b"}}}},
 		"code after a list marker":                                     {"-      a\n\n  ```sh\n  b\n     ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 3, Lines: []string{"b"}}}},
-		"indented without a list":                                      {"a\n    ```sh\n    b\n    ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 2, Lines: []string{"b"}}}},
+		"indented under a line of text, is text":                       {"a\n    ```sh\n    b\n    ```\n", nil},
+		"starts on the line of a list marker":                          {"- ```sh\n  a\n\n  b\n  ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 1, Lines: []string{"a", "", "b"}}}},
+		"in a quote":                                                   {"> ```sh\n> a\n> ```\n", []domain.CodeBlock{{Language: "sh", FenceLine: 1, Lines: []string{"a"}}}},
 		"no language, in a list":                                       {"- a\n\n  ```\n  b\n  ```\n", []domain.CodeBlock{{FenceLine: 3, Lines: []string{"b"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {

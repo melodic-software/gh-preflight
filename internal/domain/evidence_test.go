@@ -53,6 +53,11 @@ func TestValidateEvidence(t *testing.T) {
 		"fenced example that shows a block in a list": {
 			body: "§§§md\n- Example\n\n    §§§sh\n    ls\n    §§§\n\n/tmp/shots\n§§§",
 		},
+		"fenced example on the line of a list marker": {body: "- §§§text\n  /tmp/shots\n  §§§"},
+		"path in indented code": {
+			body: "    /tmp/shots",
+			want: []string{"Wrong place for evidence: §/tmp/shots§. Local only."},
+		},
 		"comment": {body: "<!-- /tmp/shots -->"},
 		"attached with the command": {
 			body: "![before](/tmp/shots/a.png)", attached: []string{"/tmp/shots/a.png"},
