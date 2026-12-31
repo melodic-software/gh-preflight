@@ -326,7 +326,6 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 	switch {
 	case !report.OK:
 		fmt.Fprintf(&b, "gh-preflight issue create: %d finding(s)\n", len(report.Diagnostics))
-		writeDiagnostics(&b, report.Diagnostics)
 	case report.DryRun:
 		fmt.Fprintf(&b, "gh-preflight issue create: dry-run ok (%s, type=%s", report.Repo, report.Type)
 		if report.NativeType != "" {
@@ -349,6 +348,7 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 	default:
 		fmt.Fprintf(&b, "Created #%d: %s\n", report.Number, report.URL)
 	}
+	writeDiagnostics(&b, report.Diagnostics)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -361,7 +361,6 @@ func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, a
 	switch {
 	case !report.OK:
 		fmt.Fprintf(&b, "gh-preflight issue tree: %d finding(s)\n", len(report.Diagnostics))
-		writeDiagnostics(&b, report.Diagnostics)
 	case report.DryRun:
 		fmt.Fprintf(&b, "gh-preflight issue tree: dry-run ok (%d item(s) in topological order)\n", len(report.Order))
 		for i, id := range report.Order {
@@ -374,6 +373,7 @@ func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, a
 			fmt.Fprintf(&b, "  - %s -> #%d (%s)\n", id, node.Number, node.URL)
 		}
 	}
+	writeDiagnostics(&b, report.Diagnostics)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
