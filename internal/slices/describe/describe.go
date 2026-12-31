@@ -93,26 +93,12 @@ func RunCLI(args []string, deps CommandDeps) int {
 		TrustedRepos:       cfg.TrustedRepos,
 	}
 
-	var descriptors []domain.ProviderDescriptor
-	if deps.BuildProvider != nil {
-		providers := deps.BuildProvider(cfg, repoCtx)
-		descriptors = make([]domain.ProviderDescriptor, 0, len(providers))
-		for _, p := range providers {
-			descriptors = append(descriptors, p.Descriptor())
-		}
-		sort.SliceStable(descriptors, func(i, j int) bool {
-			return descriptors[i].ID < descriptors[j].ID
-		})
-	}
+	descriptors := describeProviders(cfg, repoCtx, deps.BuildProvider)
 
-	if checkID != "" {
-		descriptors = slices.DeleteFunc(descriptors, func(d domain.ProviderDescriptor) bool {
-			return d.ID != checkID
-		})
-		if len(descriptors) == 0 && !asJSON {
-			_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: no check has the ID %q; run it without --check to see all IDs\n", checkID)
-			return domain.ExitConfigError
-		}
+	descriptors = selectCheck(descriptors, checkID)
+	if checkID != "" && len(descriptors) == 0 && !asJSON {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: no check has the ID %q; run it without --check to see all IDs\n", checkID)
+		return domain.ExitConfigError
 	}
 
 	report := domain.DescribeReport{
@@ -138,4 +124,28 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 	return domain.ExitOK
+}
+
+func describeProviders(cfg domain.PreflightConfig, repo domain.RepoContext, build domain.ProviderBuilder) []domain.ProviderDescriptor {
+	if build == nil {
+		return nil
+	}
+	providers := build(cfg, repo)
+	descriptors := make([]domain.ProviderDescriptor, 0, len(providers))
+	for _, p := range providers {
+		descriptors = append(descriptors, p.Descriptor())
+	}
+	sort.SliceStable(descriptors, func(i, j int) bool {
+		return descriptors[i].ID < descriptors[j].ID
+	})
+	return descriptors
+}
+
+func selectCheck(descriptors []domain.ProviderDescriptor, id string) []domain.ProviderDescriptor {
+	if id == "" {
+		return descriptors
+	}
+	return slices.DeleteFunc(descriptors, func(d domain.ProviderDescriptor) bool {
+		return d.ID != id
+	})
 }
