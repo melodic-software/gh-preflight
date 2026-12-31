@@ -40,7 +40,7 @@ func maskMarkdown(text string, state markdownMask) string {
 type markdownMask struct {
 	commentOpen    bool
 	fence          *activeFence
-	listItems      openListItems
+	listIndents    openListContentIndents
 	inlineTicks    int
 	keepShownPaths bool
 }
@@ -134,38 +134,37 @@ func (m *markdownMask) maskCodeBlock(line string) bool {
 		}
 		return true
 	}
-	m.listItems.advance(line)
+	m.listIndents.advance(line)
 	if marker != nil && (marker[1][0] != '`' || !strings.ContainsRune(marker[2], '`')) {
 		m.fence = &activeFence{
 			char:         marker[1][0],
 			length:       len(marker[1]),
-			maxEndIndent: max(m.listItems.contentIndent()+maxFenceIndent, indent),
+			maxEndIndent: max(m.listIndents.innermost()+maxFenceIndent, indent),
 		}
 		return true
 	}
 	return strings.HasPrefix(text, "    ") || strings.HasPrefix(text, "\t")
 }
 
-// openListItems holds the content indent of each list item that contains the current line, outermost first.
-type openListItems []int
+type openListContentIndents []int
 
-func (items openListItems) contentIndent() int {
-	if len(items) == 0 {
+func (indents openListContentIndents) innermost() int {
+	if len(indents) == 0 {
 		return 0
 	}
-	return items[len(items)-1]
+	return indents[len(indents)-1]
 }
 
-func (items *openListItems) advance(line string) {
+func (indents *openListContentIndents) advance(line string) {
 	if strings.TrimSpace(line) == "" {
 		return
 	}
 	text := expandTabs(line)
 	indent := indentWidth(line)
-	for items.contentIndent() > indent {
-		*items = (*items)[:len(*items)-1]
+	for indents.innermost() > indent {
+		*indents = (*indents)[:len(*indents)-1]
 	}
-	for start := items.contentIndent(); start < len(text); start = items.contentIndent() {
+	for start := indents.innermost(); start < len(text); start = indents.innermost() {
 		marker := listMarkerPattern.FindStringSubmatch(text[start:])
 		if marker == nil {
 			return
@@ -174,7 +173,7 @@ func (items *openListItems) advance(line string) {
 		if padding > tabWidth || start+len(marker[0]) == len(text) {
 			padding = 1
 		}
-		*items = append(*items, start+len(marker[1])+padding)
+		*indents = append(*indents, start+len(marker[1])+padding)
 	}
 }
 

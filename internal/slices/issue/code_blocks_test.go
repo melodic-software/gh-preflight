@@ -137,8 +137,8 @@ Show a list with a command.
 		t.Run(subcommand, func(t *testing.T) {
 			code, output, _ := runWithShellParser(t, stdtools.BashParser{}, issueArgs(t, subcommand, strings.ReplaceAll(body, "§", "`"))...)
 			requireExit(t, code, domain.ExitOK, output, "")
-			if strings.Contains(output, "code-block-") {
-				t.Fatalf("output = %s, want no finding about a code block", output)
+			if findings := strings.Count(output, "code-block-"); findings != 0 {
+				t.Fatalf("output = %s, want 0 findings about a code block, got %d", output, findings)
 			}
 		})
 	}
