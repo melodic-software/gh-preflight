@@ -103,7 +103,12 @@ Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`
 
 **One set of rules with the commit hooks:** when [Lefthook](https://lefthook.dev/configuration/remotes/) keeps a checkout of the default branch of the repository that holds a `providerManifests` file, the command reads that file and everything it names from the checkout, so hooks and preflight apply the same version. A checkout of another repository or ref is never used. The named clone stays the fallback, and `gh preflight describe` shows which file is in use. `check` and `pr create` keep that checkout current without a manual step. When they pass, a background process fetches it for the next run. When they fail, they fetch it at once, and if the rules changed they run again and report only the second result. When that fetch fails, they report the first result and say on `stderr` when the rules were last fetched. A repository without such a checkout, and the named clone, are never fetched. Providers get the folder of the configured manifest in `GH_PREFLIGHT_CONFIGURED_PROVIDER_DIR`, for example to find installed packages.
 
-Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows).
+Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (path-list separated by `:` on Unix or `;` on Windows). For example, in PowerShell:
+
+```powershell
+$env:GH_PREFLIGHT_PROVIDERS = "C:\checks\manifest.json;C:\team\manifest.json"
+gh preflight describe
+```
 
 `checkPolicies` names, by check ID, the policy file that a built-in check applies to every repository.
 
