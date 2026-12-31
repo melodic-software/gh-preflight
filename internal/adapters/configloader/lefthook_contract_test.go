@@ -2,6 +2,7 @@ package configloader
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestLefthookRemotesRunOnlyTheHooksTheyName(t *testing.T) {
-	raw, err := os.ReadFile("../../../lefthook.yml")
+	raw, err := os.ReadFile(filepath.Join(moduleRoot(t), "lefthook.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,5 +35,23 @@ func TestLefthookRemotesRunOnlyTheHooksTheyName(t *testing.T) {
 	}
 	if !filesOnly {
 		t.Error("ci-workflows is read for its files only, so its config must be .lefthook/no-hooks.yml")
+	}
+}
+
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("no folder above the test holds go.mod")
+		}
+		dir = parent
 	}
 }
