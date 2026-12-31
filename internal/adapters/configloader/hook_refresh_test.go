@@ -128,6 +128,7 @@ func TestRefreshKeepsTheRulesWhenTheRemoteIsUnreachable(t *testing.T) {
 
 func TestRefreshWaitsForARunningCheck(t *testing.T) {
 	fixture := newRulesFixture(t)
+	then := fixture.fetchedAt(t)
 	_, releaseFirst := fixture.checkouts.Hold(t.Context(), fixture.repo)
 	_, releaseSecond := fixture.checkouts.Hold(t.Context(), fixture.repo)
 	fixture.publish(t, "new")
@@ -139,6 +140,9 @@ func TestRefreshWaitsForARunningCheck(t *testing.T) {
 		t.Error("the refresh did not wait for the second of two checks that ran at the same time")
 	}
 	fixture.assertVersion(t, "old")
+	if !fixture.fetchedAt(t).Equal(then) {
+		t.Errorf("Lefthook would not fetch again, although the files were not switched: %v", fixture.fetchedAt(t))
+	}
 
 	time.AfterFunc(100*time.Millisecond, releaseSecond)
 	if _, err := fixture.checkouts.Refresh(t.Context(), fixture.repo); err != nil {
@@ -183,6 +187,82 @@ func TestCheckWaitsWhileTheRulesAreSwitched(t *testing.T) {
 	fixture.assertVersion(t, "new")
 	if err := <-refreshed; err != nil {
 		t.Error(err)
+	}
+}
+
+func TestRefreshFinishesASwitchThatItsContextEndsDuring(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	fixture := newRulesFixture(t)
+	fixture.publish(t, "new")
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	switching := filepath.Join(bin, "switching")
+	script := fmt.Appendf(nil, "#!/bin/sh\nif [ \"$1\" = reset ]; then : >'%s'; sleep 1; fi\nexec '%s' \"$@\"\n", switching, realGit)
+	if err := os.WriteFile(filepath.Join(bin, "git"), script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := fixture.checkouts.Refresh(ctx, fixture.repo)
+		refreshed <- err
+	}()
+	waitForFile(t, switching)
+	cancel()
+	if err := <-refreshed; err != nil {
+		t.Error(err)
+	}
+	fixture.assertVersion(t, "new")
+}
+
+func TestBackgroundRefreshRunsOutsideTheWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for the program is a shell script")
+	}
+	fixture := newRulesFixture(t)
+	bin := t.TempDir()
+	started := filepath.Join(bin, "started")
+	program := filepath.Join(bin, "program")
+	script := fmt.Appendf(nil, "#!/bin/sh\npwd -P >'%s.part'\nmv '%s.part' '%s'\n", started, started, started)
+	if err := os.WriteFile(program, script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	worktree, err := filepath.EvalSymlinks(fixture.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(worktree)
+	fixture.checkouts.ProgramPath = program
+	if err := fixture.checkouts.RefreshInBackground(worktree); err != nil {
+		t.Fatal(err)
+	}
+	waitForFile(t, started)
+	raw, err := os.ReadFile(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir := strings.TrimSpace(string(raw)); dir == worktree || strings.HasPrefix(dir, worktree+"/") {
+		t.Errorf("the background refresh runs in %s, which keeps Windows from deleting the worktree", dir)
+	}
+}
+
+func waitForFile(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not appear", path)
+		}
 	}
 }
 

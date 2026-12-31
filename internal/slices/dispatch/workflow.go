@@ -34,7 +34,6 @@ func ParseWorkflowSchema(raw []byte, workflowFile string) (domain.WorkflowSchema
 		schema.Name = strings.TrimSpace(nameNode.Value)
 	}
 
-	// GitHub Actions allows `on` (YAML 1.2 string) or `true` (if parsed under YAML 1.1 conventions).
 	onNode := mappingValue(doc, "on")
 	if onNode == nil {
 		onNode = mappingValue(doc, "true")

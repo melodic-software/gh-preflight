@@ -43,7 +43,6 @@ func NewTombiProvider() *StaticAnalysisProvider {
 	}
 }
 
-// Why: Tombi can exclude its own settings from file scans.
 func tombiStdinArgs(file string) []string {
 	switch file {
 	case tombiConfig, tombiHiddenConfig, tombiNestedConfig, tombiProjectConfig:

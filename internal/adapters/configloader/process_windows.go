@@ -6,9 +6,9 @@ import (
 )
 
 const (
-	// Why: package syscall does not name these two values of the Windows API.
-	errLockHeld    = syscall.Errno(32)
-	createNoWindow = 0x08000000
+	errorSharingViolation = syscall.Errno(32)
+	errLockHeld           = errorSharingViolation
+	createNoWindow        = 0x08000000
 )
 
 func openLocked(path string, mode lockMode) (*os.File, error) {
@@ -16,7 +16,7 @@ func openLocked(path string, mode lockMode) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Why: Windows refuses an open that the share mode of another handle does not allow, which makes the open the lock.
+	// Share mode as a lock: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew
 	share := uint32(syscall.FILE_SHARE_READ)
 	if mode == lockExclusive {
 		share = 0

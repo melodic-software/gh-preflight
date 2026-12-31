@@ -221,15 +221,14 @@ func prepareZizmorConfig(baselinePath string, repoPaths ...string) (string, func
 }
 
 func prepareSingleZizmorConfig(configPath string) (string, func(), error) {
-	noop := func() {}
-	// zizmor itself reports a config that cannot be read.
+	leaveToZizmor := func() (string, func(), error) { return configPath, func() {}, nil }
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
-		return configPath, noop, nil
+		return leaveToZizmor()
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(raw, &root); err != nil || !normalizeZizmorIgnoreSelectors(&root) {
-		return configPath, noop, nil
+		return leaveToZizmor()
 	}
 	return writeZizmorConfig(&root)
 }

@@ -129,7 +129,7 @@ func TestNonzeroToolExitWithEmptyStdoutFailsClosed(t *testing.T) {
 	}
 
 	fakeOtherSG := filepath.Join(tmp, "fake-shadow-sg")
-	if err := os.WriteFile(fakeOtherSG, []byte("#!/bin/sh\necho 'Usage: sg [-c command]' >&2\nexit 1\n"), 0o700); err != nil {
+	if err := os.WriteFile(fakeOtherSG, []byte("#!/bin/sh\necho 'Usage: sg [-c command]' >&2\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
