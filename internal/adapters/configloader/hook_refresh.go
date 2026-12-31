@@ -49,7 +49,6 @@ func (h *HookCheckouts) Hold(ctx context.Context, repoRoot string) (string, func
 	defer cancel()
 	release, err := waitForLock(ctx, checkouts[0].lockPath(rulesLockFile), lockShared)
 	if err != nil {
-		// Why: without the lock a check can at worst read mixed rules, and that must not stop a push.
 		release = func() {}
 	}
 	return versionOf(checkouts), release
@@ -71,7 +70,6 @@ func (h *HookCheckouts) RefreshInBackground(repoRoot string) error {
 			continue
 		}
 		cmd := exec.Command(h.ProgramPath, RefreshCommand, string(checkout))
-		// Why: Windows cannot delete a folder in which a process runs, and the push hook deletes its worktree.
 		cmd.Dir = os.TempDir()
 		cmd.Env = environmentWithoutRepository()
 		cmd.SysProcAttr = detachedProcess()
@@ -178,7 +176,6 @@ func (c hookCheckout) fetchAndSwitch(ctx context.Context) error {
 			return err
 		}
 	}
-	// Why: Lefthook reads this time to decide when to fetch, so it changes only with the files.
 	return os.WriteFile(c.gitPath("FETCH_HEAD"), []byte(fetched+"\n"), 0o600)
 }
 
@@ -201,12 +198,10 @@ func (c hookCheckout) switchTo(ctx context.Context, commit string) error {
 		return err
 	}
 	defer release()
-	// Why: a stop in the middle would leave a mix of two versions, so this step has no time limit.
 	_, err = c.git(context.WithoutCancel(ctx), "reset", "--quiet", "--hard", commit)
 	return err
 }
 
-// Why: Git leaves these files when it is killed, and then refuses every later fetch.
 func (c hookCheckout) removeGitLocks(tracked string, minAge time.Duration) {
 	for _, name := range []string{"index.lock", "shallow.lock", "HEAD.lock", tracked + ".lock"} {
 		if info, err := os.Stat(c.gitPath(name)); err == nil && time.Since(info.ModTime()) > minAge {
@@ -221,7 +216,6 @@ func (c hookCheckout) git(ctx context.Context, args ...string) (string, error) {
 	cmd.WaitDelay = fetchWaitDelay
 	cmd.Env = append(environmentWithoutRepository(), "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.CombinedOutput()
-	// Why: Git ended well when only a process that it left behind keeps the output open.
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
 	}
@@ -229,7 +223,6 @@ func (c hookCheckout) git(ctx context.Context, args ...string) (string, error) {
 }
 
 func environmentWithoutRepository() []string {
-	// Why: a Git hook sets these for the repository being pushed, so Git would fetch into that one.
 	repositoryVariables := []string{
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE",
 		"GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",

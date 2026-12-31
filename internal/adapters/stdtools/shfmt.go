@@ -85,7 +85,6 @@ func (p *ShfmtProvider) Run(ctx context.Context, matchedFiles []string, repoCtx 
 		FailRemediation: "Run 'shfmt -w' to format shell scripts according to .editorconfig.",
 		SkipOnExitZero:  true,
 		BuildArgs: func(batch []string) []string {
-			// No -i/-ci/-bn flags: any printer flag makes shfmt ignore the repo's .editorconfig.
 			return append([]string{"-d", "--"}, batch...)
 		},
 		ParseOutput: func(out commandOutput) ([]domain.Diagnostic, bool) {

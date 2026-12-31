@@ -58,12 +58,16 @@ func (f fakeSlugResolver) ResolveSlug(_ context.Context, _ string) (string, erro
 	return f.slug, nil
 }
 
+type subIssueLink struct{ parentNumber, childID int64 }
+
+type blockedByLink struct{ issueNumber, blockerID int64 }
+
 type fakeWorkItemStore struct {
 	nextNumber         int
 	nextID             int64
 	created            []domain.CreateIssueRequest
-	subIssueLinks      [][2]int64 // [parentNumber, childID]
-	blockedByLinks     [][2]int64 // [issueNumber, blockerID]
+	subIssueLinks      []subIssueLink
+	blockedByLinks     []blockedByLink
 	orgFields          []domain.OrgIssueField
 	fieldSets          map[int][]domain.IssueFieldValue
 	artifacts          map[int][]domain.IssueArtifactSpec
@@ -106,12 +110,12 @@ func (s *fakeWorkItemStore) GetIssue(_ context.Context, repo string, number int)
 }
 
 func (s *fakeWorkItemStore) LinkSubIssue(_ context.Context, _ string, parentNumber int, subIssueID int64) error {
-	s.subIssueLinks = append(s.subIssueLinks, [2]int64{int64(parentNumber), subIssueID})
+	s.subIssueLinks = append(s.subIssueLinks, subIssueLink{parentNumber: int64(parentNumber), childID: subIssueID})
 	return nil
 }
 
 func (s *fakeWorkItemStore) LinkBlockedBy(_ context.Context, _ string, issueNumber int, blockerIssueID int64) error {
-	s.blockedByLinks = append(s.blockedByLinks, [2]int64{int64(issueNumber), blockerIssueID})
+	s.blockedByLinks = append(s.blockedByLinks, blockedByLink{issueNumber: int64(issueNumber), blockerID: blockerIssueID})
 	return nil
 }
 
@@ -376,10 +380,10 @@ func assertCreatedIssue(t *testing.T, store *fakeWorkItemStore, artifactPath str
 	if len(store.created) != 1 || store.created[0].NativeType != "Task" {
 		t.Fatalf("unexpected created issues: %+v", store.created)
 	}
-	if len(store.subIssueLinks) != 1 || store.subIssueLinks[0] != [2]int64{12, 10001} {
+	if len(store.subIssueLinks) != 1 || store.subIssueLinks[0] != (subIssueLink{12, 10001}) {
 		t.Fatalf("unexpected subIssueLinks: %+v", store.subIssueLinks)
 	}
-	if len(store.blockedByLinks) != 2 || store.blockedByLinks[0] != [2]int64{101, 5000} || store.blockedByLinks[1] != [2]int64{101, 6000} {
+	if len(store.blockedByLinks) != 2 || store.blockedByLinks[0] != (blockedByLink{101, 5000}) || store.blockedByLinks[1] != (blockedByLink{101, 6000}) {
 		t.Fatalf("unexpected blockedByLinks: %+v", store.blockedByLinks)
 	}
 	if got := store.fieldSets[101]; len(got) != 1 || got[0].FieldID != 501 || got[0].Value != "High" || got[0].OptionID != 601 {
@@ -472,11 +476,11 @@ func TestIssueTreeTopologicalOrderAndExecution(t *testing.T) {
 	if rep.Items["epic-root"].Number != 101 || rep.Items["child-a"].Number != 102 || rep.Items["child-b"].Number != 103 {
 		t.Fatalf("unexpected Items map: %+v", rep.Items)
 	}
-	wantSubLinks := [][2]int64{{101, 10002}, {101, 10003}}
+	wantSubLinks := []subIssueLink{{101, 10002}, {101, 10003}}
 	if !reflect.DeepEqual(store.subIssueLinks, wantSubLinks) {
 		t.Fatalf("subIssueLinks = %v, want %v", store.subIssueLinks, wantSubLinks)
 	}
-	wantBlocked := [][2]int64{{103, 10002}, {103, 42000}}
+	wantBlocked := []blockedByLink{{103, 10002}, {103, 42000}}
 	if !reflect.DeepEqual(store.blockedByLinks, wantBlocked) {
 		t.Fatalf("blockedByLinks = %v, want %v", store.blockedByLinks, wantBlocked)
 	}

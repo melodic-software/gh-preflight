@@ -109,8 +109,6 @@ func (p *AstGrepProvider) Run(ctx context.Context, matchedFiles []string, repoCt
 	})
 }
 
-// findVerifiedBinary resolves an ast-grep binary and verifies `--version` identifies ast-grep,
-// avoiding unrelated system utilities such as Linux's shadow `/usr/bin/sg`.
 func (p *AstGrepProvider) findVerifiedBinary(ctx context.Context, env []string) (string, bool) {
 	for _, candidate := range p.candidateBinaries() {
 		bin, ok := lookupBinary(candidate)

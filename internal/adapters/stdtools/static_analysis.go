@@ -154,7 +154,6 @@ func (p *StaticAnalysisProvider) scan(ctx context.Context, repo domain.RepoConte
 }
 
 func readRepoFile(repoRoot, file string) ([]byte, error) {
-	// Why: DirFS errors name the relative path, so they never expose the checkout location.
 	return fs.ReadFile(os.DirFS(repoRoot), filepath.ToSlash(file))
 }
 
@@ -190,7 +189,6 @@ func compileExclusions(entries []domain.StaticAnalysisExclusion) scannerExclusio
 }
 
 func escapeBraces(glob string) string {
-	// Why: CI matches braces literally. CompileGlob has no backslash escape, but its one-item group "{{}" is a literal "{".
 	return strings.ReplaceAll(glob, "{", "{{}")
 }
 

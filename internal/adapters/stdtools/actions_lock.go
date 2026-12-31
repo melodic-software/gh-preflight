@@ -95,7 +95,6 @@ type actionsLockFinding struct {
 	Remediation string `json:"remediation"`
 }
 
-// Why: the offline mode cannot tell whether a commit in the lockfile is genuine.
 func actionsLockVerification(files []string) []string {
 	if slices.Contains(files, actionsLockRelPath) {
 		return []string{"--verify", "--no-onboard"}

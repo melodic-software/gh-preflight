@@ -104,7 +104,6 @@ func (p *EditorConfigProvider) Run(ctx context.Context, matchedFiles []string, r
 
 	options := []string{"-format", "gcc"}
 	if policy := resolveFallbackPolicy(repoCtx.RepoRoot, editorconfigConfigCandidates, p.PolicyPath); policy != "" {
-		// Why: editorconfig-checker does not reliably fail on a missing or directory -config path.
 		if diags := validatePolicyFile(EditorConfigCheckID, policy); len(diags) != 0 {
 			return diags, nil
 		}

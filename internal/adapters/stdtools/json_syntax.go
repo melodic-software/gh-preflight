@@ -81,7 +81,6 @@ type jsonFault struct {
 }
 
 func findJSONFault(content []byte) *jsonFault {
-	// Why: encoding/json accepts invalid UTF-8 inside strings.
 	if offset, found := firstInvalidUTF8(content); found {
 		return &jsonFault{offset: offset, message: fmt.Sprintf("invalid UTF-8 byte %#02x", content[offset])}
 	}

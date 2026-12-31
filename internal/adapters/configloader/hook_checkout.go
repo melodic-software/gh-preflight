@@ -17,7 +17,6 @@ const (
 )
 
 var (
-	// Why: this decides whose code runs, so an address that Git and a lenient parser could read differently must not match.
 	hostedRepositoryRegex = regexp.MustCompile(`^(?:https://|ssh://git@|git@)([a-z0-9.-]+)[/:]([a-z0-9._-]+/[a-z0-9._-]+?)(?:\.git)?/?$`)
 
 	originRegex      = regexp.MustCompile(`(?m)^\[remote "origin"\]([^\[]*)`)

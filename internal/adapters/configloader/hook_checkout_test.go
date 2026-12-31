@@ -126,6 +126,7 @@ func TestLoaderKeepsTheConfiguredManifest(t *testing.T) {
 		"another repository":        {"rules-main": rulesClone("other", "https://github.com/example/other")},
 		"a misleading user part":    {"rules-main": rulesClone("other", "https://evil.example?@github.com/example/rules")},
 		"a misleading fragment":     {"rules-main": rulesClone("other", "https://evil.example#@github.com/example/rules")},
+		"an address in a path":      {"rules-main": rulesClone("other", "https://evil.example/https://github.com/example/rules")},
 		"no host":                   {"rules-main": rulesClone("other", "file:///example/rules")},
 		"another ref":               {"rules-old": otherRef},
 		"checkout without the file": {"rules-main": {".git/config": rulesClone("", rulesURL)[".git/config"]}},
