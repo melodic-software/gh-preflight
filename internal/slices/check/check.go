@@ -26,7 +26,7 @@ Run change-scoped or full repository preflight checks in parallel.
 Flags:
   -C, --repo <dir>         Repository root directory (default: current directory)
   --changed                Scope checks to changed, staged, unstaged, and untracked files
-  --base <ref>             Base git ref for --changed diff (default: auto-detected origin/HEAD, main, or master; an error if there is none)
+  --base <ref>             Base git ref for --changed diff (default: auto-detected origin/HEAD, main, or master); origin/<ref> if the clone has only that; an error if there is no base
   --profile fast|full      Check profile tier (default: fast)
   --only <id1,id2>         Comma-separated allowlist of check IDs to run (an unknown ID is an error)
   --skip <id1,id2>         Comma-separated denylist of check IDs to skip
@@ -187,7 +187,7 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		return domain.RunSummary{}, err
 	}
 
-	return checkrunner.Execute(ctx, cfg, checkrunner.Options{
+	summary, err := checkrunner.Execute(ctx, cfg, checkrunner.Options{
 		ChangedOnly:        opts.ChangedOnly,
 		BaseRef:            opts.BaseRef,
 		Profile:            opts.Profile,
@@ -202,6 +202,10 @@ func Execute(ctx context.Context, opts Options, deps CommandDeps) (domain.RunSum
 		Detector:      deps.Detector,
 		BuildProvider: deps.BuildProvider,
 	})
+	if errors.Is(err, domain.ErrNoBase) {
+		err = fmt.Errorf("%w\nOr name a ref that exists in this clone with --base <ref>", err)
+	}
+	return summary, err
 }
 
 func resolveEnvBudgetMs() int64 {

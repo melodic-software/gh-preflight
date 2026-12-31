@@ -2,8 +2,11 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"io"
 )
+
+var ErrNoBase = errors.New("no base to compare with")
 
 type RepoContext struct {
 	RepoRoot           string
