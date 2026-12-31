@@ -157,31 +157,14 @@ func TestCheckWaitsWhileTheRulesAreSwitched(t *testing.T) {
 	}
 	fixture := newRulesFixture(t)
 	fixture.publish(t, "new")
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	switching := filepath.Join(bin, "switching")
-	script := fmt.Appendf(nil, "#!/bin/sh\nif [ \"$1\" = reset ]; then : >'%s'; sleep 1; fi\nexec '%s' \"$@\"\n", switching, realGit)
-	if err := os.WriteFile(filepath.Join(bin, "git"), script, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	switching := slowSwitch(t)
 
 	refreshed := make(chan error, 1)
 	go func() {
 		_, err := fixture.checkouts.Refresh(t.Context(), fixture.repo)
 		refreshed <- err
 	}()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(switching); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the refresh did not reach the switch to the new rules")
-		}
-	}
+	waitForFile(t, switching)
 	_, release := fixture.checkouts.Hold(t.Context(), fixture.repo)
 	defer release()
 	fixture.assertVersion(t, "new")
@@ -196,17 +179,7 @@ func TestRefreshFinishesASwitchThatItsContextEndsDuring(t *testing.T) {
 	}
 	fixture := newRulesFixture(t)
 	fixture.publish(t, "new")
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	switching := filepath.Join(bin, "switching")
-	script := fmt.Appendf(nil, "#!/bin/sh\nif [ \"$1\" = reset ]; then : >'%s'; sleep 1; fi\nexec '%s' \"$@\"\n", switching, realGit)
-	if err := os.WriteFile(filepath.Join(bin, "git"), script, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	switching := slowSwitch(t)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -252,6 +225,22 @@ func TestBackgroundRefreshRunsOutsideTheWorktree(t *testing.T) {
 	if dir := strings.TrimSpace(string(raw)); dir == worktree || strings.HasPrefix(dir, worktree+"/") {
 		t.Errorf("the background refresh runs in %s, which keeps Windows from deleting the worktree", dir)
 	}
+}
+
+func slowSwitch(t *testing.T) string {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	switching := filepath.Join(bin, "switching")
+	script := fmt.Appendf(nil, "#!/bin/sh\nif [ \"$1\" = reset ]; then : >'%s'; sleep 1; fi\nexec '%s' \"$@\"\n", switching, realGit)
+	if err := os.WriteFile(filepath.Join(bin, "git"), script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return switching
 }
 
 func waitForFile(t *testing.T, path string) {
