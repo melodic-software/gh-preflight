@@ -1,2 +1,10 @@
 pre-commit:
   exclude_tags: [golangci-lint]
+
+pre-push:
+  jobs:
+    - name: go-lint
+      glob: "**/*.go"
+      files: git diff --name-only --diff-filter=d origin/HEAD...HEAD
+      run: gh preflight check --changed --only static-analysis
+      fail_text: "Change the code at each file:line above as its message says, commit the change, then push again. The name in [brackets] is the linter, and https://golangci-lint.run/docs/linters/ explains it. Not a fix: a nolint comment without a true reason, an exclusion, or a disabled linter."
