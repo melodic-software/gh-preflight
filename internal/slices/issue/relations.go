@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -35,7 +36,7 @@ func parseRelatesTo(entries []string, repo string) ([]domain.IssueRef, error) {
 
 func hostOf(repo string) string {
 	host, _, _ := domain.NormalizeRepoSlug(repo)
-	return cmp.Or(host, defaultHost)
+	return cmp.Or(host, strings.ToLower(os.Getenv("GH_HOST")), defaultHost)
 }
 
 type relation struct {

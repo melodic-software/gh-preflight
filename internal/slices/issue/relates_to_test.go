@@ -150,6 +150,18 @@ func TestIssueCreateRefusesInvalidRelatesTo(t *testing.T) {
 	}
 }
 
+func TestRelatesToFollowsTheHostThatGhUses(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example")
+	sameHost, _, _ := createTask(t, &fakeGitHub{}, "--relates-to", "https://ghe.example/other/tool/issues/8", "--dry-run")
+	if sameHost != domain.ExitOK {
+		t.Errorf("issue on the host of gh: exit = %d, want %d", sameHost, domain.ExitOK)
+	}
+	otherHost, _, _ := createTask(t, &fakeGitHub{}, "--relates-to", "https://github.com/other/tool/issues/8", "--dry-run")
+	if otherHost != domain.ExitConfigError {
+		t.Errorf("issue on another host: exit = %d, want %d", otherHost, domain.ExitConfigError)
+	}
+}
+
 func TestIssueCreateHelpDescribesRelatesTo(t *testing.T) {
 	code, stdout, stderr := runIssueCLI(t.TempDir(), nil, "", "create", "--help")
 	requireExit(t, code, domain.ExitOK, stdout, stderr)
