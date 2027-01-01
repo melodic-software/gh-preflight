@@ -1,6 +1,7 @@
 package issue
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +27,8 @@ const (
 	RuleTitleForbiddenPrefix    = "title-forbidden-prefix"
 	RuleTitlePatternMismatch    = "title-pattern-mismatch"
 	RuleSectionMissing          = "section-missing"
-	RuleSectionEmpty            = "section-empty"
+	RuleSectionEmpty            = domain.RuleSectionEmpty
+	RuleLineEmpty               = domain.RuleLineEmpty
 	RuleDropdownInvalidOption   = "dropdown-invalid-option"
 	RuleFieldUnknown            = "field-unknown"
 	RuleFieldInvalidOption      = "field-invalid-option"
@@ -83,15 +85,7 @@ func resolveSections(contract *domain.IssueBodyContract) error {
 			if !ok {
 				return fmt.Errorf("type %q lists undefined section %q", name, id)
 			}
-			spec.Fields = append(spec.Fields, domain.IssueFieldSpec{
-				ID:          id,
-				Heading:     section.Heading,
-				Kind:        section.Kind,
-				Required:    section.RequiredFrom == domain.RequiredFromFiling,
-				Description: section.Description,
-				Placeholder: section.Placeholder,
-				Options:     section.Options,
-			})
+			spec.Fields = append(spec.Fields, newField(id, section))
 		}
 		spec.Sections = nil
 		contract.Types[name] = spec
@@ -100,11 +94,34 @@ func resolveSections(contract *domain.IssueBodyContract) error {
 	return nil
 }
 
+func newField(id string, section domain.IssueSectionSpec) domain.IssueFieldSpec {
+	lines := section.Lines
+	if section.Missing != "" {
+		lines = []domain.SectionLine{{Missing: section.Missing}}
+	}
+	return domain.IssueFieldSpec{
+		ID:          id,
+		Heading:     section.Heading,
+		Kind:        section.Kind,
+		Required:    section.RequiredFrom == domain.RequiredFromFiling,
+		Description: section.Description,
+		Placeholder: section.Placeholder,
+		Options:     section.Options,
+		Lines:       lines,
+	}
+}
+
 func checkSharedSections(sections map[string]domain.IssueSectionSpec) error {
 	for _, id := range slices.Sorted(maps.Keys(sections)) {
 		section := sections[id]
 		if strings.TrimSpace(section.Heading) == "" {
 			return fmt.Errorf("section %q has no heading", id)
+		}
+		if len(section.Lines) > 0 && section.Missing != "" {
+			return fmt.Errorf("section %q has both \"lines\" and \"missing\"; keep one", id)
+		}
+		if err := domain.CheckLabels(section.Lines, true); err != nil {
+			return fmt.Errorf("section %q: %w", id, err)
 		}
 		switch section.RequiredFrom {
 		case domain.RequiredFromFiling, domain.RequiredFromReady, domain.RequiredFromNever:
@@ -218,50 +235,104 @@ func ValidateIssue(
 		diags = append(diags, titleDiags...)
 	}
 
-	visible := markdown.Parse(body).Without(markdown.Comment)
-	headingLevels := contract.HeadingLevels
-	if len(headingLevels) == 0 {
-		headingLevels = []int{2, 3}
-	}
-	emptyAnswer := contract.EmptyAnswer
-	if strings.TrimSpace(emptyAnswer) == "" {
-		emptyAnswer = "_No response_"
-	}
-
+	check := newBodyCheck(canonicalType, body, contract)
 	for _, field := range typeSpec.Fields {
-		section, found := visible.Section(field.Heading, headingLevels...)
-		if diag, invalid := validateSection(field, canonicalType, visible.SectionText(section), found, emptyAnswer); invalid {
-			diags = append(diags, diag)
-		}
+		diags = append(diags, check.validate(field)...)
 	}
 
 	domain.SortDiagnostics(diags)
 	return diags, nil
 }
 
-func validateSection(field domain.IssueFieldSpec, issueType, content string, found bool, emptyAnswer string) (domain.Diagnostic, bool) {
-	diag := domain.Diagnostic{CheckID: CheckID, Severity: domain.SeverityError}
-	unanswered := !found || isBlankOrNoResponse(content, emptyAnswer)
-	switch {
-	case unanswered && !field.Required:
-		return domain.Diagnostic{}, false
-	case !found:
-		diag.Rule = RuleSectionMissing
-		diag.Message = fmt.Sprintf(`Missing required "## %s" section for issue type %q.`, field.Heading, issueType)
-		diag.Remediation = fmt.Sprintf(`Add a non-empty "## %s" section.`, field.Heading)
-	case unanswered:
-		diag.Rule = RuleSectionEmpty
-		diag.Message = fmt.Sprintf(`Required "## %s" section is empty for issue type %q.`, field.Heading, issueType)
-		diag.Remediation = fmt.Sprintf(`Populate "## %s" with concrete content (not %q).`, field.Heading, emptyAnswer)
-	case strings.EqualFold(field.Kind, "dropdown") && len(field.Options) > 0 && !containsExactOption(field.Options, content):
-		options := strings.Join(field.Options, ", ")
-		diag.Rule = RuleDropdownInvalidOption
-		diag.Message = fmt.Sprintf(`"## %s" value %q is not one of: %s.`, field.Heading, content, options)
-		diag.Remediation = fmt.Sprintf(`Set "## %s" to one of: %s.`, field.Heading, options)
-	default:
-		return domain.Diagnostic{}, false
+type bodyCheck struct {
+	issueType           string
+	document            *markdown.Document
+	visible             markdown.View
+	headingLevels       []int
+	emptyAnswer         string
+	refusesPlaceholders bool
+}
+
+func newBodyCheck(issueType, body string, contract domain.IssueBodyContract) bodyCheck {
+	document := markdown.Parse(body)
+	check := bodyCheck{
+		issueType:           issueType,
+		document:            document,
+		visible:             document.Without(markdown.Comment, markdown.FoldTag),
+		headingLevels:       contract.HeadingLevels,
+		emptyAnswer:         cmp.Or(strings.TrimSpace(contract.EmptyAnswer), "_No response_"),
+		refusesPlaceholders: hasSectionLines(contract),
 	}
-	return diag, true
+	if len(check.headingLevels) == 0 {
+		check.headingLevels = []int{2, 3}
+	}
+	return check
+}
+
+func (c bodyCheck) validate(field domain.IssueFieldSpec) []domain.Diagnostic {
+	section, found := c.visible.Section(field.Heading, c.headingLevels...)
+	if !found {
+		if field.Required {
+			return []domain.Diagnostic{missingSection(field, c.issueType)}
+		}
+		return nil
+	}
+	content := c.visible.SectionText(section)
+	if !field.Required && isNoResponse(content, c.emptyAnswer) {
+		return nil
+	}
+	unwritten := domain.ValidateSection(c.document, c.visible, section, domain.SectionRules{
+		CheckID:       CheckID,
+		Heading:       field.Heading,
+		MessageEnd:    fmt.Sprintf(" for issue type %q", c.issueType),
+		Optional:      !field.Required,
+		Lines:         field.Lines,
+		IsPlaceholder: c.isPlaceholder,
+	})
+	if len(unwritten) == 0 && !allowsOption(field, content) {
+		return []domain.Diagnostic{invalidDropdown(field, content)}
+	}
+	return unwritten
+}
+
+func (c bodyCheck) isPlaceholder(text string) bool {
+	return isNoResponse(text, c.emptyAnswer) || c.refusesPlaceholders && domain.IsPlaceholder(text)
+}
+
+func hasSectionLines(contract domain.IssueBodyContract) bool {
+	for _, spec := range contract.Types {
+		for _, field := range spec.Fields {
+			if len(field.Lines) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func missingSection(field domain.IssueFieldSpec, issueType string) domain.Diagnostic {
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        RuleSectionMissing,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf(`Missing required "## %s" section for issue type %q.`, field.Heading, issueType),
+		Remediation: fmt.Sprintf(`Add a non-empty "## %s" section.`, field.Heading),
+	}
+}
+
+func allowsOption(field domain.IssueFieldSpec, content string) bool {
+	return !strings.EqualFold(field.Kind, "dropdown") || len(field.Options) == 0 || slices.Contains(field.Options, content)
+}
+
+func invalidDropdown(field domain.IssueFieldSpec, content string) domain.Diagnostic {
+	options := strings.Join(field.Options, ", ")
+	return domain.Diagnostic{
+		CheckID:     CheckID,
+		Rule:        RuleDropdownInvalidOption,
+		Severity:    domain.SeverityError,
+		Message:     fmt.Sprintf(`"## %s" value %q is not one of: %s.`, field.Heading, content, options),
+		Remediation: fmt.Sprintf(`Set "## %s" to one of: %s.`, field.Heading, options),
+	}
 }
 
 func ValidateTitle(title string, policy *domain.IssueTitlePolicy) ([]domain.Diagnostic, error) {
@@ -465,24 +536,8 @@ type fieldKV struct {
 	Value string
 }
 
-func isBlankOrNoResponse(content string, emptyAnswer string) bool {
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" {
-		return true
-	}
-	if strings.EqualFold(trimmed, strings.TrimSpace(emptyAnswer)) {
-		return true
-	}
-	return noResponseRegex.MatchString(trimmed)
-}
-
-func containsExactOption(options []string, value string) bool {
-	for _, opt := range options {
-		if opt == value {
-			return true
-		}
-	}
-	return false
+func isNoResponse(content string, emptyAnswer string) bool {
+	return strings.EqualFold(content, emptyAnswer) || noResponseRegex.MatchString(content)
 }
 
 var errUnknownIssueType = errors.New("unknown issue type")

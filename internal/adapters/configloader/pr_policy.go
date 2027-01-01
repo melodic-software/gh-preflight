@@ -39,16 +39,17 @@ type prPolicyNegatedClosers struct {
 }
 
 type prPolicyBodySection struct {
-	BriefingMaxLines        *int                    `json:"briefingMaxLines,omitempty"`
-	RequiredSections        []string                `json:"requiredSections,omitempty"`
-	SectionGuidance         map[string]string       `json:"sectionGuidance,omitempty"`
-	SectionAliases          map[string][]string     `json:"sectionAliases,omitempty"`
-	OptionalSections        []string                `json:"optionalSections,omitempty"`
-	OptionalSectionGuidance map[string]string       `json:"optionalSectionGuidance,omitempty"`
-	ClosingKeywords         []string                `json:"closingKeywords,omitempty"`
-	NonClosingMarkers       []string                `json:"nonClosingMarkers,omitempty"`
-	NoIssueMarkers          []string                `json:"noIssueMarkers,omitempty"`
-	NegatedClosers          *prPolicyNegatedClosers `json:"negatedClosers,omitempty"`
+	BriefingMaxLines        *int                            `json:"briefingMaxLines,omitempty"`
+	RequiredSections        []string                        `json:"requiredSections,omitempty"`
+	SectionGuidance         map[string]string               `json:"sectionGuidance,omitempty"`
+	SectionAliases          map[string][]string             `json:"sectionAliases,omitempty"`
+	OptionalSections        []string                        `json:"optionalSections,omitempty"`
+	OptionalSectionGuidance map[string]string               `json:"optionalSectionGuidance,omitempty"`
+	SectionLines            map[string][]domain.SectionLine `json:"sectionLines,omitempty"`
+	ClosingKeywords         []string                        `json:"closingKeywords,omitempty"`
+	NonClosingMarkers       []string                        `json:"nonClosingMarkers,omitempty"`
+	NoIssueMarkers          []string                        `json:"noIssueMarkers,omitempty"`
+	NegatedClosers          *prPolicyNegatedClosers         `json:"negatedClosers,omitempty"`
 }
 
 func loadPRContractPolicy(policyPath string) (prContractPolicyFile, error) {
@@ -94,11 +95,11 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 	if kw := cleanStringSlice(policy.Body.ClosingKeywords); len(kw) > 0 {
 		contract.Body.ClosingKeywords = kw
 	}
-	if nc := cleanStringSlice(policy.Body.NonClosingMarkers); len(nc) > 0 {
-		contract.Body.NonClosingMarkers = nc
+	if policy.Body.NonClosingMarkers != nil {
+		contract.Body.NonClosingMarkers = cleanStringSlice(policy.Body.NonClosingMarkers)
 	}
-	if ni := cleanStringSlice(policy.Body.NoIssueMarkers); len(ni) > 0 {
-		contract.Body.NoIssueMarkers = ni
+	if policy.Body.NoIssueMarkers != nil {
+		contract.Body.NoIssueMarkers = cleanStringSlice(policy.Body.NoIssueMarkers)
 	}
 	applyNegatedClosers(&contract.Body.NegatedClosers, policy.Body.NegatedClosers)
 
@@ -107,7 +108,25 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 		return fmt.Errorf("PR contract policy %s: %w", source, err)
 	}
 	contract.Body.SectionAliases = aliases
+
+	lines, err := resolveSectionLines(policy.Body.SectionLines, contract.Body)
+	if err != nil {
+		return fmt.Errorf("PR contract policy %s: %w", source, err)
+	}
+	contract.Body.SectionLines = lines
 	return nil
+}
+
+func resolveSectionLines(raw map[string][]domain.SectionLine, body domain.BodyContract) (map[string][]domain.SectionLine, error) {
+	for _, section := range slices.Sorted(maps.Keys(raw)) {
+		if !domain.ContainsHeading(body.RequiredSections, section) && !domain.ContainsHeading(body.OptionalSections, section) {
+			return nil, fmt.Errorf("sectionLines key %q is not a declared section", section)
+		}
+		if err := domain.CheckLabels(raw[section], false); err != nil {
+			return nil, fmt.Errorf("sectionLines[%q]: %w", section, err)
+		}
+	}
+	return raw, nil
 }
 
 const (

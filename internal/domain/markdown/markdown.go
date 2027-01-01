@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"bytes"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,6 +19,12 @@ const (
 	IndentedCode
 	CodeSpanWithSpace
 	CodeSpanWithoutSpace
+	FoldTag
+)
+
+var (
+	foldTagPattern       = regexp.MustCompile(`(?i)^</?details[\s>]`)
+	foldedHeadingPattern = regexp.MustCompile(`(?i)<details[^>]*>\s*<summary>[^\n]*</summary>\s*$`)
 )
 
 type CodeBlock struct {
@@ -44,6 +51,7 @@ type heading struct {
 	level int
 	title span
 	line  span
+	fold  int
 }
 
 func Parse(markdown string) *Document {
@@ -73,12 +81,15 @@ func (d *Document) add(node ast.Node, ends codeEnds) {
 		}
 		d.addPart(kind, ends.spansWithTicks[n])
 	case *ast.RawHTML:
-		if isComment(n.Value.Bytes(d.source)) {
-			indices := n.Value.Indices()
-			d.addPart(Comment, span{indices[0].Start, indices[len(indices)-1].Stop})
+		indices := n.Value.Indices()
+		tag := span{indices[0].Start, indices[len(indices)-1].Stop}
+		if isComment(d.source[tag.start:tag.stop]) {
+			d.addPart(Comment, tag)
+		} else if foldTagPattern.Match(d.source[tag.start:tag.stop]) {
+			d.addPart(FoldTag, tag)
 		}
 	case *ast.HTMLBlock:
-		d.addCommentsOfUnparsedHTML(n.Value.Segments())
+		d.addTagsOfUnparsedHTML(n.Value.Segments())
 	case *ast.Heading:
 		d.addHeading(n)
 	}
@@ -114,7 +125,7 @@ func (d *Document) addCodeBlock(n *ast.CodeBlock, ends codeEnds) {
 	d.codeBlocks = append(d.codeBlocks, found)
 }
 
-func (d *Document) addCommentsOfUnparsedHTML(htmlBlock []text.Segment) {
+func (d *Document) addTagsOfUnparsedHTML(htmlBlock []text.Segment) {
 	reader := text.NewBlockReader(d.source, htmlBlock, text.IdentityDecoder)
 	tags, state := parser.NewRawHTMLParser(), parser.NewContext()
 	for {
@@ -151,7 +162,10 @@ func (d *Document) addHeading(n *ast.Heading) {
 	if n.HeadingKind != ast.HeadingKindATX || !startsItsLine {
 		return
 	}
-	found := heading{level: n.Level, line: line}
+	found := heading{level: n.Level, line: line, fold: line.start}
+	if opening := foldedHeadingPattern.FindIndex(d.source[:line.start]); opening != nil {
+		found.fold = opening[0]
+	}
 	if title := n.Source(); len(title) > 0 {
 		found.title = span{title[0].Start, title[0].Stop}
 	}
@@ -204,7 +218,7 @@ func (v View) Sections(levels ...int) []Section {
 		body := span{h.line.stop, len(v.document.source)}
 		for _, next := range headings[i+1:] {
 			if next.level <= h.level {
-				body.stop = next.line.start
+				body.stop = max(body.start, next.fold)
 				break
 			}
 		}
@@ -221,6 +235,56 @@ func (v View) Section(title string, levels ...int) (Section, bool) {
 		}
 	}
 	return Section{}, false
+}
+
+func (d *Document) SplitAtLabels(section Section, labels []string) []Section {
+	if len(labels) == 0 {
+		return []Section{section}
+	}
+	alternatives := make([]string, len(labels))
+	for i, label := range labels {
+		alternatives[i] = regexp.QuoteMeta(label)
+	}
+	pattern := regexp.MustCompile(`(?i)^[ \t]*(?:[-*+][ \t]+)?\*\*(` + strings.Join(alternatives, "|") + `)(?::\*\*|\*\*:)`)
+
+	parts := []Section{{body: section.body}}
+	for start := section.body.start; start < section.body.stop; start = d.lineAt(start).stop + 1 {
+		line := d.source[start:min(d.lineAt(start).stop, section.body.stop)]
+		label := pattern.FindSubmatchIndex(line)
+		if label == nil || d.hasPartAt(start) {
+			continue
+		}
+		parts[len(parts)-1].body.stop = min(parts[len(parts)-1].body.stop, start)
+		content := span{start + label[1], section.body.stop}
+		for _, next := range d.headings {
+			if next.line.start > start {
+				content.stop = min(content.stop, max(content.start, next.fold))
+				break
+			}
+		}
+		parts = append(parts, Section{Title: string(line[label[2]:label[3]]), body: content})
+	}
+	return parts
+}
+
+func (d *Document) hasPartAt(position int) bool {
+	return slices.ContainsFunc(d.parts, func(p part) bool {
+		return p.start <= position && position < p.stop
+	})
+}
+
+func (v View) WithoutLastLines(hide func(line string) bool) View {
+	shown := View{document: v.document, hidden: slices.Clone(v.hidden)}
+	for stop := len(v.document.source); stop > 0; {
+		line := span{1 + bytes.LastIndexByte(v.document.source[:stop], '\n'), stop}
+		if !hide(strings.TrimSpace(v.text(line))) {
+			break
+		}
+		shown.hidden = append(shown.hidden, line)
+		stop = line.start - 1
+	}
+	slices.SortFunc(shown.hidden, func(a, b span) int { return a.start - b.start })
+	return shown
 }
 
 func (v View) text(s span) string {

@@ -144,7 +144,35 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 
 The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Changes"]}`: a populated alias heading then satisfies its required section. Each key must be a section in the policy's `requiredSections`, and each alias must not repeat another alias or a declared section.
 
-It may also set `evidence`, which says where images, videos, reports and long logs belong:
+`body.sectionLines` says what a section holds, line by line:
+
+```json
+{
+  "body": {
+    "requiredSections": ["Summary", "Verification"],
+    "sectionLines": {
+      "Verification": [
+        { "description": "One proof for each acceptance criterion." },
+        { "label": "Not checked", "description": "What, and why.", "missing": "Nothing" }
+      ]
+    }
+  }
+}
+```
+
+- **Keys:** each key must be a section in the policy's `requiredSections` or `optionalSections`.
+- **`label`:** plain text. In the body, the line starts with it in bold, as in `**Not checked:**`. An entry without a label describes the text before the first label.
+- **`missing`:** the word to write when the fact is missing. It counts as content.
+
+The issue body contract (`issueBodyContract`) takes the same entries as `lines` of a section, where `label` is required. A section without `lines` may have `missing` itself.
+
+- **Empty text:** `pr`, `pr create` and `issue` refuse a section or a labeled line of the contract that is present without visible content, such as one that holds only a comment. The content of a line ends at the next label or heading.
+- **Placeholders:** when a contract or policy uses `lines`, `missing` or `sectionLines` anywhere, `N/A`, `n.a.` and `TBD` count as empty in all its sections, unless they are the word of `missing`.
+- **Scaffold:** with `sectionLines`, `pr scaffold` also prints the optional sections.
+
+When `nonClosingMarkers` and `noIssueMarkers` are both empty lists, a pull request needs no issue link, and the scaffold puts the closing keyword after the last section. An absent list keeps its default.
+
+The policy may also set `evidence`, which says where images, videos, reports and long logs belong:
 
 ```json
 {
