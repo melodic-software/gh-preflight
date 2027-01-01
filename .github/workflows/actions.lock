@@ -57,6 +57,6 @@ dependencies:
             - 'actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c'
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-7806545da5d98ef8133a134e5e43ab42a249340f'
+        commit: 'sha1-af335c416f5489a168830e24d2132750c12a6f99'
         owner_id: 58273638
         repo_id: 1277198087
