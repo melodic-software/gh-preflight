@@ -372,14 +372,12 @@ func buildTitlePattern(contract TitleContract) (*regexp.Regexp, error) {
 func validateSections(document *markdown.Document, visible markdown.View, contract BodyContract) []Diagnostic {
 	check := func(section markdown.Section, heading, aliasHint string, optional bool) []Diagnostic {
 		return ValidateSection(document, visible, section, SectionRules{
-			CheckID:    PRContractCheckID,
-			Heading:    heading,
-			MessageEnd: aliasHint,
-			Optional:   optional,
-			Lines:      contract.linesOf(heading),
-			IsPlaceholder: func(text string) bool {
-				return len(contract.SectionLines) > 0 && IsPlaceholder(text)
-			},
+			CheckID:       PRContractCheckID,
+			Heading:       heading,
+			MessageEnd:    aliasHint,
+			Optional:      optional,
+			Lines:         contract.linesOf(heading),
+			IsPlaceholder: contract.isPlaceholder,
 		})
 	}
 
@@ -388,7 +386,7 @@ func validateSections(document *markdown.Document, visible markdown.View, contra
 	for _, heading := range contract.RequiredSections {
 		aliases := acceptedAliases(heading, contract)
 		hint := aliasHint(aliases)
-		section, found := findSection(headings, visible, append([]string{heading}, aliases...))
+		section, found := contract.findSection(headings, visible, append([]string{heading}, aliases...))
 		if !found {
 			diags = append(diags, Diagnostic{
 				CheckID:     PRContractCheckID,
@@ -409,13 +407,17 @@ func validateSections(document *markdown.Document, visible markdown.View, contra
 	return diags
 }
 
-func findSection(headings, visible markdown.View, accepted []string) (first markdown.Section, found bool) {
+func (c BodyContract) isPlaceholder(text string) bool {
+	return len(c.SectionLines) > 0 && IsPlaceholder(text)
+}
+
+func (c BodyContract) findSection(headings, visible markdown.View, accepted []string) (first markdown.Section, found bool) {
 	for _, heading := range accepted {
 		section, ok := headings.Section(heading, pullRequestSectionLevel)
 		if !ok {
 			continue
 		}
-		if visible.SectionText(section) != "" {
+		if text := visible.SectionText(section); text != "" && !c.isPlaceholder(text) {
 			return section, true
 		}
 		if !found {

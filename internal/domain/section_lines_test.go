@@ -128,6 +128,25 @@ func TestPlaceholderIsNoContentOfASection(t *testing.T) {
 	}
 }
 
+func TestFilledAliasCountsBesideAPlaceholder(t *testing.T) {
+	contract := contractWithLines(domain.SectionLine{Description: "What is true."})
+	contract.SectionAliases = map[string][]string{"Facts": {"Findings"}}
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"alias is filled":             {"## Facts\n\nN/A\n\n## Findings\n\nIt works.\n", nil},
+		"alias holds a placeholder":   {"## Facts\n\n## Findings\n\nN/A\n", []string{domain.RuleSectionEmpty}},
+		"both hold only placeholders": {"## Facts\n\nN/A\n\n## Findings\n\nTBD\n", []string{domain.RuleSectionEmpty}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := rulesOf(t, tc.body, contract); !slices.Equal(got, tc.want) {
+				t.Errorf("rules = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestInstructionWithoutLabelNeedsContentBesideLabeledLines(t *testing.T) {
 	own := domain.SectionLine{Description: "Proof."}
 	labeled := domain.SectionLine{Label: "Not checked"}
