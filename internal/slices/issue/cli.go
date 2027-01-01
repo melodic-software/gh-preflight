@@ -553,6 +553,7 @@ func loadContracts(bodyOverride, fieldsOverride, targetDir string, deps CommandD
 	if err != nil {
 		return issueTarget{}, err
 	}
+	contract.RefusedWords = cfg.Contract.Body.RefusedWords
 	return issueTarget{
 		contract:     contract,
 		contractPath: bodyPath,

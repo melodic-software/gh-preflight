@@ -29,10 +29,10 @@ func runRoot(t *testing.T, workDir string, env map[string]string, args ...string
 		stdout:  &stdout,
 		stderr:  &stderr,
 		envLookup: func(key string) string {
-			if key == "XDG_CONFIG_HOME" {
-				return emptyConfigHome
+			if value, ok := env[key]; ok || key != "XDG_CONFIG_HOME" {
+				return value
 			}
-			return env[key]
+			return emptyConfigHome
 		},
 	})
 	return rootRun{code, stdout.String(), stderr.String()}

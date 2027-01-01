@@ -245,23 +245,23 @@ func ValidateIssue(
 }
 
 type bodyCheck struct {
-	issueType           string
-	document            *markdown.Document
-	visible             markdown.View
-	headingLevels       []int
-	emptyAnswer         string
-	refusesPlaceholders bool
+	issueType     string
+	document      *markdown.Document
+	visible       markdown.View
+	headingLevels []int
+	emptyAnswer   string
+	refusedWords  domain.RefusedWords
 }
 
 func newBodyCheck(issueType, body string, contract domain.IssueBodyContract) bodyCheck {
 	document := markdown.Parse(body)
 	check := bodyCheck{
-		issueType:           issueType,
-		document:            document,
-		visible:             document.Without(markdown.Comment, markdown.FoldTag),
-		headingLevels:       contract.HeadingLevels,
-		emptyAnswer:         cmp.Or(strings.TrimSpace(contract.EmptyAnswer), "_No response_"),
-		refusesPlaceholders: hasSectionLines(contract),
+		issueType:     issueType,
+		document:      document,
+		visible:       document.Without(markdown.Comment, markdown.FoldTag),
+		headingLevels: contract.HeadingLevels,
+		emptyAnswer:   cmp.Or(strings.TrimSpace(contract.EmptyAnswer), "_No response_"),
+		refusedWords:  contract.RefusedWords,
 	}
 	if len(check.headingLevels) == 0 {
 		check.headingLevels = []int{2, 3}
@@ -282,12 +282,12 @@ func (c bodyCheck) validate(field domain.IssueFieldSpec) []domain.Diagnostic {
 		return nil
 	}
 	unwritten := domain.ValidateSection(c.document, c.visible, section, domain.SectionRules{
-		CheckID:       CheckID,
-		Heading:       field.Heading,
-		MessageEnd:    fmt.Sprintf(" for issue type %q", c.issueType),
-		Optional:      !field.Required,
-		Lines:         field.Lines,
-		IsPlaceholder: c.isPlaceholder,
+		CheckID:    CheckID,
+		Heading:    field.Heading,
+		MessageEnd: fmt.Sprintf(" for issue type %q", c.issueType),
+		Optional:   !field.Required,
+		Lines:      field.Lines,
+		IsRefused:  c.isRefused,
 	})
 	if len(unwritten) == 0 && !allowsOption(field, content) {
 		return []domain.Diagnostic{invalidDropdown(field, content)}
@@ -295,19 +295,8 @@ func (c bodyCheck) validate(field domain.IssueFieldSpec) []domain.Diagnostic {
 	return unwritten
 }
 
-func (c bodyCheck) isPlaceholder(text string) bool {
-	return isNoResponse(text, c.emptyAnswer) || c.refusesPlaceholders && domain.IsPlaceholder(text)
-}
-
-func hasSectionLines(contract domain.IssueBodyContract) bool {
-	for _, spec := range contract.Types {
-		for _, field := range spec.Fields {
-			if len(field.Lines) > 0 {
-				return true
-			}
-		}
-	}
-	return false
+func (c bodyCheck) isRefused(text string) bool {
+	return isNoResponse(text, c.emptyAnswer) || c.refusedWords.Contains(text)
 }
 
 func missingSection(field domain.IssueFieldSpec, issueType string) domain.Diagnostic {

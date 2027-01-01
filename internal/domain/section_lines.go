@@ -3,7 +3,6 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/melodic-software/gh-preflight/internal/domain/markdown"
@@ -21,12 +20,12 @@ type SectionLine struct {
 }
 
 type SectionRules struct {
-	CheckID       string
-	Heading       string
-	MessageEnd    string
-	Optional      bool
-	Lines         []SectionLine
-	IsPlaceholder func(text string) bool
+	CheckID    string
+	Heading    string
+	MessageEnd string
+	Optional   bool
+	Lines      []SectionLine
+	IsRefused  func(text string) bool
 }
 
 func CheckLabels(lines []SectionLine, required bool) error {
@@ -45,10 +44,6 @@ func CheckLabels(lines []SectionLine, required bool) error {
 		seen = append(seen, line.Label)
 	}
 	return nil
-}
-
-func IsPlaceholder(text string) bool {
-	return slices.Contains([]string{"n/a", "n.a", "tbd"}, strings.ToLower(strings.Trim(text, "*_-. ")))
 }
 
 func ValidateSection(document *markdown.Document, visible markdown.View, section markdown.Section, rules SectionRules) []Diagnostic {
@@ -102,7 +97,7 @@ func (l SectionLine) missingWords() []string {
 }
 
 func (r SectionRules) isUnwritten(text string, missing []string) bool {
-	return !ContainsHeading(missing, text) && (text == "" || r.IsPlaceholder(text))
+	return !ContainsHeading(missing, text) && (text == "" || r.IsRefused(text))
 }
 
 func (r SectionRules) emptySection(text string, missing []string) Diagnostic {

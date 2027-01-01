@@ -14,6 +14,7 @@ func contractWithLines(lines ...domain.SectionLine) domain.BodyContract {
 	contract.SectionLines = map[string][]domain.SectionLine{"facts": lines}
 	contract.NonClosingMarkers = nil
 	contract.NoIssueMarkers = nil
+	contract.RefusedWords = domain.RefusedWords{"N/A", "n.a.", "TBD"}
 	return contract
 }
 
@@ -60,7 +61,7 @@ func TestLabeledLineNeedsVisibleContent(t *testing.T) {
 		"label only inside a comment":    {"Text.\n\n<!--\n**Commit:**\n-->\n", nil},
 		"label deleted":                  {"**Place:** here\n", nil},
 		"word of missing":                {"**Commit:** Unknown\n", nil},
-		"placeholder":                    {"**Commit:** n.a.\n", empty},
+		"refused word":                   {"**Commit:** n.a.\n", empty},
 		"other bold text is no label":    {"**Commit:**\n**Hash:** abc\n", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -100,11 +101,13 @@ func TestFindingSaysWhatToWrite(t *testing.T) {
 	}
 }
 
-func TestPlaceholderIsNoContentOfASection(t *testing.T) {
+func TestRefusedWordIsNoContentOfASection(t *testing.T) {
 	withLines := contractWithLines(domain.SectionLine{Missing: "Unknown"})
 	withoutLines := withLines
 	withoutLines.SectionLines = nil
-	placeholderIsMissingWord := contractWithLines(domain.SectionLine{Missing: "N/A"})
+	withoutWords := withLines
+	withoutWords.RefusedWords = nil
+	refusedIsMissingWord := contractWithLines(domain.SectionLine{Missing: "N/A"})
 	empty := []string{domain.RuleSectionEmpty}
 	for name, tc := range map[string]struct {
 		contract domain.BodyContract
@@ -117,8 +120,9 @@ func TestPlaceholderIsNoContentOfASection(t *testing.T) {
 		"TBD as a list item":            {withLines, "- TBD", empty},
 		"word of missing":               {withLines, "Unknown", nil},
 		"part of a sentence":            {withLines, "TBD by the owner", nil},
-		"N/A is the word of missing":    {placeholderIsMissingWord, "N/A", nil},
-		"N/A in a policy without lines": {withoutLines, "N/A", nil},
+		"N/A is the word of missing":    {refusedIsMissingWord, "N/A", nil},
+		"N/A in a policy without lines": {withoutLines, "N/A", empty},
+		"N/A without refused words":     {withoutWords, "N/A", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := rulesOf(t, "## Facts\n\n"+tc.text+"\n", tc.contract); !slices.Equal(got, tc.want) {
@@ -128,16 +132,16 @@ func TestPlaceholderIsNoContentOfASection(t *testing.T) {
 	}
 }
 
-func TestFilledAliasCountsBesideAPlaceholder(t *testing.T) {
+func TestFilledAliasCountsBesideARefusedWord(t *testing.T) {
 	contract := contractWithLines(domain.SectionLine{Description: "What is true."})
 	contract.SectionAliases = map[string][]string{"Facts": {"Findings"}}
 	for name, tc := range map[string]struct {
 		body string
 		want []string
 	}{
-		"alias is filled":             {"## Facts\n\nN/A\n\n## Findings\n\nIt works.\n", nil},
-		"alias holds a placeholder":   {"## Facts\n\n## Findings\n\nN/A\n", []string{domain.RuleSectionEmpty}},
-		"both hold only placeholders": {"## Facts\n\nN/A\n\n## Findings\n\nTBD\n", []string{domain.RuleSectionEmpty}},
+		"alias is filled":              {"## Facts\n\nN/A\n\n## Findings\n\nIt works.\n", nil},
+		"alias holds a refused word":   {"## Facts\n\n## Findings\n\nN/A\n", []string{domain.RuleSectionEmpty}},
+		"both hold only refused words": {"## Facts\n\nN/A\n\n## Findings\n\nTBD\n", []string{domain.RuleSectionEmpty}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := rulesOf(t, tc.body, contract); !slices.Equal(got, tc.want) {

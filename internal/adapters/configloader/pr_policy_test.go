@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,6 +165,23 @@ func TestEmptyMarkerListAllowsNoMarkerAndAbsentListKeepsTheDefault(t *testing.T)
 		}
 		if got := [2][]string{cfg.Contract.Body.NonClosingMarkers, cfg.Contract.Body.NoIssueMarkers}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: markers = %q, want %q", policy, got, want)
+		}
+	}
+}
+
+func TestLoaderReadsRefusedWordsFromTheTopLevelOfThePolicy(t *testing.T) {
+	for policy, want := range map[string]domain.RefusedWords{
+		`{"refusedWords":["Pending"," N/A "]}`:           {"Pending", "N/A"},
+		`{"refusedWords":["Pending"],"body":{}}`:         {"Pending"},
+		`{"body":{"refusedWords":["Pending"]}}`:          nil,
+		`{"body":{"requiredSections":["Verification"]}}`: nil,
+	} {
+		cfg, err := loadWithPRPolicy(t, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Contract.Body.RefusedWords; !slices.Equal(got, want) {
+			t.Errorf("%s: RefusedWords = %q, want %q", policy, got, want)
 		}
 	}
 }

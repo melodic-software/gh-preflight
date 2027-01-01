@@ -53,6 +53,8 @@ type IssueBodyContract struct {
 	TitlePolicy   *IssueTitlePolicy           `json:"titlePolicy,omitempty"`
 	Sections      map[string]IssueSectionSpec `json:"sections,omitempty"`
 	Types         map[string]IssueTypeSpec    `json:"types"`
+
+	RefusedWords RefusedWords `json:"-"`
 }
 
 type OrgIssueFieldOption struct {

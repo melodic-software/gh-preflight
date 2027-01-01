@@ -60,6 +60,7 @@ type BodyContract struct {
 	OptionalSections        []string                 `json:"optionalSections,omitempty"`
 	OptionalSectionGuidance map[string]string        `json:"optionalSectionGuidance,omitempty"`
 	SectionLines            map[string][]SectionLine `json:"sectionLines,omitempty"`
+	RefusedWords            RefusedWords             `json:"refusedWords,omitempty"`
 	BriefingMaxLines        int                      `json:"briefingMaxLines,omitempty"`
 	ClosingKeywords         []string                 `json:"closingKeywords"`
 	NonClosingMarkers       []string                 `json:"nonClosingMarkers"`
