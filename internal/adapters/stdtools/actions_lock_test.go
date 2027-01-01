@@ -53,6 +53,54 @@ func TestActionsLockReportsAnExtensionWithoutTheOfflineMode(t *testing.T) {
 	}
 }
 
+func TestActionsLockJudgesTheLockfileOnlyWithALogin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		script         string
+		wantUnverified string
+		wantFinding    string
+	}{
+		"no login": {
+			script:         "echo 'authentication token not found for host github.com' >&2\nexit 2\n",
+			wantUnverified: "capability-unavailable: authentication token not found for host github.com; the lock file was not judged",
+		},
+		"no login and a damaged lock": {
+			script:      "echo '.github/workflows/actions.lock: line 1: unmarshal errors:' >&2\nexit 2\n",
+			wantFinding: "gh actions-lock failed (exit 2): .github/workflows/actions.lock: line 1: unmarshal errors:",
+		},
+		"login and a stale lock": {
+			script:      "echo '{\"valid\":false,\"findings\":[{\"detail\":\"stale\"}]}'\nexit 1\n",
+			wantFinding: "stale",
+		},
+		"a report despite the message": {
+			script:      "echo 'authentication token not found for host github.com' >&2\necho '{\"valid\":false,\"findings\":[{\"detail\":\"stale\"}]}'\nexit 1\n",
+			wantFinding: "stale",
+		},
+		"login and a current lock": {
+			script: "echo '{\"valid\":true,\"findings\":[]}'\n",
+		},
+		"refused token": {
+			script:      "echo 'GitHub rejected the token in GH_TOKEN (401)' >&2\nexit 2\n",
+			wantFinding: "gh actions-lock failed (exit 2): GitHub rejected the token in GH_TOKEN (401)",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			diags, err := fakeGh(t, tc.script).Run(t.Context(), []string{".github/workflows/actions.lock"}, domain.RepoContext{RepoRoot: t.TempDir()})
+
+			var unavailable *domain.CapabilityUnavailableError
+			if errors.As(err, &unavailable) != (tc.wantUnverified != "") || (unavailable != nil && unavailable.Reason != tc.wantUnverified) {
+				t.Errorf("Run() error = %v; want %q", err, tc.wantUnverified)
+			}
+			var finding string
+			if len(diags) > 0 {
+				finding = diags[0].Message
+			}
+			if finding != tc.wantFinding || domain.HasBlockingDiagnostics(diags) != (tc.wantFinding != "") {
+				t.Errorf("Run() = %+v; want blocking finding %q", diags, tc.wantFinding)
+			}
+		})
+	}
+}
+
 func TestParseActionsLockOutputFillsWhatIsMissing(t *testing.T) {
 	const refresh = "Run `gh actions-lock --no-narrow --no-interactive` to refresh `.github/workflows/actions.lock`."
 	const lockfile = ".github/workflows/actions.lock"
