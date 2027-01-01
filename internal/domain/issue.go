@@ -113,6 +113,7 @@ type IssueCreateReport struct {
 	URL           string              `json:"url,omitempty"`
 	Parent        int                 `json:"parent,omitempty"`
 	BlockedBy     []int               `json:"blockedBy,omitempty"`
+	RelatesTo     []IssueRef          `json:"relatesTo,omitempty"`
 	Fields        []IssueFieldValue   `json:"fields,omitempty"`
 	Artifacts     []IssueArtifactSpec `json:"artifacts,omitempty"`
 	Diagnostics   []Diagnostic        `json:"diagnostics"`

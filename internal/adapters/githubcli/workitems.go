@@ -107,41 +107,26 @@ func (c *WorkItemClient) GetIssue(ctx context.Context, repoSlug string, number i
 }
 
 func (c *WorkItemClient) LinkSubIssue(ctx context.Context, repoSlug string, parentNumber int, subIssueID int64) error {
-	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
-	if !ok {
-		return invalidRepositoryError(repoSlug)
-	}
-	payload, err := json.Marshal(map[string]any{
-		"sub_issue_id": subIssueID,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal sub_issue payload: %w", err)
-	}
-	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/sub_issues", url.PathEscape(owner), url.PathEscape(repo), parentNumber)
-	args := appendHostnameFlag([]string{"api", "-X", "POST", endpoint, "--input", "-"}, host)
-	_, stderr, err := c.run(ctx, args, payload)
-	if err != nil {
-		return formatGHAPIError("link sub-issue", endpoint, stderr, err)
-	}
-	return nil
+	return c.link(ctx, repoSlug, fmt.Sprintf("%d/sub_issues", parentNumber), fmt.Sprintf("sub_issue_id=%d", subIssueID))
 }
 
 func (c *WorkItemClient) LinkBlockedBy(ctx context.Context, repoSlug string, issueNumber int, blockerIssueID int64) error {
+	return c.link(ctx, repoSlug, fmt.Sprintf("%d/dependencies/blocked_by", issueNumber), fmt.Sprintf("issue_id=%d", blockerIssueID))
+}
+
+func (c *WorkItemClient) LinkRelatesTo(ctx context.Context, repoSlug string, issueNumber int, relatedIssueID int64) error {
+	return c.link(ctx, repoSlug, fmt.Sprintf("%d/relates_to", issueNumber), fmt.Sprintf("issue_id=%d", relatedIssueID))
+}
+
+func (c *WorkItemClient) link(ctx context.Context, repoSlug, relationPath, field string) error {
 	host, owner, repo, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
 		return invalidRepositoryError(repoSlug)
 	}
-	payload, err := json.Marshal(map[string]any{
-		"issue_id": blockerIssueID,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal blocked_by payload: %w", err)
-	}
-	endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/dependencies/blocked_by", url.PathEscape(owner), url.PathEscape(repo), issueNumber)
-	args := appendHostnameFlag([]string{"api", "-X", "POST", endpoint, "--input", "-"}, host)
-	_, stderr, err := c.run(ctx, args, payload)
-	if err != nil {
-		return formatGHAPIError("link blocked-by dependency", endpoint, stderr, err)
+	endpoint := fmt.Sprintf("repos/%s/%s/issues/%s", url.PathEscape(owner), url.PathEscape(repo), relationPath)
+	args := appendHostnameFlag([]string{"api", "-X", "POST", endpoint, "-F", field}, host)
+	if _, stderr, err := c.run(ctx, args, nil); err != nil {
+		return fmt.Errorf("%w\n  To set it, run: gh %s", formatGHAPIError("add relation", endpoint, stderr, err), strings.Join(args, " "))
 	}
 	return nil
 }

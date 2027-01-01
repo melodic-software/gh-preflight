@@ -328,6 +328,9 @@ func (r *Renderer) RenderIssueCreate(w io.Writer, report domain.IssueCreateRepor
 		if len(report.BlockedBy) > 0 {
 			fmt.Fprintf(&b, "  blocked-by: %s\n", formatIssueNumbers(report.BlockedBy))
 		}
+		if len(report.RelatesTo) > 0 {
+			fmt.Fprintf(&b, "  relates-to: %s\n", formatIssueRefs(report.RelatesTo))
+		}
 		for _, f := range report.Fields {
 			fmt.Fprintf(&b, "  field: %s=%s\n", f.FieldName, f.Value)
 		}
@@ -462,6 +465,14 @@ func formatIssueNumbers(nums []int) string {
 	parts := make([]string, len(nums))
 	for i, n := range nums {
 		parts[i] = "#" + strconv.Itoa(n)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func formatIssueRefs(refs []domain.IssueRef) string {
+	parts := make([]string, len(refs))
+	for i, ref := range refs {
+		parts[i] = ref.String()
 	}
 	return strings.Join(parts, ", ")
 }

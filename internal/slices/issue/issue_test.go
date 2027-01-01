@@ -119,6 +119,10 @@ func (s *fakeWorkItemStore) LinkBlockedBy(_ context.Context, _ string, issueNumb
 	return nil
 }
 
+func (s *fakeWorkItemStore) LinkRelatesTo(context.Context, string, int, int64) error {
+	return nil
+}
+
 func (s *fakeWorkItemStore) ListOrgIssueFields(_ context.Context, host string, org string) ([]domain.OrgIssueField, error) {
 	s.lastOrgHost = host
 	s.lastOrgName = org

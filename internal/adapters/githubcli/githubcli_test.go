@@ -42,7 +42,7 @@ func TestWorkItemClientOperations(t *testing.T) {
 	if err := client.LinkSubIssue(ctx, "acme/widget", 10, 9001); err != nil {
 		t.Fatalf("LinkSubIssue error: %v", err)
 	}
-	assertPayloadContains(t, calls[1].stdin, `"sub_issue_id":9001`)
+	assertArgs(t, calls[1], "api -X POST repos/acme/widget/issues/10/sub_issues -F sub_issue_id=9001")
 
 	blocker, err := client.GetIssue(ctx, "acme/widget", 7)
 	if err != nil || blocker.ID != 7001 {
@@ -52,7 +52,7 @@ func TestWorkItemClientOperations(t *testing.T) {
 	if err := client.LinkBlockedBy(ctx, "acme/widget", 42, 7001); err != nil {
 		t.Fatalf("LinkBlockedBy error: %v", err)
 	}
-	assertPayloadContains(t, calls[3].stdin, `"issue_id":7001`)
+	assertArgs(t, calls[3], "api -X POST repos/acme/widget/issues/42/dependencies/blocked_by -F issue_id=7001")
 
 	fields, err := client.ListOrgIssueFields(ctx, "", "acme")
 	if err != nil {
@@ -76,6 +76,13 @@ func TestWorkItemClientOperations(t *testing.T) {
 	wantArtifactArgs := []string{"issue", "artifact", "create", "42", "--body-file", "/tmp/spec.md", "--name", "spec", "-R", "acme/widget"}
 	if !reflect.DeepEqual(calls[6].args, wantArtifactArgs) {
 		t.Fatalf("artifact args = %v, want %v", calls[6].args, wantArtifactArgs)
+	}
+}
+
+func assertArgs(t *testing.T, call recordedCall, want string) {
+	t.Helper()
+	if got := strings.Join(call.args, " "); got != want {
+		t.Fatalf("args = %q, want %q", got, want)
 	}
 }
 
@@ -209,6 +216,9 @@ func TestWorkItemAndRepositoryClientsPreserveExplicitHostname(t *testing.T) {
 	if err := client.LinkBlockedBy(ctx, repo, 42, 7001); err != nil {
 		t.Fatalf("LinkBlockedBy error: %v", err)
 	}
+	if err := client.LinkRelatesTo(ctx, repo, 42, 7001); err != nil {
+		t.Fatalf("LinkRelatesTo error: %v", err)
+	}
 	if _, err := client.ListOrgIssueFields(ctx, "ghe.example", "team"); err != nil {
 		t.Fatalf("ListOrgIssueFields error: %v", err)
 	}
@@ -219,15 +229,15 @@ func TestWorkItemAndRepositoryClientsPreserveExplicitHostname(t *testing.T) {
 		t.Fatalf("AttachArtifact error: %v", err)
 	}
 
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 8; i++ {
 		joined := strings.Join(calls[i], " ")
 		if !strings.Contains(joined, "--hostname ghe.example") {
 			t.Fatalf("call[%d] missing --hostname ghe.example: %v", i, calls[i])
 		}
 	}
-	artCall := strings.Join(calls[7], " ")
+	artCall := strings.Join(calls[8], " ")
 	if !strings.Contains(artCall, "-R ghe.example/team/project") {
-		t.Fatalf("AttachArtifact missing host-qualified -R: %v", calls[7])
+		t.Fatalf("AttachArtifact missing host-qualified -R: %v", calls[8])
 	}
 }
 

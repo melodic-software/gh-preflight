@@ -35,10 +35,16 @@ valid syntax: bash parses it and never runs it. A code line over 80 characters i
 Exit codes: 0 ok, 1 findings, 2 usage or configuration error, 3 unverified because bash is missing.
 `
 
-const createUsageText = `Usage: gh preflight issue create [-R owner/repo] [--contract <path>] [--fields-contract <path>] --type <type> --title <title> [--body <text> | --body-file <path|->] [--field Name=Value ...] [--parent <number>] [--blocked-by <n1,n2>] [--artifact <name=path> ...] [--dry-run] [--json]
+const createUsageText = `Usage: gh preflight issue create [-R owner/repo] [--contract <path>] [--fields-contract <path>] --type <type> --title <title> [--body <text> | --body-file <path|->] [--field Name=Value ...] [--parent <number>] [--blocked-by <n1,n2>] [--relates-to <number|url>,...] [--artifact <name=path> ...] [--dry-run] [--json]
 
 Validate an issue against the contract, then create it with native GitHub issue type,
 sub-issue parent link, blocked-by dependencies, org issue fields, and native artifacts.
+
+--relates-to sets GitHub's relation "Relates to" for each issue. Name an issue of the same repository
+by number and one of another repository by URL. Separate several with commas, or repeat the option.
+
+When the issue is created but something cannot be added to it, the command names what failed, shows
+how to set a relation, and exits with 2. Do not run it again: that creates a second issue.
 `
 
 type Renderer interface {
@@ -225,6 +231,7 @@ type createFlags struct {
 	parent    int
 	fields    cliflags.StringSlice
 	blockedBy cliflags.StringSlice
+	relatesTo cliflags.StringSlice
 	artifacts cliflags.StringSlice
 	labels    cliflags.StringSlice
 }
@@ -238,6 +245,7 @@ func bindCreateFlags(fs *flag.FlagSet) *createFlags {
 	fs.Var(&flags.fields, "field", "")
 	fs.IntVar(&flags.parent, "parent", 0, "")
 	fs.Var(&flags.blockedBy, "blocked-by", "")
+	fs.Var(&flags.relatesTo, "relates-to", "")
 	fs.Var(&flags.artifacts, "artifact", "")
 	fs.Var(&flags.labels, "label", "")
 	return &flags
@@ -250,6 +258,7 @@ type createRequest struct {
 	input     createInput
 	parent    int
 	blockedBy []int
+	relatesTo []string
 	labels    []string
 	asJSON    bool
 }
@@ -285,6 +294,7 @@ func (flags *createFlags) request(set map[string]bool, stdin io.Reader) (createR
 		input:     createInput{body, artifacts, fields},
 		parent:    flags.parent,
 		blockedBy: blockedBy,
+		relatesTo: flags.relatesTo,
 		labels:    flags.labels,
 	}, nil
 }
@@ -331,6 +341,10 @@ func createFromRequest(ctx context.Context, request createRequest, deps CommandD
 	if err != nil {
 		return 0, err
 	}
+	relatesTo, err := parseRelatesTo(request.relatesTo, target.repo)
+	if err != nil {
+		return 0, err
+	}
 	canonicalType, typeSpec, err := lookupIssueType(target.contract, request.issueType)
 	if err != nil {
 		return 0, err
@@ -360,6 +374,7 @@ func createFromRequest(ctx context.Context, request createRequest, deps CommandD
 
 	report.Parent = request.parent
 	report.BlockedBy = request.blockedBy
+	report.RelatesTo = relatesTo
 	report.Fields = fields
 	report.Artifacts = request.input.artifacts
 	if !request.target.dryRun {
@@ -471,6 +486,10 @@ func createIssue(ctx context.Context, report *domain.IssueCreateReport, resolved
 	if store == nil {
 		return errors.New("work item store is not configured")
 	}
+	relations, err := resolveRelations(ctx, report, store)
+	if err != nil {
+		return err
+	}
 	created, err := store.CreateIssue(ctx, domain.CreateIssueRequest{
 		Repo:       report.Repo,
 		Title:      report.Title,
@@ -481,42 +500,39 @@ func createIssue(ctx context.Context, report *domain.IssueCreateReport, resolved
 	if err != nil {
 		return err
 	}
-	if err := completeCreatedIssue(ctx, report, created, store); err != nil {
-		return fmt.Errorf("created #%d (%s) but failed %w", created.Number, created.URL, err)
+	if err := completeCreatedIssue(ctx, report, created, relations, store); err != nil {
+		return fmt.Errorf("created #%d (%s), but not everything was added to it. Do not create it again; add what is missing:\n%w", created.Number, created.URL, err)
 	}
 	report.Number, report.URL = created.Number, created.URL
 	return nil
 }
 
-func completeCreatedIssue(ctx context.Context, report *domain.IssueCreateReport, created domain.CreatedIssue, store domain.WorkItemStore) error {
+func completeCreatedIssue(ctx context.Context, report *domain.IssueCreateReport, created domain.CreatedIssue, relations []relation, store domain.WorkItemStore) error {
+	var failures []error
 	if report.Parent > 0 {
 		if err := store.LinkSubIssue(ctx, report.Repo, report.Parent, created.ID); err != nil {
-			return fmt.Errorf("linking parent #%d: %w", report.Parent, err)
+			failures = append(failures, fmt.Errorf("linking parent #%d: %w", report.Parent, err))
 		}
 	}
 
-	for _, blockerNum := range report.BlockedBy {
-		blocker, err := store.GetIssue(ctx, report.Repo, blockerNum)
-		if err != nil {
-			return fmt.Errorf("resolving blocker #%d: %w", blockerNum, err)
-		}
-		if err := store.LinkBlockedBy(ctx, report.Repo, created.Number, blocker.ID); err != nil {
-			return fmt.Errorf("linking blocked-by #%d: %w", blockerNum, err)
+	for _, relation := range relations {
+		if err := relation.add(ctx, report.Repo, created.Number, relation.issueID); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", relation.step, err))
 		}
 	}
 
 	if len(report.Fields) > 0 {
 		if err := store.SetIssueFieldValues(ctx, report.Repo, created.Number, report.Fields); err != nil {
-			return fmt.Errorf("setting issue fields: %w", err)
+			failures = append(failures, fmt.Errorf("setting issue fields: %w", err))
 		}
 	}
 
 	for _, art := range report.Artifacts {
 		if err := store.AttachArtifact(ctx, report.Repo, created.Number, art); err != nil {
-			return fmt.Errorf("attaching artifact %q: %w", art.Name, err)
+			failures = append(failures, fmt.Errorf("attaching artifact %q: %w", art.Name, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func loadContracts(bodyOverride, fieldsOverride, targetDir string, deps CommandDeps) (issueTarget, error) {
