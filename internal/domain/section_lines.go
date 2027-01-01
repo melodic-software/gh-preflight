@@ -52,18 +52,7 @@ func IsPlaceholder(text string) bool {
 }
 
 func ValidateSection(document *markdown.Document, visible markdown.View, section markdown.Section, rules SectionRules) []Diagnostic {
-	var labels, ownMissing []string
-	hasOwnText := len(rules.Lines) == 0
-	for _, line := range rules.Lines {
-		if line.Label != "" {
-			labels = append(labels, line.Label)
-			continue
-		}
-		hasOwnText = true
-		if line.Missing != "" {
-			ownMissing = append(ownMissing, line.Missing)
-		}
-	}
+	labels, ownMissing, hasOwnText := rules.splitLines()
 	if text := visible.SectionText(section); rules.isUnwritten(text, ownMissing) {
 		return []Diagnostic{rules.emptySection(text, ownMissing)}
 	}
@@ -76,19 +65,40 @@ func ValidateSection(document *markdown.Document, visible markdown.View, section
 		diags = append(diags, rules.emptySection(ownText, ownMissing))
 	}
 	for _, line := range rules.Lines {
-		var missing []string
-		if line.Missing != "" {
-			missing = []string{line.Missing}
-		}
-		for _, part := range parts[1:] {
-			text := visible.SectionText(part)
-			if strings.EqualFold(part.Title, line.Label) && rules.isUnwritten(text, missing) {
-				diags = append(diags, rules.emptyLine(line.Label, text, missing))
-				break
-			}
-		}
+		diags = append(diags, rules.validateLine(visible, parts[1:], line)...)
 	}
 	return diags
+}
+
+func (r SectionRules) splitLines() (labels, ownMissing []string, hasOwnText bool) {
+	hasOwnText = len(r.Lines) == 0
+	for _, line := range r.Lines {
+		if line.Label != "" {
+			labels = append(labels, line.Label)
+			continue
+		}
+		hasOwnText = true
+		ownMissing = append(ownMissing, line.missingWords()...)
+	}
+	return labels, ownMissing, hasOwnText
+}
+
+func (r SectionRules) validateLine(visible markdown.View, parts []markdown.Section, line SectionLine) []Diagnostic {
+	missing := line.missingWords()
+	for _, part := range parts {
+		text := visible.SectionText(part)
+		if strings.EqualFold(part.Title, line.Label) && r.isUnwritten(text, missing) {
+			return []Diagnostic{r.emptyLine(line.Label, text, missing)}
+		}
+	}
+	return nil
+}
+
+func (l SectionLine) missingWords() []string {
+	if l.Missing == "" {
+		return nil
+	}
+	return []string{l.Missing}
 }
 
 func (r SectionRules) isUnwritten(text string, missing []string) bool {
