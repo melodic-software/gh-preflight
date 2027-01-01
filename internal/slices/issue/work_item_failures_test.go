@@ -67,12 +67,12 @@ func TestIssueCreateNamesTheCreatedIssueAndTheStepThatFailed(t *testing.T) {
 	contractPath := writeContractFile(t, tmp, sampleIssueContractJSON)
 	artifactPath := filepath.Join(tmp, "design.md")
 	writeFile(t, artifactPath, "# Design\n")
-	created := "created #101 (https://github.com/acme/widget/issues/101) but failed "
+	created := "created #101 (https://github.com/acme/widget/issues/101), but not everything was added to it. Do not create it again; add what is missing:\n"
 
 	for call, want := range map[string]string{
 		"CreateIssue":         "gh-preflight issue create: store refused",
 		"LinkSubIssue":        created + "linking parent #12: store refused",
-		"GetIssue":            created + "resolving blocker #5: store refused",
+		"GetIssue":            "gh-preflight issue create: resolving blocker #5: store refused",
 		"LinkBlockedBy":       created + "linking blocked-by #5: store refused",
 		"SetIssueFieldValues": created + "setting issue fields: store refused",
 		"AttachArtifact":      created + `attaching artifact "design": store refused`,

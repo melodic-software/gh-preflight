@@ -81,6 +81,7 @@ type WorkItemStore interface {
 	GetIssue(ctx context.Context, repo string, number int) (CreatedIssue, error)
 	LinkSubIssue(ctx context.Context, repo string, parentNumber int, subIssueID int64) error
 	LinkBlockedBy(ctx context.Context, repo string, issueNumber int, blockerIssueID int64) error
+	LinkRelatesTo(ctx context.Context, repo string, issueNumber int, relatedIssueID int64) error
 	ListOrgIssueFields(ctx context.Context, host string, org string) ([]OrgIssueField, error)
 	SetIssueFieldValues(ctx context.Context, repo string, issueNumber int, values []IssueFieldValue) error
 	CheckArtifactSupport(ctx context.Context) error

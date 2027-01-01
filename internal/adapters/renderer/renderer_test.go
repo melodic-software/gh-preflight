@@ -272,6 +272,7 @@ func TestRenderIssueCommands(t *testing.T) {
 		Title:      "Add renderer tests",
 		Parent:     10,
 		BlockedBy:  []int{11, 12},
+		RelatesTo:  []domain.IssueRef{{Repo: "owner/repo", Number: 13}, {Repo: "other/repo", Number: 14}},
 		Fields:     []domain.IssueFieldValue{{FieldName: "Work status", Value: "ready"}},
 		Artifacts:  []domain.IssueArtifactSpec{{Name: "plan", Path: "docs/plan.md"}},
 	}
@@ -282,6 +283,7 @@ func TestRenderIssueCommands(t *testing.T) {
 		"gh-preflight issue create: dry-run ok (owner/repo, type=Task, nativeType=Task)",
 		"  parent: #10",
 		"  blocked-by: #11, #12",
+		"  relates-to: owner/repo#13, other/repo#14",
 		"  field: Work status=ready",
 		"  artifact: plan=docs/plan.md",
 	} {

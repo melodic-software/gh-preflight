@@ -57,6 +57,19 @@ Run `gh preflight describe` to list built-in and external checks and profiles (a
 
 Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`). Runs `check --changed --profile=fast` and PR contract validation before invoking `gh pr create`; a finding (exit `1`) or an unverified check (exit `3`) stops it, and so does a clone without a base to compare with (exit `2`). With `--base <branch>`, it compares with `origin/<branch>` when the clone has only that, and stops when the clone has neither; the target branch of the pull request stays `<branch>`. Adds `--scaffold` (prints the repository's contract-compliant PR body skeleton and exits `0` without creating a pull request; combine with `--editor` to open an editor pre-populated with it), `-C <dir>` / `--repo-dir <dir>`, `--trust-repo-providers`, safe stdin buffering for `-F -`, and remote contract loading (skipping local git diff checks) when `-R`/`--repo` targets a different repository than the current checkout.
 
+### `gh preflight issue create`
+
+Validates an issue against the issue body contract, then creates it with its type, labels, fields, relations, and artifacts. `--relates-to` sets GitHub's relation "Relates to", so the text needs no list of related issues:
+
+```bash
+gh preflight issue create --type task --title "Add the export" --body-file body.md \
+  --relates-to 12,https://github.com/acme/widget/issues/34
+```
+
+- **Values:** a number names an issue of the same repository, and a URL one of any repository on the same host. Separate several with commas, or repeat the option.
+- **Before creation:** the command looks up the issues of `--blocked-by` and `--relates-to` first. When one cannot be read, it creates nothing.
+- **After creation:** when a relation, a field, or an artifact fails, the command still tries the others. It names each failure, prints the `gh api` command that sets a failed relation, and exits with `2`. Do not run it again, because that creates a second issue.
+
 ## Configuration & External Providers (`preflight.provider.v1`)
 
 ### User Config (`~/.config/gh-preflight/config.json` or `$XDG_CONFIG_HOME/gh-preflight/config.json`)
