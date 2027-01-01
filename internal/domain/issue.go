@@ -15,6 +15,8 @@ type IssueFieldSpec struct {
 	Description string   `json:"description,omitempty"`
 	Placeholder string   `json:"placeholder,omitempty"`
 	Options     []string `json:"options,omitempty"`
+
+	Lines []SectionLine `json:"-"`
 }
 
 const (
@@ -24,12 +26,14 @@ const (
 )
 
 type IssueSectionSpec struct {
-	Heading      string   `json:"heading"`
-	Kind         string   `json:"kind,omitempty"`
-	RequiredFrom string   `json:"requiredFrom"`
-	Description  string   `json:"description,omitempty"`
-	Placeholder  string   `json:"placeholder,omitempty"`
-	Options      []string `json:"options,omitempty"`
+	Heading      string        `json:"heading"`
+	Kind         string        `json:"kind,omitempty"`
+	RequiredFrom string        `json:"requiredFrom"`
+	Description  string        `json:"description,omitempty"`
+	Placeholder  string        `json:"placeholder,omitempty"`
+	Options      []string      `json:"options,omitempty"`
+	Lines        []SectionLine `json:"lines,omitempty"`
+	Missing      string        `json:"missing,omitempty"`
 }
 
 type IssueTypeSpec struct {

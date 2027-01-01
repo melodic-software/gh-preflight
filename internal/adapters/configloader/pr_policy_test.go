@@ -123,3 +123,47 @@ func TestLoaderReadsWhereEvidenceBelongs(t *testing.T) {
 		t.Errorf("scaffold = %s, want the place of evidence in its section", scaffold)
 	}
 }
+
+func TestLoaderReadsSectionLines(t *testing.T) {
+	cfg, err := loadWithPRPolicyBody(t, `{"requiredSections":["Proof"],"optionalSections":["Later"],"sectionLines":{
+		"Proof":[{"description":"One per criterion."},{"label":"Not checked","description":"What and why.","missing":"Nothing"}],
+		"later":[{"missing":"None"}]
+	}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]domain.SectionLine{
+		"Proof": {{Description: "One per criterion."}, {Label: "Not checked", Description: "What and why.", Missing: "Nothing"}},
+		"later": {{Missing: "None"}},
+	}
+	if got := cfg.Contract.Body.SectionLines; !reflect.DeepEqual(got, want) {
+		t.Errorf("SectionLines = %+v, want %+v", got, want)
+	}
+
+	for lines, wantErr := range map[string]string{
+		`{"Other":[{"label":"Commit"}]}`:                    "not a declared section",
+		`{"Proof":[{"label":"Commit"},{"label":"Commit"}]}`: "is repeated",
+	} {
+		if _, err := loadWithPRPolicyBody(t, `{"requiredSections":["Proof"],"sectionLines":`+lines+`}`); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("%s: error = %v, want it to contain %q", lines, err, wantErr)
+		}
+	}
+}
+
+func TestEmptyMarkerListAllowsNoMarkerAndAbsentListKeepsTheDefault(t *testing.T) {
+	defaults := domain.DefaultPullRequestContract().Body
+	for policy, want := range map[string][2][]string{
+		`{}`:                       {defaults.NonClosingMarkers, defaults.NoIssueMarkers},
+		`{"nonClosingMarkers":[]}`: {{}, defaults.NoIssueMarkers},
+		`{"noIssueMarkers":[]}`:    {defaults.NonClosingMarkers, {}},
+		`{"nonClosingMarkers":[],"noIssueMarkers":[]}`: {{}, {}},
+	} {
+		cfg, err := loadWithPRPolicyBody(t, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := [2][]string{cfg.Contract.Body.NonClosingMarkers, cfg.Contract.Body.NoIssueMarkers}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: markers = %q, want %q", policy, got, want)
+		}
+	}
+}

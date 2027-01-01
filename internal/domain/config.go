@@ -54,19 +54,20 @@ type NegatedCloserContract struct {
 }
 
 type BodyContract struct {
-	RequiredSections        []string              `json:"requiredSections"`
-	SectionGuidance         map[string]string     `json:"sectionGuidance,omitempty"`
-	SectionAliases          map[string][]string   `json:"sectionAliases,omitempty"`
-	OptionalSections        []string              `json:"optionalSections,omitempty"`
-	OptionalSectionGuidance map[string]string     `json:"optionalSectionGuidance,omitempty"`
-	BriefingMaxLines        int                   `json:"briefingMaxLines,omitempty"`
-	ClosingKeywords         []string              `json:"closingKeywords"`
-	NonClosingMarkers       []string              `json:"nonClosingMarkers"`
-	NoIssueMarkers          []string              `json:"noIssueMarkers"`
-	NegatedClosers          NegatedCloserContract `json:"negatedClosers"`
-	IssueRefPattern         string                `json:"issueRefPattern,omitempty"`
-	LinkageMode             LinkMode              `json:"linkageMode"`
-	TemplateSource          string                `json:"templateSource"`
+	RequiredSections        []string                 `json:"requiredSections"`
+	SectionGuidance         map[string]string        `json:"sectionGuidance,omitempty"`
+	SectionAliases          map[string][]string      `json:"sectionAliases,omitempty"`
+	OptionalSections        []string                 `json:"optionalSections,omitempty"`
+	OptionalSectionGuidance map[string]string        `json:"optionalSectionGuidance,omitempty"`
+	SectionLines            map[string][]SectionLine `json:"sectionLines,omitempty"`
+	BriefingMaxLines        int                      `json:"briefingMaxLines,omitempty"`
+	ClosingKeywords         []string                 `json:"closingKeywords"`
+	NonClosingMarkers       []string                 `json:"nonClosingMarkers"`
+	NoIssueMarkers          []string                 `json:"noIssueMarkers"`
+	NegatedClosers          NegatedCloserContract    `json:"negatedClosers"`
+	IssueRefPattern         string                   `json:"issueRefPattern,omitempty"`
+	LinkageMode             LinkMode                 `json:"linkageMode"`
+	TemplateSource          string                   `json:"templateSource"`
 }
 
 type LifecycleContract struct {

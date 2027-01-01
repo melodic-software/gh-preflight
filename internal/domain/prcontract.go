@@ -15,7 +15,6 @@ const (
 	RuleTitleEmpty            = "title-empty"
 	RuleTitleNotConventional  = "title-not-conventional"
 	RuleSectionMissing        = "section-missing"
-	RuleSectionEmpty          = "section-empty"
 	RuleClosingKeywordMissing = "closing-keyword-missing"
 	RuleNegatedClosingKeyword = "negated-closing-keyword"
 	RuleDraftRefused          = "draft-refused"
@@ -120,7 +119,17 @@ func ValidatePRTitle(title string, contract TitleContract) ([]Diagnostic, error)
 
 func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
 	document := markdown.Parse(body)
-	diags := validateSections(document, contract)
+	visible := document.Without(markdown.Comment, markdown.FoldTag)
+	if contract.closesAtTheEnd() {
+		closingRe, err := buildClosingKeywordPattern(contract.ClosingKeywords, contract.issueRef())
+		if err != nil {
+			return nil, err
+		}
+		visible = visible.WithoutLastLines(func(line string) bool {
+			return strings.Trim(closingRe.ReplaceAllString(line, ""), " \t,.-*+") == ""
+		})
+	}
+	diags := validateSections(document, visible, contract)
 	if contract.LinkageMode == LinkModeOff {
 		return diags, nil
 	}
@@ -129,29 +138,60 @@ func ValidatePRBody(body string, contract BodyContract) ([]Diagnostic, error) {
 	if err != nil {
 		return nil, err
 	}
+	problem, fix := adviseOnNegation(contract.NonClosingMarkers)
 	for _, neg := range analysis.NegatedMatches {
 		diags = append(diags, Diagnostic{
 			CheckID:     PRContractCheckID,
 			Rule:        RuleNegatedClosingKeyword,
 			Severity:    SeverityError,
-			Message:     fmt.Sprintf(`Negated closing reference "%s" (trigger "%s"); use a non-closing marker (Refs: #N) instead.`, neg.Reference, neg.Trigger),
-			Remediation: "Replace the negated closing keyword with `Refs: #N` or `Relates to: #N`.",
+			Message:     fmt.Sprintf(`Negated closing reference "%s" (trigger "%s"); %s`, neg.Reference, neg.Trigger, problem),
+			Remediation: fix,
 		})
 	}
-	if !analysis.HasClosing && !analysis.HasNonClosing && !analysis.HasNoIssue {
+	if contract.requiresLinkage() && !analysis.HasClosing && !analysis.HasNonClosing && !analysis.HasNoIssue {
 		diags = append(diags, missingLinkage(contract))
 	}
 	return diags, nil
 }
 
-func missingLinkage(contract BodyContract) Diagnostic {
-	nonClosingHint := ""
-	if len(contract.NonClosingMarkers) > 0 {
-		nonClosingHint = fmt.Sprintf(" or non-closing marker (%s: #N)", strings.Join(contract.NonClosingMarkers, ": #N/"))
+func (c BodyContract) issueRef() string {
+	return cmp.Or(strings.TrimSpace(c.IssueRefPattern), defaultIssueRefPattern)
+}
+
+func (c BodyContract) requiresLinkage() bool {
+	return len(c.NonClosingMarkers) > 0 || len(c.NoIssueMarkers) > 0
+}
+
+func (c BodyContract) closesAtTheEnd() bool {
+	return c.LinkageMode != LinkModeOff && !c.requiresLinkage() && len(c.ClosingKeywords) > 0
+}
+
+func adviseOnNegation(nonClosingMarkers []string) (problem, fix string) {
+	if len(nonClosingMarkers) == 0 {
+		return "GitHub closes the issue anyway.", "Remove the closing keyword, or remove the negation if the pull request closes the issue."
 	}
-	escapeMarker := "No related issue"
+	forms := make([]string, 0, len(nonClosingMarkers))
+	for _, marker := range nonClosingMarkers {
+		forms = append(forms, fmt.Sprintf("`%s: #N`", marker))
+	}
+	return fmt.Sprintf("use a non-closing marker (%s: #N) instead.", nonClosingMarkers[0]),
+		fmt.Sprintf("Replace the negated closing keyword with %s.", joinAlternatives(forms))
+}
+
+func missingLinkage(contract BodyContract) Diagnostic {
+	message := fmt.Sprintf("Missing a native closing keyword (%s #N)", strings.Join(contract.ClosingKeywords, "/"))
+	var options []string
+	if len(contract.ClosingKeywords) > 0 {
+		options = append(options, fmt.Sprintf("a closing keyword (e.g. %s #123)", contract.ClosingKeywords[0]))
+	}
+	if len(contract.NonClosingMarkers) > 0 {
+		message += fmt.Sprintf(" or non-closing marker (%s: #N)", strings.Join(contract.NonClosingMarkers, ": #N/"))
+		options = append(options, fmt.Sprintf("a non-closing marker (e.g. %s: #123)", contract.NonClosingMarkers[0]))
+	}
+	message += "."
 	if len(contract.NoIssueMarkers) > 0 {
-		escapeMarker = contract.NoIssueMarkers[0]
+		message += fmt.Sprintf(` If this PR closes no GitHub issue, state "%s" in the body instead.`, contract.NoIssueMarkers[0])
+		options = append(options, fmt.Sprintf("%q", contract.NoIssueMarkers[0]))
 	}
 	severity := SeverityError
 	if contract.LinkageMode == LinkModeAdvisory {
@@ -161,13 +201,13 @@ func missingLinkage(contract BodyContract) Diagnostic {
 		CheckID:     PRContractCheckID,
 		Rule:        RuleClosingKeywordMissing,
 		Severity:    severity,
-		Message:     fmt.Sprintf(`Missing a native closing keyword (%s #N)%s. If this PR closes no GitHub issue, state "%s" in the body instead.`, strings.Join(contract.ClosingKeywords, "/"), nonClosingHint, escapeMarker),
-		Remediation: fmt.Sprintf(`Add a closing keyword (e.g. Closes #123), a non-closing marker (e.g. Refs: #123), or "%s".`, escapeMarker),
+		Message:     message,
+		Remediation: fmt.Sprintf("Add %s.", joinAlternatives(options)),
 	}
 }
 
 func AnalyzeRenderedBodyLinkage(rendered string, contract BodyContract) (LinkageAnalysis, error) {
-	issueRef := cmp.Or(strings.TrimSpace(contract.IssueRefPattern), defaultIssueRefPattern)
+	issueRef := contract.issueRef()
 	closingRe, err := buildClosingKeywordPattern(contract.ClosingKeywords, issueRef)
 	if err != nil {
 		return LinkageAnalysis{}, err
@@ -216,29 +256,56 @@ func (n normalizedNegation) triggerBefore(text string) string {
 }
 
 func ScaffoldPRBody(contract BodyContract) string {
-	var b strings.Builder
-
-	if contract.LinkageMode != LinkModeOff {
-		b.WriteString(formatLinkageHint(contract))
-		b.WriteString("\n")
-		if len(contract.RequiredSections) > 0 {
-			b.WriteByte('\n')
+	var parts []string
+	if contract.LinkageMode != LinkModeOff && !contract.closesAtTheEnd() {
+		parts = append(parts, formatLinkageHint(contract))
+	}
+	for _, section := range contract.RequiredSections {
+		parts = append(parts, contract.scaffoldSection(section, contract.SectionGuidance[section]))
+	}
+	if len(contract.SectionLines) > 0 {
+		for _, section := range contract.OptionalSections {
+			guidance := "Optional: delete this section if not used. " + contract.OptionalSectionGuidance[section]
+			parts = append(parts, contract.scaffoldSection(section, guidance))
 		}
 	}
+	if contract.closesAtTheEnd() {
+		parts = append(parts, fmt.Sprintf("<!-- Last line, only if this closes an issue: %s #N -->\n", contract.ClosingKeywords[0]))
+	}
+	return strings.Join(parts, "\n")
+}
 
-	for i, section := range contract.RequiredSections {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		fmt.Fprintf(&b, "## %s\n", section)
-		if guidance := strings.TrimSpace(contract.SectionGuidance[section]); guidance != "" {
-			b.WriteByte('\n')
-			writeGuidanceComment(&b, guidance)
-		}
+func (c BodyContract) scaffoldSection(section, guidance string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "## %s\n\n", section)
+	if guidance = strings.TrimSpace(guidance); guidance != "" {
+		writeGuidanceComment(&b, guidance)
 		b.WriteByte('\n')
 	}
-
+	for _, line := range c.linesOf(section) {
+		instruction := strings.Join(strings.Fields(line.Description), " ")
+		if line.Missing != "" {
+			instruction = strings.TrimSpace(fmt.Sprintf("%s If it is missing: %q.", instruction, line.Missing))
+		}
+		var shown []string
+		if line.Label != "" {
+			shown = append(shown, formatLabel(line.Label))
+		}
+		if instruction != "" {
+			shown = append(shown, "<!-- "+instruction+" -->")
+		}
+		fmt.Fprintf(&b, "%s\n\n", strings.Join(shown, " "))
+	}
 	return b.String()
+}
+
+func (c BodyContract) linesOf(section string) []SectionLine {
+	for name, lines := range c.SectionLines {
+		if strings.EqualFold(name, section) {
+			return lines
+		}
+	}
+	return nil
 }
 
 func formatLinkageHint(contract BodyContract) string {
@@ -252,10 +319,7 @@ func formatLinkageHint(contract BodyContract) string {
 	if len(contract.NoIssueMarkers) > 0 {
 		parts = append(parts, fmt.Sprintf("%q", contract.NoIssueMarkers[0]))
 	}
-	if len(parts) == 0 {
-		return "<!-- Link an issue on the first line. -->"
-	}
-	return fmt.Sprintf("<!-- First line: %s -->", strings.Join(parts, ", "))
+	return fmt.Sprintf("<!-- First line: %s -->\n", strings.Join(parts, ", "))
 }
 
 func writeGuidanceComment(b *strings.Builder, guidance string) {
@@ -305,57 +369,60 @@ func buildTitlePattern(contract TitleContract) (*regexp.Regexp, error) {
 	return compiled, nil
 }
 
-func validateSections(document *markdown.Document, contract BodyContract) []Diagnostic {
+func validateSections(document *markdown.Document, visible markdown.View, contract BodyContract) []Diagnostic {
+	check := func(section markdown.Section, heading, aliasHint string, optional bool) []Diagnostic {
+		return ValidateSection(document, visible, section, SectionRules{
+			CheckID:    PRContractCheckID,
+			Heading:    heading,
+			MessageEnd: aliasHint,
+			Optional:   optional,
+			Lines:      contract.linesOf(heading),
+			IsPlaceholder: func(text string) bool {
+				return len(contract.SectionLines) > 0 && IsPlaceholder(text)
+			},
+		})
+	}
+
 	var diags []Diagnostic
-	for _, section := range contract.RequiredSections {
-		aliases := acceptedAliases(section, contract)
-		found, populated := findSection(document, append([]string{section}, aliases...))
-		if populated {
-			continue
-		}
+	headings := withoutCode(document)
+	for _, heading := range contract.RequiredSections {
+		aliases := acceptedAliases(heading, contract)
 		hint := aliasHint(aliases)
+		section, found := findSection(headings, visible, append([]string{heading}, aliases...))
 		if !found {
 			diags = append(diags, Diagnostic{
 				CheckID:     PRContractCheckID,
 				Rule:        RuleSectionMissing,
 				Severity:    SeverityError,
-				Message:     fmt.Sprintf(`Missing a "## %s" section%s.`, section, hint),
-				Remediation: fmt.Sprintf(`Add a non-empty "## %s" section to the PR body%s.`, section, hint),
+				Message:     fmt.Sprintf(`Missing a "## %s" section%s.`, heading, hint),
+				Remediation: fmt.Sprintf(`Add a non-empty "## %s" section to the PR body%s.`, heading, hint),
 			})
-		} else {
-			diags = append(diags, Diagnostic{
-				CheckID:     PRContractCheckID,
-				Rule:        RuleSectionEmpty,
-				Severity:    SeverityError,
-				Message:     fmt.Sprintf(`The "## %s" section is empty%s.`, section, hint),
-				Remediation: fmt.Sprintf(`Fill in the "## %s" section before opening the PR%s.`, section, hint),
-			})
+			continue
 		}
+		diags = append(diags, check(section, heading, hint, false)...)
 	}
-	for _, section := range contract.OptionalSections {
-		content, found := extractSection(document, section)
-		if found && content == "" {
-			diags = append(diags, Diagnostic{
-				CheckID:     PRContractCheckID,
-				Rule:        RuleSectionEmpty,
-				Severity:    SeverityError,
-				Message:     fmt.Sprintf(`The "## %s" section is empty.`, section),
-				Remediation: fmt.Sprintf(`Either populate "## %s" or omit the optional section.`, section),
-			})
+	for _, heading := range contract.OptionalSections {
+		if section, found := headings.Section(heading, pullRequestSectionLevel); found {
+			diags = append(diags, check(section, heading, "", true)...)
 		}
 	}
 	return diags
 }
 
-func findSection(document *markdown.Document, headings []string) (found bool, populated bool) {
-	for _, heading := range headings {
-		content, ok := extractSection(document, heading)
-		if content != "" {
-			return true, true
+func findSection(headings, visible markdown.View, accepted []string) (first markdown.Section, found bool) {
+	for _, heading := range accepted {
+		section, ok := headings.Section(heading, pullRequestSectionLevel)
+		if !ok {
+			continue
 		}
-		found = found || ok
+		if visible.SectionText(section) != "" {
+			return section, true
+		}
+		if !found {
+			first, found = section, true
+		}
 	}
-	return found, false
+	return first, found
 }
 
 func acceptedAliases(section string, contract BodyContract) []string {
@@ -391,14 +458,6 @@ func aliasHint(aliases []string) string {
 		quoted = append(quoted, fmt.Sprintf(`"## %s"`, alias))
 	}
 	return fmt.Sprintf(" (accepted aliases: %s)", strings.Join(quoted, ", "))
-}
-
-func extractSection(document *markdown.Document, heading string) (string, bool) {
-	section, found := withoutCode(document).Section(heading, pullRequestSectionLevel)
-	if !found {
-		return "", false
-	}
-	return document.Without(markdown.Comment).SectionText(section), true
 }
 
 func buildClosingKeywordPattern(keywords []string, issueRef string) (*regexp.Regexp, error) {
