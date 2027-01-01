@@ -57,11 +57,6 @@ func normalizeRepoPath(host, s string) (string, string, bool) {
 	return host, owner + "/" + repo, true
 }
 
-func SplitOwnerRepo(raw string) (owner string, repo string, ok bool) {
-	_, owner, repo, ok = SplitHostOwnerRepo(raw)
-	return owner, repo, ok
-}
-
 func SplitHostOwnerRepo(raw string) (host string, owner string, repo string, ok bool) {
 	h, slug, valid := NormalizeRepoSlug(raw)
 	if !valid {

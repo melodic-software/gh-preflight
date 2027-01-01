@@ -70,9 +70,8 @@ func TestDescribeCLIJSONAndText(t *testing.T) {
 	}
 }
 
-func TestDescribeProjectsAutomationAndBindings(t *testing.T) {
+func TestDescribeProjectsAutomation(t *testing.T) {
 	repo := t.TempDir()
-	userDir := t.TempDir()
 	automation := `{
   "schemaVersion": 1,
   "workTracking": { "provider": "github-issues", "statusField": "Status" },
@@ -85,19 +84,9 @@ func TestDescribeProjectsAutomationAndBindings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "automation.json"), []byte(automation), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	userCfgPath := filepath.Join(userDir, "config.json")
-	userCfg := `{
-  "issueBodyContract": "issue-body.json",
-  "dispatchBindings": {
-    "audit": { "provider": "actions", "workflow": "audit.yml" }
-  }
-}`
-	if err := os.WriteFile(userCfgPath, []byte(userCfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	loader := &configloader.Loader{
-		UserConfigPath: userCfgPath,
+		UserConfigPath: filepath.Join(repo, "nonexistent-user.json"),
 		EnvLookup:      func(string) string { return "" },
 	}
 
@@ -126,9 +115,6 @@ func TestDescribeProjectsAutomationAndBindings(t *testing.T) {
 	if report.Automation.WorkAdmission == nil || *report.Automation.WorkAdmission.HighWater != 8 {
 		t.Fatalf("unexpected workAdmission: %+v", report.Automation.WorkAdmission)
 	}
-	if _, ok := report.DispatchBindings["audit"]; !ok {
-		t.Fatalf("expected dispatchBindings.audit in JSON report")
-	}
 
 	stdout.Reset()
 	code = describe.RunCLI([]string{"--repo", repo}, describe.CommandDeps{
@@ -142,7 +128,7 @@ func TestDescribeProjectsAutomationAndBindings(t *testing.T) {
 		t.Fatalf("describe text exit=%d stderr=%s", code, stderr.String())
 	}
 	text := stdout.String()
-	for _, want := range []string{"Automation", "workTracking: provider=github-issues, statusField=Status", "workAdmission: enabled=true, lowWater=2, highWater=8, bypassTags=hotfix", "code-worker: enabled (effects: read-only, branch-push)", "audit -> audit.yml"} {
+	for _, want := range []string{"Automation", "workTracking: provider=github-issues, statusField=Status", "workAdmission: enabled=true, lowWater=2, highWater=8, bypassTags=hotfix", "code-worker: enabled (effects: read-only, branch-push)"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("expected %q in text output:\n%s", want, text)
 		}

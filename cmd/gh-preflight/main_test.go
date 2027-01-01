@@ -45,14 +45,12 @@ func TestRootRouterCommands(t *testing.T) {
 		wantExit int
 		wantText string
 	}{
-		"help":          {[]string{"--help"}, domain.ExitOK, "gh preflight"},
-		"version":       {[]string{"--version"}, domain.ExitOK, "gh-preflight "},
-		"describe":      {[]string{"describe", "--repo", tmp, "--json"}, domain.ExitOK, `"schemaVersion": "gh-preflight.v1"`},
-		"pr":            {[]string{"pr", "--repo", tmp, "--title", "feat: demo", "--body", "Closes #1"}, domain.ExitOK, ""},
-		"unknown":       {[]string{"unknown-cmd"}, domain.ExitConfigError, ""},
-		"issue help":    {[]string{"issue", "--help"}, domain.ExitOK, "gh preflight issue"},
-		"dispatch help": {[]string{"dispatch", "--help"}, domain.ExitOK, "gh preflight dispatch"},
-		"peers help":    {[]string{"peers", "--help"}, domain.ExitOK, "gh preflight peers"},
+		"help":       {[]string{"--help"}, domain.ExitOK, "gh preflight"},
+		"version":    {[]string{"--version"}, domain.ExitOK, "gh-preflight "},
+		"describe":   {[]string{"describe", "--repo", tmp, "--json"}, domain.ExitOK, `"schemaVersion": "gh-preflight.v1"`},
+		"pr":         {[]string{"pr", "--repo", tmp, "--title", "feat: demo", "--body", "Closes #1"}, domain.ExitOK, ""},
+		"issue help": {[]string{"issue", "--help"}, domain.ExitOK, "gh preflight issue"},
+		"peers help": {[]string{"peers", "--help"}, domain.ExitOK, "gh preflight peers"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := runRoot(t, tmp, nil, tc.args...)
@@ -60,6 +58,14 @@ func TestRootRouterCommands(t *testing.T) {
 				t.Fatalf("got %+v, want exit code %d and %q", got, tc.wantExit, tc.wantText)
 			}
 		})
+	}
+}
+
+func TestUnknownCommandIsRefusedWithTheHelp(t *testing.T) {
+	got := runRoot(t, t.TempDir(), nil, "unknown-cmd", "--help")
+	want := rootRun{domain.ExitConfigError, "", "gh-preflight: unknown command \"unknown-cmd\"\n\n" + rootUsage}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
 

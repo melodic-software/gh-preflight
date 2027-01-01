@@ -11,7 +11,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/adapters/githubcli"
 )
 
-func TestDispatcherReadRepoDirectory(t *testing.T) {
+func TestRepositoryClientReadRepoDirectory(t *testing.T) {
 	const listing = `{"data":{"repository":{"object":{"entries":[{"name":"a.json","object":{"text":"{}"}},{"name":"nested","object":{}}]}}}}`
 	for name, tc := range map[string]struct {
 		directory      string
@@ -25,8 +25,8 @@ func TestDispatcherReadRepoDirectory(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var captured []string
-			d := &githubcli.Dispatcher{Runner: answeringRunner(&captured, tc.stdout, "", nil)}
-			got, err := d.ReadRepoDirectory(context.Background(), "ghe.example/acme/widget", tc.directory, "abc")
+			client := &githubcli.RepositoryClient{Runner: answeringRunner(&captured, tc.stdout, "", nil)}
+			got, err := client.ReadRepoDirectory(context.Background(), "ghe.example/acme/widget", tc.directory, "abc")
 			if err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got (%v, %v) want %v", got, err, tc.want)
 			}
@@ -39,14 +39,14 @@ func TestDispatcherReadRepoDirectory(t *testing.T) {
 	}
 }
 
-func TestDispatcherReadsFailWithTheirCause(t *testing.T) {
-	reads := map[string]func(d *githubcli.Dispatcher, repo string) error{
-		"directory": func(d *githubcli.Dispatcher, repo string) error {
-			_, err := d.ReadRepoDirectory(context.Background(), repo, "schemas", "abc")
+func TestRepositoryClientReadsFailWithTheirCause(t *testing.T) {
+	reads := map[string]func(client *githubcli.RepositoryClient, repo string) error{
+		"directory": func(client *githubcli.RepositoryClient, repo string) error {
+			_, err := client.ReadRepoDirectory(context.Background(), repo, "schemas", "abc")
 			return err
 		},
-		"shared variable": func(d *githubcli.Dispatcher, repo string) error {
-			_, err := d.ReadSharedVariable(context.Background(), repo, "build_budget")
+		"shared variable": func(client *githubcli.RepositoryClient, repo string) error {
+			_, err := client.ReadSharedVariable(context.Background(), repo, "build_budget")
 			return err
 		},
 	}
@@ -63,8 +63,8 @@ func TestDispatcherReadsFailWithTheirCause(t *testing.T) {
 	} {
 		for source, read := range reads {
 			t.Run(source+"/"+name, func(t *testing.T) {
-				d := &githubcli.Dispatcher{Runner: answeringRunner(new([]string), tc.stdout, tc.stderr, tc.runErr)}
-				if err := read(d, tc.repo); err == nil || !strings.Contains(err.Error(), tc.want) {
+				client := &githubcli.RepositoryClient{Runner: answeringRunner(new([]string), tc.stdout, tc.stderr, tc.runErr)}
+				if err := read(client, tc.repo); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("err=%v want %q", err, tc.want)
 				}
 			})

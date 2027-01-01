@@ -32,16 +32,6 @@ func (l *Loader) LoadRemote(ctx context.Context, repo string, ref string, reader
 	return cfg, nil
 }
 
-func LoadRemoteConfig(ctx context.Context, repo string, ref string, reader domain.RemoteFileReader) (domain.PreflightConfig, error) {
-	cfg := domain.PreflightConfig{
-		Contract: domain.DefaultPullRequestContract(),
-	}
-	if err := layerRemoteRepositoryConfig(ctx, repo, ref, reader, &cfg); err != nil {
-		return domain.PreflightConfig{}, err
-	}
-	return cfg, nil
-}
-
 func (l *Loader) LoadRemoteAutomation(ctx context.Context, repo string, reader domain.RemoteFileReader) (domain.AutomationConfig, error) {
 	raw, source, err := readRemoteAutomation(ctx, repo, "", reader)
 	if err != nil || source == "" {

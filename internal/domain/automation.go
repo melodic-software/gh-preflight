@@ -6,15 +6,8 @@ import (
 	"strings"
 )
 
-const (
-	EffectReadOnly         = "read-only"
-	EffectLabel            = "label"
-	effectBranchPush       = "branch-push"
-	effectPullRequestWrite = "pull-request-write"
-)
-
-func ChangeEffects() []string {
-	return []string{effectBranchPush, effectPullRequestWrite}
+func changeEffects() []string {
+	return []string{"branch-push", "pull-request-write"}
 }
 
 type StagePolicy struct {
@@ -65,7 +58,7 @@ func (c CapabilityPolicy) RefusesEffect(effect string) bool {
 
 func (c CapabilityPolicy) AllowsChanges() *bool {
 	isTurnedOff := c.Enabled != nil && !*c.Enabled
-	if isTurnedOff || slices.ContainsFunc(ChangeEffects(), c.RefusesEffect) {
+	if isTurnedOff || slices.ContainsFunc(changeEffects(), c.RefusesEffect) {
 		return new(bool)
 	}
 	if c.AllowedEffects == nil {
@@ -181,13 +174,4 @@ type AutomationConfig struct {
 	Discovery     *DiscoveryPolicy            `json:"discovery,omitempty"`
 	Stages        map[string]StagePolicy      `json:"stages,omitempty"`
 	Capabilities  map[string]CapabilityPolicy `json:"capabilities,omitempty"`
-}
-
-type DispatchBinding struct {
-	Provider      string            `json:"provider,omitempty"`
-	Workflow      string            `json:"workflow"`
-	Capability    string            `json:"capability,omitempty"`
-	Stage         string            `json:"stage,omitempty"`
-	DefaultInputs map[string]string `json:"defaultInputs,omitempty"`
-	InputMap      map[string]string `json:"inputMap,omitempty"`
 }

@@ -108,21 +108,19 @@ type automationFile struct {
 }
 
 type userConfigFile struct {
-	SchemaVersion           string                            `json:"schemaVersion,omitempty"`
-	TrustedRepos            []string                          `json:"trustedRepos,omitempty"`
-	Providers               []domain.ExternalProviderSpec     `json:"providers,omitempty"`
-	ProviderManifests       []string                          `json:"providerManifests,omitempty"`
-	WorkspaceProbeProviders []domain.WorkspaceProbeSpec       `json:"workspaceProbeProviders,omitempty"`
-	RelatedRepos            map[string][]string               `json:"relatedRepos,omitempty"`
-	PeerClaimLabel          string                            `json:"peerClaimLabel,omitempty"`
-	PRContractPolicy        string                            `json:"prContractPolicy,omitempty"`
-	CheckPolicies           map[string]string                 `json:"checkPolicies,omitempty"`
-	IssueBodyContract       string                            `json:"issueBodyContract,omitempty"`
-	IssueFieldsContract     string                            `json:"issueFieldsContract,omitempty"`
-	DispatchBindings        map[string]domain.DispatchBinding `json:"dispatchBindings,omitempty"`
-	WatchInterval           string                            `json:"watchInterval,omitempty"`
-	UsageAllowanceSignal    domain.UsageAllowanceSignal       `json:"usageAllowanceSignal"`
-	RunningServiceRules     *domain.RunningServiceRules       `json:"runningServiceRules,omitempty"`
+	SchemaVersion           string                        `json:"schemaVersion,omitempty"`
+	TrustedRepos            []string                      `json:"trustedRepos,omitempty"`
+	Providers               []domain.ExternalProviderSpec `json:"providers,omitempty"`
+	ProviderManifests       []string                      `json:"providerManifests,omitempty"`
+	WorkspaceProbeProviders []domain.WorkspaceProbeSpec   `json:"workspaceProbeProviders,omitempty"`
+	RelatedRepos            map[string][]string           `json:"relatedRepos,omitempty"`
+	PeerClaimLabel          string                        `json:"peerClaimLabel,omitempty"`
+	PRContractPolicy        string                        `json:"prContractPolicy,omitempty"`
+	CheckPolicies           map[string]string             `json:"checkPolicies,omitempty"`
+	IssueBodyContract       string                        `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract     string                        `json:"issueFieldsContract,omitempty"`
+	UsageAllowanceSignal    domain.UsageAllowanceSignal   `json:"usageAllowanceSignal"`
+	RunningServiceRules     *domain.RunningServiceRules   `json:"runningServiceRules,omitempty"`
 }
 
 type providerManifestFile struct {
@@ -143,8 +141,6 @@ type loadedEnvironment struct {
 	CheckPolicies           map[string]string
 	IssueBodyContract       string
 	IssueFieldsContract     string
-	DispatchBindings        map[string]domain.DispatchBinding
-	WatchInterval           string
 	RunningServiceRules     *domain.RunningServiceRules
 }
 
@@ -331,15 +327,6 @@ func mergeEnvironment(cfg *domain.PreflightConfig, envCfg loadedEnvironment) {
 	if envCfg.IssueFieldsContract != "" {
 		cfg.IssueFieldsContract = envCfg.IssueFieldsContract
 	}
-	if len(envCfg.DispatchBindings) > 0 {
-		if cfg.DispatchBindings == nil {
-			cfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(envCfg.DispatchBindings))
-		}
-		maps.Copy(cfg.DispatchBindings, envCfg.DispatchBindings)
-	}
-	if envCfg.WatchInterval != "" {
-		cfg.WatchInterval = envCfg.WatchInterval
-	}
 	cfg.RunningServiceRules = envCfg.RunningServiceRules
 }
 
@@ -405,15 +392,6 @@ func (l *Loader) readUserConfig(repoRoot string, envCfg *loadedEnvironment) erro
 	}
 	if trimmed := strings.TrimSpace(userCfg.IssueFieldsContract); trimmed != "" {
 		envCfg.IssueFieldsContract = resolveRelativePath(configDir, trimmed)
-	}
-	if len(userCfg.DispatchBindings) > 0 {
-		if envCfg.DispatchBindings == nil {
-			envCfg.DispatchBindings = make(map[string]domain.DispatchBinding, len(userCfg.DispatchBindings))
-		}
-		maps.Copy(envCfg.DispatchBindings, userCfg.DispatchBindings)
-	}
-	if trimmed := strings.TrimSpace(userCfg.WatchInterval); trimmed != "" {
-		envCfg.WatchInterval = trimmed
 	}
 	return envCfg.applyServiceRules(userCfg.RunningServiceRules, configPath)
 }

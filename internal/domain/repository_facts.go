@@ -13,6 +13,11 @@ type RepositoryFacts struct {
 	ChangesAllowed      *bool          `json:"changesAllowed"`
 }
 
+type RepositoryMetadata struct {
+	Visibility string
+	Private    bool
+}
+
 type RemoteAutomationReader interface {
 	LoadRemoteAutomation(ctx context.Context, repo string, reader RemoteFileReader) (AutomationConfig, error)
 }

@@ -9,12 +9,12 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/adapters/githubcli"
 )
 
-func TestDispatcherReadSharedVariable(t *testing.T) {
+func TestRepositoryClientReadSharedVariable(t *testing.T) {
 	const pages = `[{"variables":[{"name":"OTHER","value":"no"}]},{"variables":[{"name":"BUILD_BUDGET","value":"within-plan"}]}]`
 	var captured []string
-	d := &githubcli.Dispatcher{Runner: answeringRunner(&captured, pages, "", nil)}
+	client := &githubcli.RepositoryClient{Runner: answeringRunner(&captured, pages, "", nil)}
 
-	got, err := d.ReadSharedVariable(context.Background(), "ghe.example/acme/widget", "build_budget")
+	got, err := client.ReadSharedVariable(context.Background(), "ghe.example/acme/widget", "build_budget")
 	if err != nil || got != "within-plan" {
 		t.Fatalf("got (%q, %v) want within-plan from the second page", got, err)
 	}
@@ -23,7 +23,7 @@ func TestDispatcherReadSharedVariable(t *testing.T) {
 		t.Fatalf("args=%v want %v", captured, wantArgs)
 	}
 
-	if _, err := d.ReadSharedVariable(context.Background(), "ghe.example/acme/widget", "unknown"); err == nil || !strings.Contains(err.Error(), "not shared") {
+	if _, err := client.ReadSharedVariable(context.Background(), "ghe.example/acme/widget", "unknown"); err == nil || !strings.Contains(err.Error(), "not shared") {
 		t.Fatalf("err=%v want one that says not shared", err)
 	}
 }

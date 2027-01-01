@@ -78,9 +78,6 @@ func TestRenderDescribeTextAndJSON(t *testing.T) {
 		CheckPolicies:       map[string]string{"zizmor": "/policy/zizmor.yaml"},
 		IssueBodyContract:   "/policy/issue-body.json",
 		IssueFieldsContract: "/policy/issue-fields.json",
-		DispatchBindings: map[string]domain.DispatchBinding{
-			"audit": {Workflow: "on-ad-hoc-agent.yml", Provider: "actions"},
-		},
 		Providers: []domain.ProviderDescriptor{
 			{
 				ID:       "actionlint",
@@ -130,7 +127,6 @@ func TestRenderDescribeTextAndJSON(t *testing.T) {
 		"zizmor: /policy/zizmor.yaml",
 		"body: /policy/issue-body.json",
 		"fields: /policy/issue-fields.json",
-		"- audit -> on-ad-hoc-agent.yml (provider: actions)",
 		"- actionlint [profiles: fast,full]: Lints workflows",
 		"- ext-trusted [profiles: full, external/trusted]: Trusted ext",
 		"- ext-untrusted [profiles: full, external/UNTRUSTED]: Untrusted ext",
@@ -312,35 +308,10 @@ func TestRenderIssueCommands(t *testing.T) {
 	}
 }
 
-func TestRenderDispatchAndPeers(t *testing.T) {
+func TestRenderPeers(t *testing.T) {
 	r := renderer.New()
 
 	var buf bytes.Buffer
-	dispatchReport := domain.DispatchReport{
-		OK:           true,
-		DryRun:       true,
-		Workflow:     "on-ad-hoc-agent.yml",
-		Repo:         "owner/repo",
-		Ref:          "main",
-		Mode:         "readonly",
-		Inputs:       map[string]string{"b": "2", "a": "1"},
-		Watch:        true,
-		WatchTimeout: "15m",
-	}
-	if err := r.RenderDispatch(&buf, dispatchReport, false); err != nil {
-		t.Fatalf("RenderDispatch(dry-run) error: %v", err)
-	}
-	out := buf.String()
-	idxA := strings.Index(out, "  input a=1\n")
-	idxB := strings.Index(out, "  input b=2\n")
-	if idxA == -1 || idxB == -1 || idxA >= idxB {
-		t.Fatalf("expected deterministic sorted inputs in RenderDispatch:\n%s", out)
-	}
-	if !strings.Contains(out, "  watch: enabled (timeout=15m)") {
-		t.Fatalf("missing watch timeout in:\n%s", out)
-	}
-
-	buf.Reset()
 	peersReport := domain.PeersReport{
 		SummaryLine:         "Peer overlap: FOUND (1 open PR)",
 		ClaimLabel:          "session-owned",
@@ -376,40 +347,6 @@ func TestRenderDispatchAndPeers(t *testing.T) {
 		if !strings.Contains(peersOut, want) {
 			t.Errorf("RenderPeers missing %q in:\n%s", want, peersOut)
 		}
-	}
-}
-
-func TestRenderDispatchText(t *testing.T) {
-	for name, tc := range map[string]struct {
-		report domain.DispatchReport
-		want   string
-	}{
-		"dry run with an interval": {
-			domain.DispatchReport{OK: true, DryRun: true, Workflow: "worker.yml", Watch: true, WatchTimeout: "15m0s", WatchInterval: "1m30s"},
-			"gh-preflight dispatch: dry-run ok (workflow=worker.yml)\n  watch: enabled (timeout=15m0s, interval=1m30s)\n",
-		},
-		"completed run": {
-			domain.DispatchReport{OK: true, Workflow: "worker.yml", Repo: "o/one", Ref: "main", Mode: "readonly", Inputs: map[string]string{"empty": ""}, RunURL: "https://example.invalid/1", Watch: true, WatchStatus: "completed", WatchConclusion: "success", DurationMs: 5},
-			"gh-preflight dispatch: dispatched (workflow=worker.yml, repo=o/one, ref=main, mode=readonly)\n  input empty=\n  run: https://example.invalid/1\n  watch: status=completed, conclusion=success, duration=5ms\n",
-		},
-		"failed run": {
-			domain.DispatchReport{Workflow: "worker.yml", RunURL: "https://example.invalid/1", Watch: true, WatchStatus: "completed", WatchConclusion: "failure", Diagnostics: []domain.Diagnostic{{CheckID: "dispatch-preflight", Rule: "watch-run-failed", Severity: domain.SeverityError, Message: "failed"}}},
-			"gh-preflight dispatch: 1 finding(s)\n  run: https://example.invalid/1\n  watch: status=completed, conclusion=failure\n  [error] dispatch-preflight/watch-run-failed: failed\n",
-		},
-		"refused": {
-			domain.DispatchReport{Workflow: "worker.yml", Diagnostics: []domain.Diagnostic{{CheckID: "dispatch-preflight", Severity: domain.SeverityError, Message: "refused"}}},
-			"gh-preflight dispatch: 1 finding(s)\n  [error] dispatch-preflight: refused\n",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var buf bytes.Buffer
-			if err := renderer.New().RenderDispatch(&buf, tc.report, false); err != nil {
-				t.Fatal(err)
-			}
-			if got := buf.String(); got != tc.want {
-				t.Errorf("text:\n%s\nwant:\n%s", got, tc.want)
-			}
-		})
 	}
 }
 

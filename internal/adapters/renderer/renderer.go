@@ -32,9 +32,6 @@ func (r *Renderer) RenderDescribe(w io.Writer, report domain.DescribeReport, asJ
 		writeAutomationSummary(&b, report.Automation)
 	}
 	writePolicySources(&b, report)
-	writeSection(&b, "Dispatch bindings", sortedMapKeys(report.DispatchBindings), func(name string) string {
-		return dispatchBindingLine(name, report.DispatchBindings[name])
-	})
 	writeSection(&b, "Providers", report.Providers, providerLine)
 
 	_, err := io.WriteString(w, b.String())
@@ -55,14 +52,6 @@ func writeSection[T any](b *strings.Builder, title string, items []T, line func(
 	for _, item := range items {
 		fmt.Fprintf(b, "  - %s\n", line(item))
 	}
-}
-
-func dispatchBindingLine(name string, binding domain.DispatchBinding) string {
-	line := name + " -> " + binding.Workflow
-	if binding.Provider != "" {
-		line += fmt.Sprintf(" (provider: %s)", binding.Provider)
-	}
-	return line
 }
 
 func providerLine(p domain.ProviderDescriptor) string {
@@ -378,55 +367,6 @@ func (r *Renderer) RenderIssueTree(w io.Writer, report domain.IssueTreeReport, a
 	return err
 }
 
-func (r *Renderer) RenderDispatch(w io.Writer, report domain.DispatchReport, asJSON bool) error {
-	if asJSON {
-		return writeJSON(w, report)
-	}
-	var b strings.Builder
-	if report.OK {
-		writeDispatch(&b, report)
-	} else {
-		writeRefusedDispatch(&b, report)
-	}
-	_, err := io.WriteString(w, b.String())
-	return err
-}
-
-func writeRefusedDispatch(b *strings.Builder, report domain.DispatchReport) {
-	fmt.Fprintf(b, "gh-preflight dispatch: %d finding(s)\n", len(report.Diagnostics))
-	writeField(b, "  run", report.RunURL)
-	if report.Watch {
-		writeWatchResult(b, report)
-	}
-	writeDiagnostics(b, report.Diagnostics)
-}
-
-func writeDispatch(b *strings.Builder, report domain.DispatchReport) {
-	action := "dispatched"
-	if report.DryRun {
-		action = "dry-run ok"
-	}
-	fmt.Fprintf(b, "gh-preflight dispatch: %s (%s)\n", action, joinSettings(
-		setting{"workflow", report.Workflow},
-		setting{"repo", report.Repo},
-		setting{"ref", report.Ref},
-		setting{"mode", report.Mode},
-	))
-	for _, name := range sortedMapKeys(report.Inputs) {
-		fmt.Fprintf(b, "  input %s=%s\n", name, report.Inputs[name])
-	}
-	writeField(b, "  run", report.RunURL)
-	switch {
-	case report.Watch && report.DryRun:
-		fmt.Fprintf(b, "  watch: enabled (%s)\n", joinSettings(
-			setting{"timeout", report.WatchTimeout},
-			setting{"interval", report.WatchInterval},
-		))
-	case report.Watch:
-		writeWatchResult(b, report)
-	}
-}
-
 func (r *Renderer) RenderPeers(w io.Writer, report domain.PeersReport, asJSON bool) error {
 	if asJSON {
 		return writeJSON(w, report)
@@ -477,17 +417,6 @@ func worktreeLine(ws domain.WorkspaceEntry) string {
 		state += fmt.Sprintf(", error=%s", ws.Error)
 	}
 	return fmt.Sprintf("[%s] %s%s (%s)", ws.Host, ws.Path, tag, state)
-}
-
-func writeWatchResult(b *strings.Builder, report domain.DispatchReport) {
-	if report.WatchStatus == "" && report.WatchConclusion == "" {
-		return
-	}
-	fmt.Fprintf(b, "  watch: status=%s, conclusion=%s", report.WatchStatus, report.WatchConclusion)
-	if report.DurationMs > 0 {
-		fmt.Fprintf(b, ", duration=%dms", report.DurationMs)
-	}
-	b.WriteByte('\n')
 }
 
 func writeUnverified(b *strings.Builder, res domain.CheckResult) {
