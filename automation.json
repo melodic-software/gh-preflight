@@ -22,7 +22,7 @@
     "checks": { "enabled": true },
     "spec-verify": { "enabled": true, "mode": "enforcing" },
     "work-admission": { "enabled": true },
-    "pull-request-unblocking": { "enabled": true, "activeAuthorCooldownMinutes": 0 },
+    "pull-request-unblocking": { "enabled": true },
     "pull-request-merging": { "enabled": true }
   },
   "capabilities": {
