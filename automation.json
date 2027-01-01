@@ -11,8 +11,7 @@
     "provider": "oidc-token-broker"
   },
   "workTracking": {
-    "provider": "github-issues",
-    "statusField": "Work status"
+    "provider": "github-issues"
   },
   "checks": {
     "languages": ["go", "markdown", "yaml"],
@@ -24,7 +23,6 @@
   "stages": {
     "checks": { "enabled": true },
     "spec-verify": { "enabled": true, "mode": "enforcing" },
-    "work-admission": { "enabled": true },
     "pull-request-unblocking": { "enabled": true },
     "pull-request-merging": { "enabled": true }
   },
@@ -32,8 +30,6 @@
     "ad-hoc-agent": { "enabled": true }
   },
   "workAdmission": {
-    "enabled": true,
-    "lowWater": 1,
     "highWater": 2
   },
   "discovery": {
