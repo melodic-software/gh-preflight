@@ -167,10 +167,19 @@ The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Cha
 The issue body contract (`issueBodyContract`) takes the same entries as `lines` of a section, where `label` is required. A section without `lines` may have `missing` itself.
 
 - **Empty text:** `pr`, `pr create` and `issue` refuse a section or a labeled line of the contract that is present without visible content, such as one that holds only a comment. The content of a line ends at the next label or heading.
-- **Placeholders:** when a contract or policy uses `lines`, `missing` or `sectionLines` anywhere, `N/A`, `n.a.` and `TBD` count as empty in all its sections, unless they are the word of `missing`.
 - **Scaffold:** with `sectionLines`, `pr scaffold` also prints the optional sections.
 
 When `nonClosingMarkers` and `noIssueMarkers` are both empty lists, a pull request needs no issue link, and the scaffold puts the closing keyword after the last section. An absent list keeps its default.
+
+`refusedWords`, at the top level of the policy, lists the words that are no content:
+
+```json
+{ "refusedWords": ["N/A", "TBD"] }
+```
+
+- **Refusal:** `pr`, `pr create` and `issue` treat a section or a labeled line of the contract as empty when its whole content is one of these words. Upper and lower case, and Markdown emphasis, punctuation and symbols around the word, make no difference. A word inside a sentence is content, and so is the word of `missing`.
+- **Issues:** the list applies to them too. The issue body contract has no list of its own.
+- **No list:** without `refusedWords`, no word is refused.
 
 The policy may also set `evidence`, which says where images, videos, reports and long logs belong:
 

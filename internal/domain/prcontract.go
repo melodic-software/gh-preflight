@@ -372,12 +372,12 @@ func buildTitlePattern(contract TitleContract) (*regexp.Regexp, error) {
 func validateSections(document *markdown.Document, visible markdown.View, contract BodyContract) []Diagnostic {
 	check := func(section markdown.Section, heading, aliasHint string, optional bool) []Diagnostic {
 		return ValidateSection(document, visible, section, SectionRules{
-			CheckID:       PRContractCheckID,
-			Heading:       heading,
-			MessageEnd:    aliasHint,
-			Optional:      optional,
-			Lines:         contract.linesOf(heading),
-			IsPlaceholder: contract.isPlaceholder,
+			CheckID:    PRContractCheckID,
+			Heading:    heading,
+			MessageEnd: aliasHint,
+			Optional:   optional,
+			Lines:      contract.linesOf(heading),
+			IsRefused:  contract.RefusedWords.Contains,
 		})
 	}
 
@@ -407,17 +407,13 @@ func validateSections(document *markdown.Document, visible markdown.View, contra
 	return diags
 }
 
-func (c BodyContract) isPlaceholder(text string) bool {
-	return len(c.SectionLines) > 0 && IsPlaceholder(text)
-}
-
 func (c BodyContract) findSection(headings, visible markdown.View, accepted []string) (first markdown.Section, found bool) {
 	for _, heading := range accepted {
 		section, ok := headings.Section(heading, pullRequestSectionLevel)
 		if !ok {
 			continue
 		}
-		if text := visible.SectionText(section); text != "" && !c.isPlaceholder(text) {
+		if text := visible.SectionText(section); text != "" && !c.RefusedWords.Contains(text) {
 			return section, true
 		}
 		if !found {

@@ -16,6 +16,7 @@ type prContractPolicyFile struct {
 	Title         *prPolicyTitleSection `json:"title,omitempty"`
 	Body          *prPolicyBodySection  `json:"body,omitempty"`
 	Evidence      *evidencePolicy       `json:"evidence,omitempty"`
+	RefusedWords  []string              `json:"refusedWords,omitempty"`
 }
 
 type evidencePolicy struct {
@@ -68,6 +69,7 @@ func applyPRContractPolicy(contract *domain.PullRequestContract, policy prContra
 	if policy.Title != nil {
 		applyTitlePolicy(&contract.Title, policy.Title, source)
 	}
+	contract.Body.RefusedWords = cleanStringSlice(policy.RefusedWords)
 
 	if policy.Body == nil {
 		return nil

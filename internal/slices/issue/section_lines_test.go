@@ -75,23 +75,27 @@ func TestUntouchedTemplateNamesEachSectionAndLineOnce(t *testing.T) {
 	}
 }
 
-func TestStatesAndPlaceholdersInAnIssue(t *testing.T) {
+func TestStatesAndRefusedWordsInAnIssue(t *testing.T) {
 	withLines := mustLoad(t, contractWithLines)
 	withoutLines := mustLoad(t, `{
 	  "sections": { "goal": { "heading": "Goal", "requiredFrom": "filing" }, "cause": { "heading": "Cause", "requiredFrom": "never" } },
 	  "types": { "task": { "sections": ["goal", "cause"] } }
 	}`)
+	withoutWords := withLines
+	withLines.RefusedWords = domain.RefusedWords{"N/A", "TBD"}
+	withoutLines.RefusedWords = withLines.RefusedWords
 	for name, tc := range map[string]struct {
 		contract domain.IssueBodyContract
 		body     string
 		want     []string
 	}{
-		"words of missing":                     {withLines, "## Goal\n\nShip.\n\n## Origin\n\n**Commit:** Unknown\n\n## Cause\n\nNot known yet\n", nil},
-		"placeholder in a line":                {withLines, "## Goal\n\nShip.\n\n## Origin\n\n**Commit:** N/A\n", []string{issue.RuleLineEmpty}},
-		"placeholder in a plain section":       {withLines, "## Goal\n\nTBD\n", []string{issue.RuleSectionEmpty}},
-		"placeholder, contract without states": {withoutLines, "## Goal\n\nTBD\n", nil},
-		"skipped form field":                   {withoutLines, "## Goal\n\nShip.\n\n## Cause\n\n_No response_\n", nil},
-		"optional section without text":        {withoutLines, "## Goal\n\nShip.\n\n## Cause\n", []string{issue.RuleSectionEmpty}},
+		"words of missing":                      {withLines, "## Goal\n\nShip.\n\n## Origin\n\n**Commit:** Unknown\n\n## Cause\n\nNot known yet\n", nil},
+		"refused word in a line":                {withLines, "## Goal\n\nShip.\n\n## Origin\n\n**Commit:** N/A\n", []string{issue.RuleLineEmpty}},
+		"refused word in a plain section":       {withLines, "## Goal\n\nTBD\n", []string{issue.RuleSectionEmpty}},
+		"refused word, contract without states": {withoutLines, "## Goal\n\nTBD\n", []string{issue.RuleSectionEmpty}},
+		"no refused words":                      {withoutWords, "## Goal\n\nN/A\n\n## Origin\n\n**Commit:** N/A\n", nil},
+		"skipped form field":                    {withoutLines, "## Goal\n\nShip.\n\n## Cause\n\n_No response_\n", nil},
+		"optional section without text":         {withoutLines, "## Goal\n\nShip.\n\n## Cause\n", []string{issue.RuleSectionEmpty}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string
