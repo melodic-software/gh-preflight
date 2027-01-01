@@ -1,2 +1,12 @@
 pre-commit:
   exclude_tags: [golangci-lint]
+
+pre-push:
+  jobs:
+    - name: go-lint
+      glob: "**/*.go"
+      use_stdin: true
+      env:
+        STANDARDS_PRE_PUSH_PREFLIGHT_ONLY: static-analysis
+      run: sh "$(git rev-parse --git-path info/lefthook-remotes/standards-main)/.lefthook/pre-push/standards-pre-push-preflight.sh" {0}
+      fail_text: "Change the code at each file:line above as its message says, commit the change, then push again. The name in [brackets] is the linter, and https://golangci-lint.run/docs/linters/ explains it. Not a fix: a nolint comment without a true reason, an exclusion, or a disabled linter."
