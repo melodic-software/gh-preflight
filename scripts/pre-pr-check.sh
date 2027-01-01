@@ -52,7 +52,7 @@ run_suite_here() {
 }
 
 run_suite_in_cloud() {
-  local branch pushed
+  local branch pushed run_url run_id
   branch="$(git symbolic-ref --quiet --short HEAD)" || {
     echo "pre-pr-check: no branch is checked out; check out the branch to test" >&2
     return 1
@@ -62,7 +62,17 @@ run_suite_in_cloud() {
     echo "pre-pr-check: GitHub Actions tests the pushed commit; commit and push $branch, then run this again" >&2
     return 1
   fi
-  gh preflight dispatch --workflow pr-require-checks.yml --ref "$branch" --watch --watch-interval 10s
+  run_url="$(gh workflow run pr-require-checks.yml --ref "$branch")" || {
+    echo "pre-pr-check: GitHub Actions did not start pr-require-checks.yml on $branch" >&2
+    return 1
+  }
+  run_id="${run_url##*/actions/runs/}"
+  if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+    echo "pre-pr-check: gh workflow run printed no run URL, so the started run is unknown; update gh to 2.87.0 or later" >&2
+    return 1
+  fi
+  echo "pre-pr-check: waiting for $run_url" >&2
+  gh run watch "$run_id" --exit-status --interval 10
 }
 
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then

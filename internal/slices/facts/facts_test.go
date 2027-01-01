@@ -37,7 +37,7 @@ type fakeRepo struct {
 
 func (f *fakeRepo) GetRepositoryMetadata(context.Context, string) (domain.RepositoryMetadata, error) {
 	visibility := cmp.Or(f.visibility, publicVisibility)
-	return domain.RepositoryMetadata{ID: 1, Visibility: visibility, Private: visibility != publicVisibility}, f.metaErr
+	return domain.RepositoryMetadata{Visibility: visibility, Private: visibility != publicVisibility}, f.metaErr
 }
 
 func (f *fakeRepo) ReadSharedVariable(_ context.Context, _ string, name string) (string, error) {

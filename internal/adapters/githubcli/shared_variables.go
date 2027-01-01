@@ -16,14 +16,14 @@ type sharedVariablePage struct {
 	} `json:"variables"`
 }
 
-func (d *Dispatcher) ReadSharedVariable(ctx context.Context, repoSlug string, name string) (string, error) {
+func (c *RepositoryClient) ReadSharedVariable(ctx context.Context, repoSlug string, name string) (string, error) {
 	host, repoEndpoint, err := repositoryEndpoint(repoSlug)
 	if err != nil {
 		return "", err
 	}
 	endpoint := fmt.Sprintf("%s/actions/organization-variables?per_page=%d", repoEndpoint, maxSharedVariablesPerPage)
 	args := appendHostnameFlag([]string{"api", "--paginate", "--slurp", endpoint}, host)
-	stdout, stderr, err := d.run(ctx, args, nil)
+	stdout, stderr, err := c.run(ctx, args)
 	if err != nil {
 		return "", formatGHAPIError("read shared variables", endpoint, stderr, err)
 	}

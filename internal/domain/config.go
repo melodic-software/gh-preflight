@@ -127,39 +127,35 @@ const (
 )
 
 type PreflightConfig struct {
-	RepoRoot                string                     `json:"repoRoot"`
-	ConfigSources           []string                   `json:"configSources,omitempty"`
-	Contract                PullRequestContract        `json:"contract"`
-	Evidence                EvidenceContract           `json:"evidence,omitzero"`
-	Automation              AutomationConfig           `json:"automation,omitempty"`
-	ExternalProviders       []ExternalProviderSpec     `json:"externalProviders,omitempty"`
-	WorkspaceProbeProviders []WorkspaceProbeSpec       `json:"workspaceProbeProviders,omitempty"`
-	RelatedRepos            map[string][]string        `json:"relatedRepos,omitempty"`
-	PeerClaimLabel          string                     `json:"peerClaimLabel,omitempty"`
-	TrustedRepos            []string                   `json:"trustedRepos,omitempty"`
-	DefaultDisabled         []string                   `json:"defaultDisabled,omitempty"`
-	PRContractPolicy        string                     `json:"prContractPolicy,omitempty"`
-	CheckPolicies           map[string]string          `json:"checkPolicies,omitempty"`
-	IssueBodyContract       string                     `json:"issueBodyContract,omitempty"`
-	IssueFieldsContract     string                     `json:"issueFieldsContract,omitempty"`
-	DispatchBindings        map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
-	WatchInterval           string                     `json:"watchInterval,omitempty"`
-	RunningServiceRules     *RunningServiceRules       `json:"runningServiceRules,omitempty"`
+	RepoRoot                string                 `json:"repoRoot"`
+	ConfigSources           []string               `json:"configSources,omitempty"`
+	Contract                PullRequestContract    `json:"contract"`
+	Evidence                EvidenceContract       `json:"evidence,omitzero"`
+	Automation              AutomationConfig       `json:"automation,omitempty"`
+	ExternalProviders       []ExternalProviderSpec `json:"externalProviders,omitempty"`
+	WorkspaceProbeProviders []WorkspaceProbeSpec   `json:"workspaceProbeProviders,omitempty"`
+	RelatedRepos            map[string][]string    `json:"relatedRepos,omitempty"`
+	PeerClaimLabel          string                 `json:"peerClaimLabel,omitempty"`
+	TrustedRepos            []string               `json:"trustedRepos,omitempty"`
+	DefaultDisabled         []string               `json:"defaultDisabled,omitempty"`
+	PRContractPolicy        string                 `json:"prContractPolicy,omitempty"`
+	CheckPolicies           map[string]string      `json:"checkPolicies,omitempty"`
+	IssueBodyContract       string                 `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract     string                 `json:"issueFieldsContract,omitempty"`
+	RunningServiceRules     *RunningServiceRules   `json:"runningServiceRules,omitempty"`
 }
 
 type DescribeReport struct {
-	SchemaVersion       string                     `json:"schemaVersion"`
-	RepoRoot            string                     `json:"repoRoot"`
-	ConfigSources       []string                   `json:"configSources,omitempty"`
-	Contract            PullRequestContract        `json:"contract"`
-	Automation          *AutomationConfig          `json:"automation,omitempty"`
-	PRContractPolicy    string                     `json:"prContractPolicy,omitempty"`
-	CheckPolicies       map[string]string          `json:"checkPolicies,omitempty"`
-	IssueBodyContract   string                     `json:"issueBodyContract,omitempty"`
-	IssueFieldsContract string                     `json:"issueFieldsContract,omitempty"`
-	DispatchBindings    map[string]DispatchBinding `json:"dispatchBindings,omitempty"`
-	WatchInterval       string                     `json:"watchInterval,omitempty"`
-	Providers           []ProviderDescriptor       `json:"providers"`
+	SchemaVersion       string               `json:"schemaVersion"`
+	RepoRoot            string               `json:"repoRoot"`
+	ConfigSources       []string             `json:"configSources,omitempty"`
+	Contract            PullRequestContract  `json:"contract"`
+	Automation          *AutomationConfig    `json:"automation,omitempty"`
+	PRContractPolicy    string               `json:"prContractPolicy,omitempty"`
+	CheckPolicies       map[string]string    `json:"checkPolicies,omitempty"`
+	IssueBodyContract   string               `json:"issueBodyContract,omitempty"`
+	IssueFieldsContract string               `json:"issueFieldsContract,omitempty"`
+	Providers           []ProviderDescriptor `json:"providers"`
 }
 
 type PullRequestCheckReport struct {

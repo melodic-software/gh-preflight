@@ -18,7 +18,6 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/domain"
 	"github.com/melodic-software/gh-preflight/internal/slices/check"
 	"github.com/melodic-software/gh-preflight/internal/slices/describe"
-	"github.com/melodic-software/gh-preflight/internal/slices/dispatch"
 	"github.com/melodic-software/gh-preflight/internal/slices/facts"
 	"github.com/melodic-software/gh-preflight/internal/slices/issue"
 	"github.com/melodic-software/gh-preflight/internal/slices/peers"
@@ -30,7 +29,7 @@ var version = "dev"
 
 const rootUsage = `Usage: gh preflight [-C <path>] <command> [flags]
 
-Fast, vendor-agnostic repository, issue, workflow dispatch, and pull request preflight checks.
+Fast, vendor-agnostic repository, issue, and pull request preflight checks.
 
 Global Flags:
   -C <path>    Run as if gh preflight was started in <path> instead of the current directory
@@ -43,7 +42,6 @@ Commands:
   pr scaffold  Generate a contract-compliant PR body skeleton for the repository
   pr create    Run fast preflight + PR contract validation before 'gh pr create'
   issue        Validate and create contract-compliant issues and work-item trees
-  dispatch     Validate capability policies and workflow schemas before 'gh workflow run'
   peers        Inspect local worktrees, external workspace probes, and GitHub peer activity
   version      Print gh-preflight version
 
@@ -105,12 +103,12 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 	detector := gitdiff.NewGitChangeDetector()
 	gateway := githubcli.NewGateway()
 	workItems := githubcli.NewWorkItemClient()
-	dispatcher := githubcli.NewDispatcher()
+	repositories := githubcli.NewRepositoryClient()
 	peerClient := githubcli.NewPeerClient()
 	outRenderer := renderer.New()
 
 	buildProviders := func(cfg domain.PreflightConfig, repoCtx domain.RepoContext) []domain.CheckProvider {
-		return checkProviders(cfg, repoCtx, dispatcher)
+		return checkProviders(cfg, repoCtx, repositories)
 	}
 
 	switch args[0] {
@@ -132,11 +130,11 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 		})
 	case "facts":
 		return facts.RunCLI(ctx, args[1:], facts.CommandDeps{
-			Metadata:   dispatcher,
+			Metadata:   repositories,
 			Automation: loader,
-			Files:      dispatcher,
+			Files:      repositories,
 			Signal:     loader,
-			Variables:  dispatcher,
+			Variables:  repositories,
 			Stdout:     env.stdout,
 			Stderr:     env.stderr,
 		})
@@ -159,7 +157,7 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 				Describer:          loader,
 				Rules:              hookCheckouts,
 				RemoteDescriber:    loader,
-				RemoteReader:       dispatcher,
+				RemoteReader:       repositories,
 				SlugResolver:       detector,
 				Detector:           detector,
 				BuildProvider:      buildProviders,
@@ -203,18 +201,6 @@ func routeCommand(ctx context.Context, args []string, env cliEnv) int {
 			Stdout:       env.stdout,
 			Stderr:       env.stderr,
 			WorkDir:      env.workDir,
-		})
-	case "dispatch":
-		return dispatch.RunCLI(ctx, args[1:], dispatch.CommandDeps{
-			Describer:       loader,
-			RemoteDescriber: loader,
-			SlugResolver:    detector,
-			Dispatcher:      dispatcher,
-			Renderer:        outRenderer,
-			Stdin:           env.stdin,
-			Stdout:          env.stdout,
-			Stderr:          env.stderr,
-			WorkDir:         env.workDir,
 		})
 	case "peers":
 		return peers.RunCLI(ctx, args[1:], peers.CommandDeps{
@@ -272,7 +258,7 @@ func buildWorkspaceProbes(cfg domain.PreflightConfig, repoCtx domain.RepoContext
 	return probes
 }
 
-func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, dispatcher domain.RemoteDirectoryReader) []domain.CheckProvider {
+func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, directories domain.RemoteDirectoryReader) []domain.CheckProvider {
 	providers := []domain.CheckProvider{
 		gitdiff.NewLineEndingsProvider(),
 		stdtools.NewActionsLockProvider(),
@@ -291,7 +277,7 @@ func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, disp
 		stdtools.NewEditorConfigProvider(cfg.CheckPolicies[stdtools.EditorConfigCheckID]),
 	}
 	if cfg.RunningServiceRules != nil {
-		providers = append(providers, servicerules.New(*cfg.RunningServiceRules, dispatcher, repoCtx))
+		providers = append(providers, servicerules.New(*cfg.RunningServiceRules, directories, repoCtx))
 	}
 	for _, spec := range cfg.ExternalProviders {
 		providers = append(providers, externalprovider.New(spec, repoCtx))

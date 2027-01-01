@@ -245,17 +245,7 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	userConfigPath := filepath.Join(userDir, "config.json")
 	userConfig := `{
   "issueBodyContract": "contracts/issue-body.json",
-  "issueFieldsContract": "contracts/issue-fields.json",
-  "watchInterval": "45s",
-  "dispatchBindings": {
-    "audit": {
-      "provider": "actions",
-      "workflow": "run-audit.yml",
-      "capability": "code-agent",
-      "defaultInputs": { "capability": "audit" },
-      "inputMap": { "instructions": "prompt" }
-    }
-  }
+  "issueFieldsContract": "contracts/issue-fields.json"
 }`
 	if err := os.WriteFile(userConfigPath, []byte(userConfig), 0o600); err != nil {
 		t.Fatal(err)
@@ -276,13 +266,6 @@ func TestLoaderParsesAutomationReadinessAndUserConfigExtensions(t *testing.T) {
 	wantFieldsContract := filepath.Join(userDir, "contracts", "issue-fields.json")
 	if cfg.IssueBodyContract != wantBodyContract || cfg.IssueFieldsContract != wantFieldsContract {
 		t.Fatalf("contracts = (%q, %q), want (%q, %q)", cfg.IssueBodyContract, cfg.IssueFieldsContract, wantBodyContract, wantFieldsContract)
-	}
-	binding, ok := cfg.DispatchBindings["audit"]
-	if !ok || binding.Workflow != "run-audit.yml" || binding.InputMap["instructions"] != "prompt" {
-		t.Fatalf("unexpected DispatchBindings: %+v", cfg.DispatchBindings)
-	}
-	if cfg.WatchInterval != "45s" {
-		t.Fatalf("WatchInterval = %q, want 45s", cfg.WatchInterval)
 	}
 }
 

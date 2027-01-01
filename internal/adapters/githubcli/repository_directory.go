@@ -33,7 +33,7 @@ type directoryFilesResponse struct {
 	} `json:"data"`
 }
 
-func (d *Dispatcher) ReadRepoDirectory(ctx context.Context, repoSlug string, directory string, ref string) (map[string]string, error) {
+func (c *RepositoryClient) ReadRepoDirectory(ctx context.Context, repoSlug string, directory string, ref string) (map[string]string, error) {
 	host, owner, name, ok := domain.SplitHostOwnerRepo(repoSlug)
 	if !ok {
 		return nil, invalidRepositoryError(repoSlug)
@@ -46,7 +46,7 @@ func (d *Dispatcher) ReadRepoDirectory(ctx context.Context, repoSlug string, dir
 		"-f", "name=" + name,
 		"-f", "expression=" + expression,
 	}, host)
-	stdout, stderr, err := d.run(ctx, args, nil)
+	stdout, stderr, err := c.run(ctx, args)
 	if err != nil {
 		return nil, formatGHAPIError("read remote directory", expression, stderr, err)
 	}

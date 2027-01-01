@@ -87,19 +87,8 @@ type WorkItemStore interface {
 	AttachArtifact(ctx context.Context, repo string, issueNumber int, artifact IssueArtifactSpec) error
 }
 
-type RunWatcher interface {
-	WatchRun(ctx context.Context, req WatchRunRequest) (WatchRunResult, error)
-}
-
 type RepositoryMetadataReader interface {
 	GetRepositoryMetadata(ctx context.Context, repo string) (RepositoryMetadata, error)
-}
-
-type CapabilityDispatcher interface {
-	RemoteFileReader
-	RepositoryMetadataReader
-	RunWatcher
-	DispatchWorkflow(ctx context.Context, req WorkflowDispatchRequest) (WorkflowDispatchResult, error)
 }
 
 type DiagnosticRenderer interface {

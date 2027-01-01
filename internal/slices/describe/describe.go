@@ -110,8 +110,6 @@ func RunCLI(args []string, deps CommandDeps) int {
 		CheckPolicies:       cfg.CheckPolicies,
 		IssueBodyContract:   cfg.IssueBodyContract,
 		IssueFieldsContract: cfg.IssueFieldsContract,
-		DispatchBindings:    cfg.DispatchBindings,
-		WatchInterval:       cfg.WatchInterval,
 		Providers:           descriptors,
 	}
 	if cfg.Automation.Present {

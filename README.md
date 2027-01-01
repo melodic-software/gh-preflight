@@ -1,6 +1,6 @@
 # gh-preflight
 
-Fast, vendor-agnostic [GitHub CLI](https://cli.github.com/) extension for repository, issue, workflow dispatch, and pull request preflight checks.
+Fast, vendor-agnostic [GitHub CLI](https://cli.github.com/) extension for repository, issue, and pull request preflight checks.
 
 ## Install
 
@@ -70,7 +70,6 @@ Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`
   "issueBodyContract": "/path/to/issue-body-contract.json",
   "issueFieldsContract": "/path/to/issue-fields-contract.json",
   "peerClaimLabel": "session-owned",
-  "watchInterval": "90s",
   "usageAllowanceSignal": { "variable": "BUILD_BUDGET", "availableValue": "within-plan" },
   "runningServiceRules": {
     "address": "https://service.example/token",
@@ -88,16 +87,7 @@ Drop-in wrapper around `gh pr create` (passes `--help` through to `gh pr create`
       "command": ["my-workspace-probe", "workspaces", "--format", "preflight-v1"],
       "timeoutSeconds": 10
     }
-  ],
-  "dispatchBindings": {
-    "code-audit": {
-      "provider": "actions",
-      "workflow": "run-task.yml",
-      "capability": "code-worker",
-      "defaultInputs": { "capability": "code-audit" },
-      "inputMap": { "instructions": "task_instructions" }
-    }
-  }
+  ]
 }
 ```
 
