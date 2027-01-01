@@ -12,10 +12,6 @@ func FencedCodeBlocks(text string) []CodeBlock {
 	return markdown.Parse(text).FencedCodeBlocks()
 }
 
-func MaskNonRendered(text string) string {
-	return withoutCode(markdown.Parse(text)).String()
-}
-
 func withoutCode(document *markdown.Document) markdown.View {
 	return document.Without(
 		markdown.Comment,
