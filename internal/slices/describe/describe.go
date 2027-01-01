@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -12,7 +13,7 @@ import (
 	"github.com/melodic-software/gh-preflight/internal/workdir"
 )
 
-const usageText = `Usage: gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--json]
+const usageText = `Usage: gh preflight describe [-C <dir>] [--repo <dir>] [--trust-repo-providers] [--check <id>] [--json]
 
 Project the effective pull-request contract and registered check providers
 for a repository without spawning external commands.
@@ -20,6 +21,7 @@ for a repository without spawning external commands.
 Flags:
   -C, --repo <dir>         Repository root directory (default: current directory)
   --trust-repo-providers   Mark repository-local external providers as trusted (or GH_PREFLIGHT_TRUST_REPO_PROVIDERS)
+  --check <id>             Show only the check with this ID
   --json                   Emit machine-readable JSON output
   -h, --help               Show this help message
 `
@@ -42,6 +44,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 		repoDir            string
 		chDir              string
 		trustRepoProviders bool
+		checkID            string
 		asJSON             bool
 		showHelp           bool
 	)
@@ -49,6 +52,7 @@ func RunCLI(args []string, deps CommandDeps) int {
 	fs.StringVar(&repoDir, "repo", "", "")
 	fs.StringVar(&chDir, "C", "", "")
 	fs.BoolVar(&trustRepoProviders, "trust-repo-providers", false, "")
+	fs.StringVar(&checkID, "check", "", "")
 	fs.BoolVar(&asJSON, "json", false, "")
 	fs.BoolVar(&showHelp, "help", false, "")
 	fs.BoolVar(&showHelp, "h", false, "")
@@ -89,16 +93,12 @@ func RunCLI(args []string, deps CommandDeps) int {
 		TrustedRepos:       cfg.TrustedRepos,
 	}
 
-	var descriptors []domain.ProviderDescriptor
-	if deps.BuildProvider != nil {
-		providers := deps.BuildProvider(cfg, repoCtx)
-		descriptors = make([]domain.ProviderDescriptor, 0, len(providers))
-		for _, p := range providers {
-			descriptors = append(descriptors, p.Descriptor())
-		}
-		sort.SliceStable(descriptors, func(i, j int) bool {
-			return descriptors[i].ID < descriptors[j].ID
-		})
+	descriptors := describeProviders(cfg, repoCtx, deps.BuildProvider)
+
+	descriptors = selectCheck(descriptors, checkID)
+	if checkID != "" && len(descriptors) == 0 && !asJSON {
+		_, _ = fmt.Fprintf(deps.Stderr, "gh-preflight describe: no check has the ID %q; run it without --check to see all IDs\n", checkID)
+		return domain.ExitConfigError
 	}
 
 	report := domain.DescribeReport{
@@ -124,4 +124,28 @@ func RunCLI(args []string, deps CommandDeps) int {
 		return domain.ExitConfigError
 	}
 	return domain.ExitOK
+}
+
+func describeProviders(cfg domain.PreflightConfig, repo domain.RepoContext, build domain.ProviderBuilder) []domain.ProviderDescriptor {
+	if build == nil {
+		return nil
+	}
+	providers := build(cfg, repo)
+	descriptors := make([]domain.ProviderDescriptor, 0, len(providers))
+	for _, p := range providers {
+		descriptors = append(descriptors, p.Descriptor())
+	}
+	sort.SliceStable(descriptors, func(i, j int) bool {
+		return descriptors[i].ID < descriptors[j].ID
+	})
+	return descriptors
+}
+
+func selectCheck(descriptors []domain.ProviderDescriptor, id string) []domain.ProviderDescriptor {
+	if id == "" {
+		return descriptors
+	}
+	return slices.DeleteFunc(descriptors, func(d domain.ProviderDescriptor) bool {
+		return d.ID != id
+	})
 }
