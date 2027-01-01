@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,6 +196,39 @@ func TestCheckChangedComparesWithABaseThatOnlyOriginHas(t *testing.T) {
 	got := runRoot(t, cloneOfTopic(t), nil, "check", "--changed", "--only", "line-endings", "--base", "trunk")
 	if got.code != domain.ExitOK || !strings.Contains(got.stdout, "base: origin/trunk), files=1") {
 		t.Errorf("got %+v, want one changed file compared with origin/trunk", got)
+	}
+}
+
+func TestCheckChangedHandsNewFilesToAnExternalCheckUnlessIgnored(t *testing.T) {
+	clone := cloneOfTopic(t)
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(t.TempDir(), "manifest.json")
+	for path, content := range map[string]string{
+		manifest: fmt.Sprintf(`{"schemaVersion":"preflight.provider.v1","providers":[{"id":"echo","matchGlobs":["**/*"],"command":[%q,%q,%q]}]}`, program, fakeProvider, echoesInput),
+		filepath.Join(clone, ".git", "info", "exclude"): "ignored.txt\n",
+		filepath.Join(clone, "ignored.txt"):             "ignored\n",
+		filepath.Join(clone, "new.txt"):                 "new\n",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, state := range []string{"untracked", "staged"} {
+		if state == "staged" {
+			gitIn(t, clone, "add", "new.txt")
+		}
+		got := runRoot(t, clone, map[string]string{"GH_PREFLIGHT_PROVIDERS": manifest}, "check", "--changed", "--base", "trunk", "--only", "echo", "--json")
+		var summary domain.RunSummary
+		if err := json.Unmarshal([]byte(got.stdout), &summary); err != nil || len(summary.Diagnostics) != 1 {
+			t.Fatalf("with a new file that is %s got %+v (%v), want one diagnostic", state, got, err)
+		}
+		if handed, want := summary.Diagnostics[0].Message, "changed.txt\nnew.txt\n"; handed != want {
+			t.Errorf("with a new file that is %s the check got %q, want %q", state, handed, want)
+		}
 	}
 }
 

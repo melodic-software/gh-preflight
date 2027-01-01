@@ -179,7 +179,7 @@ It may also set `evidence`, which says where images, videos, reports and long lo
 
 **Wire protocol:**
 
-- Matched repo-relative file paths are passed on newline-delimited `stdin`.
+- Matched repo-relative file paths are passed on newline-delimited `stdin`. With `--changed`, they include untracked files that Git does not ignore. `git diff <base>` and a plain `git ls-files` leave those out, so a provider that lists files itself that way passes a new file without checking it.
 - `${PROVIDER_DIR}`, `${REPO_ROOT}`, and `${BASE_REF}` tokens are expanded in `command` and `checkArgs` when executing `gh preflight check` (or `gh preflight pr create`). When a base git ref is resolved, `GH_PREFLIGHT_BASE_REF` is also set in the provider subprocess environment.
 - `gh preflight describe` executes **zero subprocesses**; `describeArgs` in manifests is informational/optional metadata for direct provider invocation and is never executed or expanded by `gh preflight describe`.
 - Providers write JSON to `stdout`:

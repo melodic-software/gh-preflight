@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 const (
 	rulesURL     = "https://github.com/example/rules"
 	fakeProvider = "fake-provider"
+	echoesInput  = "echoes its input"
 )
 
 func TestMain(m *testing.M) {
@@ -40,6 +42,13 @@ func runFakeProvider(outcome string) {
 	case "crashes":
 		fmt.Fprintln(os.Stderr, "Missing standards dependency")
 		os.Exit(2)
+	case echoesInput:
+		input, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		runFakeProvider(string(input))
 	default:
 		fmt.Printf(`{"schemaVersion":"preflight.provider.v1","diagnostics":[{"checkId":"shared-rule","severity":"error","message":%q}]}`+"\n", outcome)
 		os.Exit(1)
