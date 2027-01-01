@@ -127,6 +127,13 @@ func (p *ActionsLockProvider) Run(ctx context.Context, files []string, repoCtx d
 		}
 	}
 
+	if out.Stdout == "" && strings.Contains(out.Stderr, "authentication token not found for host") {
+		return nil, &domain.CapabilityUnavailableError{
+			Reason:      domain.CapabilityReasonUnavailable + ": " + firstLine(out.Stderr) + "; the lock file was not judged",
+			Remediation: "Run `gh auth login` or set `GH_TOKEN`, then run the check again.",
+		}
+	}
+
 	return ParseActionsLockOutput(out.Stdout, out.Stderr, out.ExitCode), nil
 }
 
