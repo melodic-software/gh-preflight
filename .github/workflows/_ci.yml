@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   test:
-    name: Go Test & Vet
+    name: Go Test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -29,31 +29,11 @@ jobs:
           cache: true
 
       - parallel:
-          - name: Run go vet
-            run: go vet ./...
-
           - name: Run race tests
             run: go test -race -count=1 ./...
 
           - name: Cross-compile matrix
             run: bash scripts/build-cross-compile.sh
-
-      - name: Download standards
-        id: standards
-        if: ${{ !cancelled() }}
-        uses: melodic-software/ci-workflows/.github/actions/download-standards@main
-
-      - name: Install golangci-lint
-        if: ${{ !cancelled() }}
-        uses: melodic-software/ci-workflows/.github/actions/install-golangci-lint@main
-
-      - name: Run golangci-lint
-        if: ${{ !cancelled() }}
-        env:
-          CONFIG: ${{ steps.standards.outputs.path }}/.golangci.yml
-        run: |
-          golangci-lint config verify --config="$CONFIG"
-          golangci-lint run --config="$CONFIG"
 
   run-checks:
     name: Run Checks

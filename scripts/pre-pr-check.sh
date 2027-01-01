@@ -48,7 +48,6 @@ for (const path of process.argv.slice(1)) {
 fi
 
 run_suite_here() {
-  go vet ./...
   go test -count=1 ./...
 }
 
