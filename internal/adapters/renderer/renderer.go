@@ -94,9 +94,7 @@ func writePolicySources(b *strings.Builder, report domain.DescribeReport) {
 
 func writePRContract(b *strings.Builder, c domain.PullRequestContract) {
 	fmt.Fprintf(b, "Title (%s, source: %s):\n", c.Title.Mode, c.Title.Source)
-	if c.Title.CustomPattern != "" {
-		fmt.Fprintf(b, "  pattern: %s\n", c.Title.CustomPattern)
-	} else {
+	if c.Title.CustomPattern == "" {
 		scopeLabel := "optional"
 		if c.Title.RequireScope {
 			scopeLabel = "required"
@@ -106,6 +104,8 @@ func writePRContract(b *strings.Builder, c domain.PullRequestContract) {
 			revertLabel = `Revert "..." disallowed`
 		}
 		fmt.Fprintf(b, "  types: %s (scope: %s, %s)\n", strings.Join(c.Title.AllowedTypes, ", "), scopeLabel, revertLabel)
+	} else {
+		fmt.Fprintf(b, "  pattern: %s\n", c.Title.CustomPattern)
 	}
 
 	fmt.Fprintf(b, "Body (linkage: %s, template: %s):\n", c.Body.LinkageMode, c.Body.TemplateSource)
@@ -297,7 +297,6 @@ func writeCheckDetails(b *strings.Builder, summary domain.RunSummary) {
 	}
 }
 
-// writeCheckFailure puts the errors last, because readers often see only the end of a long output.
 func writeCheckFailure(b *strings.Builder, summary domain.RunSummary) {
 	checks := map[domain.CheckStatus]int{}
 	for _, res := range summary.Results {
