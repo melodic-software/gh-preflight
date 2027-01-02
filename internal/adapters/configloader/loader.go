@@ -206,7 +206,7 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 		break
 	}
 
-	for _, candidate := range templateCandidates {
+	for _, candidate := range sectionTemplates(cfg) {
 		fullPath := filepath.Join(repoRoot, candidate)
 		raw, err := os.ReadFile(fullPath)
 		if err != nil {
@@ -220,6 +220,13 @@ func (l *Loader) layerRepositoryConfig(repoRoot string, cfg *domain.PreflightCon
 	}
 
 	return layerRepoPreflight(repoRoot, cfg)
+}
+
+func sectionTemplates(cfg *domain.PreflightConfig) []string {
+	if cfg.PRContractPolicy != "" {
+		return nil
+	}
+	return templateCandidates
 }
 
 func applyTemplate(raw []byte, candidate string, cfg *domain.PreflightConfig) {

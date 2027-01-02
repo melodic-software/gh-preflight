@@ -345,27 +345,9 @@ func TestLoaderLoadRemoteSkipsRemoteProviders(t *testing.T) {
 	}
 }
 
-func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOverride(t *testing.T) {
+func TestLoaderTakesSectionsFromThePolicyOfTheManifestAndNotFromTheTemplate(t *testing.T) {
 	tmp := t.TempDir()
-	policyDir := filepath.Join(tmp, "pr-policy")
-	manifestDir := filepath.Join(tmp, "providers")
-	userDir := filepath.Join(tmp, "user")
-	repoWithoutTemplate := filepath.Join(tmp, "repo-no-template")
-	repoWithTemplate := filepath.Join(tmp, "repo-with-template")
-
-	for _, dir := range []string{
-		policyDir,
-		manifestDir,
-		userDir,
-		repoWithoutTemplate,
-		filepath.Join(repoWithTemplate, ".github"),
-	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	policyPath := filepath.Join(policyDir, "policy.json")
+	policyPath := filepath.Join(tmp, "pr-policy", "policy.json")
 	policyJSON := `{
   "schemaVersion": 2,
   "title": {
@@ -385,35 +367,28 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
     "nonClosingMarkers": ["Refs", "Relates to"]
   }
 }`
-	if err := os.WriteFile(policyPath, []byte(policyJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	manifestPath := filepath.Join(manifestDir, "manifest.json")
+	manifestPath := filepath.Join(tmp, "providers", "manifest.json")
 	manifestJSON := `{
   "schemaVersion": "preflight.provider.v1",
   "prContractPolicy": "../pr-policy/policy.json",
   "providers": []
 }`
-	if err := os.WriteFile(manifestPath, []byte(manifestJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	userConfigPath := filepath.Join(userDir, "config.json")
+	userConfigPath := filepath.Join(tmp, "user", "config.json")
 	userConfigJSON := `{
   "providerManifests": ["` + filepath.ToSlash(manifestPath) + `"]
 }`
-	if err := os.WriteFile(userConfigPath, []byte(userConfigJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	if err := os.WriteFile(
-		filepath.Join(repoWithTemplate, ".github", "PULL_REQUEST_TEMPLATE.md"),
-		[]byte("## Summary\n\n## Testing\n"),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
+	const template = ".github/PULL_REQUEST_TEMPLATE.md"
+	repoWithoutTemplate := t.TempDir()
+	repoWithTemplate := t.TempDir()
+	writeFiles(t, tmp, map[string]string{
+		"pr-policy/policy.json":   policyJSON,
+		"providers/manifest.json": manifestJSON,
+		"user/config.json":        userConfigJSON,
+	})
+	writeFiles(t, repoWithTemplate, map[string]string{template: "## Summary\n\n## Testing\n"})
 
 	loader := &configloader.Loader{
 		UserConfigPath: userConfigPath,
@@ -440,15 +415,25 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 	if err != nil {
 		t.Fatalf("Load(repoWithTemplate) error: %v", err)
 	}
-	wantOverride := []string{"Summary", "Testing"}
-	assertTemplate(t, cfgWithTpl.Contract.Body, wantOverride, ".github/PULL_REQUEST_TEMPLATE.md")
+	assertTemplate(t, cfgWithTpl.Contract.Body, wantDefault, policyPath)
 
-	remoteCfg, err := loader.LoadRemote(context.Background(), "acme/no-template", "main", fakeRemoteReader{files: map[string]string{}})
-	if err != nil {
-		t.Fatalf("LoadRemote() error: %v", err)
-	}
-	if !reflect.DeepEqual(remoteCfg.Contract.Body.RequiredSections, wantDefault) {
-		t.Fatalf("remote RequiredSections = %v, want %v", remoteCfg.Contract.Body.RequiredSections, wantDefault)
+	const override = `{"checks":{"prContract":{"requiredSections":["Proof"]}}}`
+	for name, tc := range map[string]struct {
+		files  map[string]string
+		want   []string
+		source string
+	}{
+		"no template":             {nil, wantDefault, policyPath},
+		"template":                {map[string]string{template: "## Testing\n"}, wantDefault, policyPath},
+		"template and prContract": {map[string]string{template: "## Testing\n", "automation.json": override}, []string{"Proof"}, "acme/app:automation.json:checks.prContract"},
+	} {
+		t.Run("remote, "+name, func(t *testing.T) {
+			cfg, err := loader.LoadRemote(context.Background(), "acme/app", "main", fakeRemoteReader{files: tc.files})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertTemplate(t, cfg.Contract.Body, tc.want, tc.source)
+		})
 	}
 }
 

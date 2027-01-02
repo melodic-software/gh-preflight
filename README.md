@@ -155,6 +155,8 @@ Additional provider manifests can also be passed via `GH_PREFLIGHT_PROVIDERS` (p
 }
 ```
 
+With a PR contract policy, `body.requiredSections` decides which sections a pull request needs, and the repository's pull request template adds none. Only `prContract.requiredSections` in the repository's `.preflight.json`, or under `checks` in its `automation.json`, replaces that list. Without a policy, every section of the template is required.
+
 The PR contract policy may set `body.sectionAliases`, for example `{"Fix": ["Changes"]}`: a populated alias heading then satisfies its required section. Each key must be a section in the policy's `requiredSections`, and each alias must not repeat another alias or a declared section.
 
 `body.sectionLines` says what a section holds, line by line:
