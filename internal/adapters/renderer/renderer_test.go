@@ -278,18 +278,23 @@ func TestRenderCheckSummary(t *testing.T) {
 				t.Errorf("got:\n%s\nwant:\n%s", text.String(), tc.want)
 			}
 
-			var raw bytes.Buffer
-			if err := r.RenderCheckSummary(&raw, summary, true); err != nil {
-				t.Fatalf("RenderCheckSummary(json) error: %v", err)
-			}
-			var decoded domain.RunSummary
-			if err := json.Unmarshal(raw.Bytes(), &decoded); err != nil {
-				t.Fatalf("RenderCheckSummary(json) invalid JSON: %v", err)
-			}
-			if !reflect.DeepEqual(decoded, summary) {
-				t.Errorf("JSON changed the summary:\n got %+v\nwant %+v", decoded, summary)
-			}
+			requireSameJSON(t, r, summary)
 		})
+	}
+}
+
+func requireSameJSON(t *testing.T, r *renderer.Renderer, summary domain.RunSummary) {
+	t.Helper()
+	var raw bytes.Buffer
+	if err := r.RenderCheckSummary(&raw, summary, true); err != nil {
+		t.Fatalf("RenderCheckSummary(json) error: %v", err)
+	}
+	var decoded domain.RunSummary
+	if err := json.Unmarshal(raw.Bytes(), &decoded); err != nil {
+		t.Fatalf("RenderCheckSummary(json) invalid JSON: %v", err)
+	}
+	if !reflect.DeepEqual(decoded, summary) {
+		t.Errorf("JSON changed the summary:\n got %+v\nwant %+v", decoded, summary)
 	}
 }
 
