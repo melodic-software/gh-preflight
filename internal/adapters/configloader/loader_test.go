@@ -345,7 +345,7 @@ func TestLoaderLoadRemoteSkipsRemoteProviders(t *testing.T) {
 	}
 }
 
-func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOverride(t *testing.T) {
+func TestLoaderTakesSectionsFromThePolicyOfTheManifestAndNotFromTheTemplate(t *testing.T) {
 	tmp := t.TempDir()
 	policyDir := filepath.Join(tmp, "pr-policy")
 	manifestDir := filepath.Join(tmp, "providers")
@@ -440,15 +440,26 @@ func TestLoaderAppliesBaselinePRContractPolicyFromManifestAndRespectsTemplateOve
 	if err != nil {
 		t.Fatalf("Load(repoWithTemplate) error: %v", err)
 	}
-	wantOverride := []string{"Summary", "Testing"}
-	assertTemplate(t, cfgWithTpl.Contract.Body, wantOverride, ".github/PULL_REQUEST_TEMPLATE.md")
+	assertTemplate(t, cfgWithTpl.Contract.Body, wantDefault, policyPath)
 
-	remoteCfg, err := loader.LoadRemote(context.Background(), "acme/no-template", "main", fakeRemoteReader{files: map[string]string{}})
-	if err != nil {
-		t.Fatalf("LoadRemote() error: %v", err)
-	}
-	if !reflect.DeepEqual(remoteCfg.Contract.Body.RequiredSections, wantDefault) {
-		t.Fatalf("remote RequiredSections = %v, want %v", remoteCfg.Contract.Body.RequiredSections, wantDefault)
+	const template = ".github/PULL_REQUEST_TEMPLATE.md"
+	const override = `{"checks":{"prContract":{"requiredSections":["Proof"]}}}`
+	for name, tc := range map[string]struct {
+		files  map[string]string
+		want   []string
+		source string
+	}{
+		"no template":             {nil, wantDefault, policyPath},
+		"template":                {map[string]string{template: "## Testing\n"}, wantDefault, policyPath},
+		"template and prContract": {map[string]string{template: "## Testing\n", "automation.json": override}, []string{"Proof"}, "acme/app:automation.json:checks.prContract"},
+	} {
+		t.Run("remote, "+name, func(t *testing.T) {
+			cfg, err := loader.LoadRemote(context.Background(), "acme/app", "main", fakeRemoteReader{files: tc.files})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertTemplate(t, cfg.Contract.Body, tc.want, tc.source)
+		})
 	}
 }
 

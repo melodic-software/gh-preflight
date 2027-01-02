@@ -77,7 +77,7 @@ func layerRemoteRepositoryConfig(ctx context.Context, repo string, ref string, r
 		}
 	}
 
-	for _, candidate := range templateCandidates {
+	for _, candidate := range sectionTemplates(cfg) {
 		raw, found, err := reader.ReadRepoFile(ctx, repo, candidate, ref)
 		if err != nil {
 			return fmt.Errorf("read remote %s:%s: %w", repo, candidate, err)
