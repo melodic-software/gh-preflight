@@ -11,7 +11,7 @@ func TestMatchGlobs(t *testing.T) {
 	files := []string{
 		".github/workflows/ci.yml",
 		".github/workflows/release.yaml",
-		".github/workflows/actions.lock",
+		".github/workflows/README.md",
 		".github/actions/setup/action.yml",
 		`scripts\build.ps1`,
 		"internal/app/main.go",

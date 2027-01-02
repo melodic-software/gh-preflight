@@ -51,7 +51,7 @@ Run `gh preflight describe` to list built-in and external checks and profiles (a
 - `shellcheck` and `shfmt` also inspect extensionless files whose first line names `sh`, `bash`, or `dash`.
 - `tombi` reads root configuration files through `stdin` so they cannot exclude themselves.
 - For `yamllint`, `tombi`, and `hadolint`, `automation.json` can set `checks.staticAnalysis.tools.<id>.enabled`, `mode`, and `exclude` (entries with `glob`, `reason`, and optional `rule`; braces in `glob` are literal). An explicit `checks.runChecks.<id>` or `<id>Mode` takes precedence. `checks.staticAnalysis.mode` sets the default mode for those checks and `json-syntax` (disable `json-syntax` via `--skip json-syntax` or `disabledChecks` in `.preflight.json`). Advisory findings warn; other findings block locally.
-- A check is [`unverified`](GLOSSARY.md#unverified) (exit `3`) when a changed file needs it and its tool is missing, when `actions-lock` needs a GitHub login and there is none, or when an external provider exceeds `timeoutSeconds`. A missing tool that no changed file needs changes nothing. In `--json` output, `ok` is `false` and the check entry has `"status": "unverified"`, `reason`, and `remediation`. `running-service-rules` warns and passes instead when it gets no answer.
+- A check is [`unverified`](GLOSSARY.md#unverified) (exit `3`) when a changed file needs it and its tool is missing, or when an external provider exceeds `timeoutSeconds`. A missing tool that no changed file needs changes nothing. In `--json` output, `ok` is `false` and the check entry has `"status": "unverified"`, `reason`, and `remediation`. `running-service-rules` warns and passes instead when it gets no answer.
 
 ### `gh preflight pr create`
 

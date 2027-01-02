@@ -14,12 +14,6 @@ import (
 
 func TestCapabilityUnavailableDegradation(t *testing.T) {
 	tmp := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(tmp, ".github", "workflows"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, ".github", "workflows", "actions.lock"), []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(tmp, "sgconfig.yml"), []byte("ruleDirs: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +22,6 @@ func TestCapabilityUnavailableDegradation(t *testing.T) {
 	repoCtx := domain.RepoContext{RepoRoot: tmp}
 
 	providers := []domain.CheckProvider{
-		&stdtools.ActionsLockProvider{Binary: "nonexistent-gh-binary-xyz"},
 		&stdtools.ActionlintProvider{Binary: "nonexistent-actionlint-xyz"},
 		&stdtools.ZizmorProvider{Binary: "nonexistent-zizmor-xyz"},
 		&stdtools.AstGrepProvider{Binaries: []string{"nonexistent-sg-xyz"}},
@@ -58,7 +51,6 @@ func TestNotApplicableWithoutRepoConfig(t *testing.T) {
 		name  string
 		probe domain.CapabilityProbe
 	}{
-		{name: "actions-lock", probe: stdtools.NewActionsLockProvider().Probe(ctx, repoCtx)},
 		{name: "ast-grep", probe: stdtools.NewAstGrepProvider().Probe(ctx, repoCtx)},
 		{name: "markdownlint", probe: stdtools.NewMarkdownlintProvider("").Probe(ctx, repoCtx)},
 		{name: "editorconfig", probe: stdtools.NewEditorConfigProvider("").Probe(ctx, repoCtx)},
@@ -95,11 +87,6 @@ func TestStdtoolsParsers(t *testing.T) {
 	pssaDiags, err := stdtools.ParsePSSAJSON(`[{"file":"/abs/scripts/a.ps1","line":3,"rule":"PSAvoidUsingWriteHost","severity":"Warning","message":"Avoid Write-Host"}]`, map[string]string{"/abs/scripts/a.ps1": "scripts/a.ps1"})
 	if err != nil || len(pssaDiags) != 1 || pssaDiags[0].File != "scripts/a.ps1" || pssaDiags[0].Line != 3 {
 		t.Fatalf("ParsePSSAJSON got err=%v diags=%+v", err, pssaDiags)
-	}
-
-	lockDiags := stdtools.ParseActionsLockOutput(`{"valid":false,"findings":[{"workflow":".github/workflows/ci.yml","category":"unpinned-action","severity":"error","dependency":"actions/checkout@main","detail":"missing lock entry","remediation":"run gh actions-lock"}]}`, "", 1)
-	if len(lockDiags) != 1 || lockDiags[0].File != ".github/workflows/ci.yml" || lockDiags[0].Rule != "unpinned-action" || !strings.Contains(lockDiags[0].Message, "actions/checkout@main") {
-		t.Fatalf("ParseActionsLockOutput got %+v", lockDiags)
 	}
 }
 
