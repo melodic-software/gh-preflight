@@ -261,7 +261,6 @@ func buildWorkspaceProbes(cfg domain.PreflightConfig, repoCtx domain.RepoContext
 func checkProviders(cfg domain.PreflightConfig, repoCtx domain.RepoContext, directories domain.RemoteDirectoryReader) []domain.CheckProvider {
 	providers := []domain.CheckProvider{
 		gitdiff.NewLineEndingsProvider(),
-		stdtools.NewActionsLockProvider(),
 		stdtools.NewActionlintProvider(cfg.CheckPolicies[stdtools.ActionlintCheckID]),
 		stdtools.NewZizmorProvider(cfg.CheckPolicies[stdtools.ZizmorCheckID]),
 		stdtools.NewAstGrepProvider(),

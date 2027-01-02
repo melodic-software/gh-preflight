@@ -115,7 +115,7 @@ func (p *AstGrepProvider) findVerifiedBinary(ctx context.Context, env []string) 
 		if !ok {
 			continue
 		}
-		out, err := runCommand(ctx, "", env, bin, "--version")
+		out, err := runCommandReq(ctx, commandRequest{Env: env, Bin: bin, Args: []string{"--version"}})
 		if err != nil || out.ExitCode != 0 {
 			continue
 		}

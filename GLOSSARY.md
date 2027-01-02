@@ -22,4 +22,4 @@ Avoid: listing CLI subcommands as surfaces; declare CLI participation as command
 
 ## Unverified
 
-The outcome of a check whose tool or GitHub login is missing although a file needs it, of an external check that timed out, or of a `peers` probe that gave no answer. It is neither a pass nor a finding. Distinct from a skipped check, which has nothing to do.
+The outcome of a check whose tool is missing although a file needs it, of an external check that timed out, or of a `peers` probe that gave no answer. It is neither a pass nor a finding. Distinct from a skipped check, which has nothing to do.

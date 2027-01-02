@@ -31,15 +31,6 @@ type commandRequest struct {
 	Args    []string
 }
 
-func runCommand(ctx context.Context, workDir string, env []string, bin string, args ...string) (commandOutput, error) {
-	return runCommandReq(ctx, commandRequest{
-		WorkDir: workDir,
-		Env:     env,
-		Bin:     bin,
-		Args:    args,
-	})
-}
-
 func runCommandReq(ctx context.Context, req commandRequest) (commandOutput, error) {
 	cmd := exec.CommandContext(ctx, req.Bin, req.Args...)
 	if req.WorkDir != "" {
