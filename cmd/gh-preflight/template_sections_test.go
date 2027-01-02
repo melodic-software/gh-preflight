@@ -57,19 +57,24 @@ func TestThePolicyAndNotTheTemplateDecidesWhichSectionsAreRequired(t *testing.T)
 		"no policy, without the template sections": {withoutPolicy, summary + verification, []string{"Risk", "Scope", "Alternatives considered"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			wantCode := domain.ExitOK
-			if len(tc.missing) > 0 {
-				wantCode = domain.ExitFindings
-			}
 			got := runRoot(t, repo, tc.env, "pr", "--title", "docs: correct a sentence", "--body", tc.body, "--json")
-			if got.code != wantCode || strings.Count(got.stdout, `"section-missing"`) != len(tc.missing) {
-				t.Fatalf("got %+v, want exit code %d and missing sections %q", got, wantCode, tc.missing)
-			}
-			for _, section := range tc.missing {
-				if !strings.Contains(got.stdout, "## "+section) {
-					t.Errorf("got %s, want a finding that names %q", got.stdout, section)
-				}
-			}
+			assertMissingSections(t, got, tc.missing)
 		})
+	}
+}
+
+func assertMissingSections(t *testing.T, got rootRun, missing []string) {
+	t.Helper()
+	wantCode := domain.ExitOK
+	if len(missing) > 0 {
+		wantCode = domain.ExitFindings
+	}
+	if got.code != wantCode || strings.Count(got.stdout, `"section-missing"`) != len(missing) {
+		t.Fatalf("got %+v, want exit code %d and missing sections %q", got, wantCode, missing)
+	}
+	for _, section := range missing {
+		if !strings.Contains(got.stdout, "## "+section) {
+			t.Errorf("got %s, want a finding that names %q", got.stdout, section)
+		}
 	}
 }
