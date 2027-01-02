@@ -3,6 +3,8 @@ package renderer_test
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -202,52 +204,97 @@ func TestRenderPRCheckAndScaffold(t *testing.T) {
 }
 
 func TestRenderCheckSummary(t *testing.T) {
-	r := renderer.New()
-	summary := domain.RunSummary{
-		SchemaVersion: domain.SchemaVersionOutput,
-		OK:            false,
-		Profile:       domain.ProfileFull,
-		ChangedOnly:   true,
-		BaseRef:       "origin/main",
-		FileCount:     3,
-		DurationMs:    420,
-		BudgetMs:      3000,
-		Results: []domain.CheckResult{
-			{CheckID: "actionlint", Status: domain.StatusPassed, MatchedFiles: 1, DurationMs: 50},
-			{CheckID: "typos", Status: domain.StatusFailed, DurationMs: 90, Diagnostics: []domain.Diagnostic{{CheckID: "typos", Severity: domain.SeverityError, File: "README.md", Line: 4, Message: "bad spelling"}}},
-			{CheckID: "shellcheck", Status: domain.StatusSkipped, Reason: "no matching files"},
-		},
-		Diagnostics: []domain.Diagnostic{
-			{CheckID: "typos", Severity: domain.SeverityError, File: "README.md", Line: 4, Message: "bad spelling"},
-			{CheckID: "json-syntax", Severity: domain.SeverityError, File: "a.json", Line: 2, Column: 5, Message: "bad value"},
-		},
+	warnings := []domain.Diagnostic{
+		{CheckID: "zizmor", Rule: "unpinned", Severity: domain.SeverityWarning, File: "ci.yml", Line: 7, Message: "pin the action", Remediation: "use a full commit"},
+		{CheckID: "yamllint", Severity: domain.SeverityWarning, File: "ci.yml", Line: 9, Message: "line too long"},
+		{CheckID: "code-style", Severity: domain.SeverityInfo, Message: "consider a shorter name"},
 	}
+	const header = "(profile=full, changed files (base: origin/main), files=3, total=420ms/3000ms)\n"
+	const warningLines = "  [warning] ci.yml:7 zizmor/unpinned: pin the action\n" +
+		"    fix: use a full commit\n" +
+		"  [warning] ci.yml:9 yamllint: line too long\n" +
+		"  [info] code-style: consider a shorter name\n"
+	passed := domain.CheckResult{CheckID: "actionlint", Status: domain.StatusPassed, MatchedFiles: 1, DurationMs: 50}
+	failed := domain.CheckResult{CheckID: "typos", Status: domain.StatusFailed, DurationMs: 90}
+	skipped := domain.CheckResult{CheckID: "shellcheck", Status: domain.StatusSkipped, Reason: "no matching files"}
+	unverified := domain.CheckResult{CheckID: "slow", Status: domain.StatusUnverified, Reason: "timed out", Remediation: "run again"}
 
-	var buf bytes.Buffer
-	if err := r.RenderCheckSummary(&buf, summary, false); err != nil {
-		t.Fatalf("RenderCheckSummary(text) error: %v", err)
-	}
-	out := buf.String()
-	for _, want := range []string{
-		"gh-preflight check: failed (profile=full, changed files (base: origin/main), files=3, total=420ms/3000ms)",
-		"  [pass] actionlint (1 files, 50ms)",
-		"  [fail] typos (1 finding(s), 90ms)",
-		"  [skip] shellcheck (no matching files)",
-		"\nDiagnostics:\n",
-		"  [error] README.md:4 typos: bad spelling",
-		"  [error] a.json:2:5 json-syntax: bad value",
+	for _, tc := range []struct {
+		name    string
+		results []domain.CheckResult
+		errors  []domain.Diagnostic
+		want    string
+	}{
+		{
+			name:    "a failed check prints its errors last",
+			results: []domain.CheckResult{passed, skipped, unverified, failed},
+			errors: []domain.Diagnostic{
+				{CheckID: "typos", Rule: "spelling", Severity: domain.SeverityError, File: "a.md", Line: 4, Column: 2, Message: "bad spelling", Remediation: "correct the word"},
+			},
+			want: "gh-preflight check: 1 passed, 1 skipped, 2 warning(s), 1 info (for the full list, repeat the command with --json)\n" +
+				"  [unverified] slow (timed out)\n" +
+				"    fix: run again\n" +
+				"\nErrors:\n" +
+				"  [error] a.md:4:2 typos/spelling: bad spelling\n" +
+				"    fix: correct the word\n" +
+				"gh-preflight check: failed " + header,
+		},
+		{
+			name:    "a passed check prints its warnings",
+			results: []domain.CheckResult{passed, skipped},
+			want: "gh-preflight check: ok " + header +
+				"  [pass] actionlint (1 files, 50ms)\n" +
+				"  [skip] shellcheck (no matching files)\n" +
+				"\nDiagnostics:\n" + warningLines,
+		},
+		{
+			name:    "an unverified check without errors prints its warnings",
+			results: []domain.CheckResult{passed, unverified},
+			want: "gh-preflight check: unverified " + header +
+				"  [pass] actionlint (1 files, 50ms)\n" +
+				"  [unverified] slow (timed out)\n" +
+				"    fix: run again\n" +
+				"\nDiagnostics:\n" + warningLines,
+		},
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("RenderCheckSummary missing %q in:\n%s", want, out)
-		}
-	}
+		t.Run(tc.name, func(t *testing.T) {
+			summary := domain.RunSummary{
+				Profile:     domain.ProfileFull,
+				ChangedOnly: true,
+				BaseRef:     "origin/main",
+				FileCount:   3,
+				DurationMs:  420,
+				BudgetMs:    3000,
+				Results:     tc.results,
+				Diagnostics: slices.Concat(tc.errors, warnings),
+			}
+			r := renderer.New()
 
-	buf.Reset()
-	if err := r.RenderCheckSummary(&buf, summary, true); err != nil {
+			var text bytes.Buffer
+			if err := r.RenderCheckSummary(&text, summary, false); err != nil {
+				t.Fatalf("RenderCheckSummary(text) error: %v", err)
+			}
+			if text.String() != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", text.String(), tc.want)
+			}
+
+			requireSameJSON(t, r, summary)
+		})
+	}
+}
+
+func requireSameJSON(t *testing.T, r *renderer.Renderer, summary domain.RunSummary) {
+	t.Helper()
+	var raw bytes.Buffer
+	if err := r.RenderCheckSummary(&raw, summary, true); err != nil {
 		t.Fatalf("RenderCheckSummary(json) error: %v", err)
 	}
-	if !strings.Contains(buf.String(), `"baseRef": "origin/main"`) {
-		t.Fatalf("unexpected summary JSON: %s", buf.String())
+	var decoded domain.RunSummary
+	if err := json.Unmarshal(raw.Bytes(), &decoded); err != nil {
+		t.Fatalf("RenderCheckSummary(json) invalid JSON: %v", err)
+	}
+	if !reflect.DeepEqual(decoded, summary) {
+		t.Errorf("JSON changed the summary:\n got %+v\nwant %+v", decoded, summary)
 	}
 }
 

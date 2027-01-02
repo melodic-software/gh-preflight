@@ -94,9 +94,7 @@ func writePolicySources(b *strings.Builder, report domain.DescribeReport) {
 
 func writePRContract(b *strings.Builder, c domain.PullRequestContract) {
 	fmt.Fprintf(b, "Title (%s, source: %s):\n", c.Title.Mode, c.Title.Source)
-	if c.Title.CustomPattern != "" {
-		fmt.Fprintf(b, "  pattern: %s\n", c.Title.CustomPattern)
-	} else {
+	if c.Title.CustomPattern == "" {
 		scopeLabel := "optional"
 		if c.Title.RequireScope {
 			scopeLabel = "required"
@@ -106,6 +104,8 @@ func writePRContract(b *strings.Builder, c domain.PullRequestContract) {
 			revertLabel = `Revert "..." disallowed`
 		}
 		fmt.Fprintf(b, "  types: %s (scope: %s, %s)\n", strings.Join(c.Title.AllowedTypes, ", "), scopeLabel, revertLabel)
+	} else {
+		fmt.Fprintf(b, "  pattern: %s\n", c.Title.CustomPattern)
 	}
 
 	fmt.Fprintf(b, "Body (linkage: %s, template: %s):\n", c.Body.LinkageMode, c.Body.TemplateSource)
@@ -248,6 +248,23 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 	}
 
 	var b strings.Builder
+	switch domain.CheckExitCode(summary.Diagnostics, summary.Results) {
+	case domain.ExitOK:
+		writeCheckStatus(&b, "ok", summary)
+		writeCheckDetails(&b, summary)
+	case domain.ExitUnverified:
+		writeCheckStatus(&b, "unverified", summary)
+		writeCheckDetails(&b, summary)
+	default:
+		writeCheckFailure(&b, summary)
+		writeCheckStatus(&b, "failed", summary)
+	}
+
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeCheckStatus(b *strings.Builder, status string, summary domain.RunSummary) {
 	scope := "all tracked files"
 	if summary.ChangedOnly {
 		scope = "changed files"
@@ -255,41 +272,52 @@ func (r *Renderer) RenderCheckSummary(w io.Writer, summary domain.RunSummary, as
 			scope = fmt.Sprintf("changed files (base: %s)", summary.BaseRef)
 		}
 	}
-	var status string
-	switch domain.CheckExitCode(summary.Diagnostics, summary.Results) {
-	case domain.ExitOK:
-		status = "ok"
-	case domain.ExitUnverified:
-		status = "unverified"
-	default:
-		status = "failed"
-	}
 	timing := fmt.Sprintf(", total=%dms", summary.DurationMs)
 	if summary.BudgetMs > 0 {
 		timing = fmt.Sprintf(", total=%dms/%dms", summary.DurationMs, summary.BudgetMs)
 	}
-	fmt.Fprintf(&b, "gh-preflight check: %s (profile=%s, %s, files=%d%s)\n", status, summary.Profile, scope, summary.FileCount, timing)
+	fmt.Fprintf(b, "gh-preflight check: %s (profile=%s, %s, files=%d%s)\n", status, summary.Profile, scope, summary.FileCount, timing)
+}
 
+func writeCheckDetails(b *strings.Builder, summary domain.RunSummary) {
 	for _, res := range summary.Results {
 		switch res.Status {
 		case domain.StatusPassed:
-			fmt.Fprintf(&b, "  [pass] %s (%d files, %dms)\n", res.CheckID, res.MatchedFiles, res.DurationMs)
-		case domain.StatusFailed:
-			fmt.Fprintf(&b, "  [fail] %s (%d finding(s), %dms)\n", res.CheckID, len(res.Diagnostics), res.DurationMs)
+			fmt.Fprintf(b, "  [pass] %s (%d files, %dms)\n", res.CheckID, res.MatchedFiles, res.DurationMs)
 		case domain.StatusSkipped:
-			fmt.Fprintf(&b, "  [skip] %s (%s)\n", res.CheckID, res.Reason)
+			fmt.Fprintf(b, "  [skip] %s (%s)\n", res.CheckID, res.Reason)
 		case domain.StatusUnverified:
-			writeUnverified(&b, res)
+			writeUnverified(b, res)
 		}
 	}
 
 	if len(summary.Diagnostics) > 0 {
 		b.WriteString("\nDiagnostics:\n")
-		writeDiagnostics(&b, summary.Diagnostics)
+		writeDiagnostics(b, summary.Diagnostics)
+	}
+}
+
+func writeCheckFailure(b *strings.Builder, summary domain.RunSummary) {
+	checks := map[domain.CheckStatus]int{}
+	for _, res := range summary.Results {
+		checks[res.Status]++
+	}
+	findings := map[domain.Severity]int{}
+	var blocking []domain.Diagnostic
+	for _, d := range summary.Diagnostics {
+		findings[d.Severity]++
+		if d.Severity == domain.SeverityError {
+			blocking = append(blocking, d)
+		}
 	}
 
-	_, err := io.WriteString(w, b.String())
-	return err
+	fmt.Fprintf(b, "gh-preflight check: %d passed, %d skipped, %d warning(s), %d info (for the full list, repeat the command with --json)\n",
+		checks[domain.StatusPassed], checks[domain.StatusSkipped], findings[domain.SeverityWarning], findings[domain.SeverityInfo])
+	for _, res := range domain.UnverifiedResults(summary.Results) {
+		writeUnverified(b, res)
+	}
+	b.WriteString("\nErrors:\n")
+	writeDiagnostics(b, blocking)
 }
 
 func (r *Renderer) RenderIssueValidate(w io.Writer, report domain.IssueValidateReport, asJSON bool) error {
