@@ -10,7 +10,7 @@ import (
 
 const (
 	yamllintBinary       = domain.YamllintCheckID
-	yamllintGlob         = "**/*.{yml,yaml}"
+	yamllintGlob         = "**/*.{yml,yaml,winget}"
 	yamllintFormat       = "parsable"
 	yamllintConfigFlag   = "--config-file"
 	yamllintWarningsExit = 2
@@ -22,7 +22,7 @@ func NewYamllintProvider(config string) *StaticAnalysisProvider {
 	return &StaticAnalysisProvider{
 		staticAnalysisCheck: staticAnalysisCheck{
 			id:      domain.YamllintCheckID,
-			summary: "Lints YAML files with shared yamllint rules",
+			summary: "Lints YAML files, including WinGet configurations, with shared yamllint rules",
 			globs:   []string{yamllintGlob},
 		},
 		Binary:        yamllintBinary,

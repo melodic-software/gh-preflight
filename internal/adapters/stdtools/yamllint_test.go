@@ -10,7 +10,7 @@ import (
 
 func TestYamllintProvider(t *testing.T) {
 	checkStaticProvider(t, stdtools.NewYamllintProvider(""), "yamllint",
-		[]string{"data.yml", ".github/workflows/build.yaml", "src/vendor2/a.yml"},
+		[]string{"data.yml", ".github/workflows/build.yaml", "src/vendor2/a.yml", "setup.winget", ".config/configuration.winget"},
 		[]string{"data.YML", "file.yaml.in", ".yamllint", "data.toml"})
 
 	repo := t.TempDir()
